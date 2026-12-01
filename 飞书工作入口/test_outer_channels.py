@@ -58,6 +58,30 @@ class CrossChannelTest(unittest.TestCase):
             'Content-Type':'application/json','Origin':self.base,'X-Odyssey-CSRF':self.csrf if session else ''})
         with self.client.open(req) as resp:return json.load(resp)
 
+    def test_clarification_click_is_bound_to_the_current_question_and_revision(self):
+        from outer_bridge import respond
+        from outer_channels import card
+
+        service = self.wb.outer()
+        service.submit(source='feishu', source_event_id='om_vague', actor_id='owner', text='vague deliverable')
+        service.drain(limit=2)
+        row = service.list('owner')[0]
+        self.assertEqual(row['status'], 'AWAITING_CLARIFICATION')
+        legacy = card(row)
+        self.assertEqual(legacy['binding']['question_id'], row['question']['question_id'])
+        self.assertIn('outer_clarify_0', dict(legacy['actions']))
+        team = card({**row, 'ticket_team': {'active': True}})
+        self.assertNotIn('outer_clarify_0', dict(team['actions']))
+        self.assertIn('确认模型接收方', team['body'])
+
+        click = {'message_id': 'om_q1', 'message_type': 'wb_click', 'reply_to': 'om_question_card',
+                 'action': 'outer_clarify_0'}
+        self.assertIn('已接收', respond(self.bridge, click, legacy))
+        service.drain(limit=2)
+        self.assertNotEqual(service.get(row['id'], 'owner')['revision'], row['revision'])
+        with self.assertRaises(MobileProblem):
+            respond(self.bridge, {**click, 'message_id': 'om_q_old'}, legacy)
+
     def test_mobile_receive_and_web_approval_share_ticket(self):
         event=dict(message_id='om_synthetic010',sender_id='ou_test',chat_type='p2p',sender_type='user',
                    message_type='text',content='计算区间长度')

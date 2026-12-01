@@ -145,6 +145,7 @@ def clarification_option_cards(question):
                 continue
             recommended = bool(re.search(r'[（(]\s*推荐\s*[）)]|^\s*推荐[：:]', raw_text))
             cleaned = re.sub(r'[（(]\s*推荐\s*[）)]', '', raw_text).strip()
+            cleaned = re.sub(r'^推荐[：:]\s*', '', cleaned)
             parts = re.split(r'\s*(?:[：:]|\s-\s|\s—\s)\s*', cleaned, maxsplit=1)
             label = parts[0].strip() if parts else cleaned
             desc = parts[1].strip() if len(parts) > 1 else ''
@@ -356,13 +357,18 @@ def card(draft):
         if question.get('reason'):
             lines.append('原因：' + str(question['reason']))
         option_cards = clarification_option_cards(question)
+        needs_web_consent = bool(draft.get('ticket_team'))
         if option_cards:
             for index, opt in enumerate(option_cards):
                 badge = '（推荐）' if opt['recommended'] else ''
                 detail = f" — {opt['description']}" if opt['description'] else ''
                 lines.append(f"{index + 1}. {opt['label']}{badge}{detail}")
-                btn_label = ('★ ' if opt['recommended'] else '') + opt['label'][:36]
-                actions.append((f'outer_clarify_{index}', btn_label))
+                if not needs_web_consent:
+                    btn_label = ('★ ' if opt['recommended'] else '') + opt['label'][:36]
+                    actions.append((f'outer_clarify_{index}', btn_label))
+        if needs_web_consent:
+            lines.append('请在工作台打开原单，选择或填写澄清，并确认模型接收方后提交。')
+        elif option_cards:
             binding['clarification_options'] = [opt['value'] for opt in option_cards]
             lines.append('可直接点选上方选项，或直接回复这张卡补充说明。')
         else:
