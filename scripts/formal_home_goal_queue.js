@@ -110,17 +110,70 @@ function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary, optio
     }
     return goalTeamModulePromise;
   }
+  let outerModulePromise = null;
   async function loadOuterModule() {
     if (outerModuleCache) return outerModuleCache;
-    const moduleUrl = new URL('/outer-canary/outer.js', location.origin);
-    if (outerImportAttempt) moduleUrl.searchParams.set('retry', String(outerImportAttempt));
-    outerImportAttempt++;
-    try {
-      outerModuleCache = await import(moduleUrl.href);
-      return outerModuleCache;
-    } catch {
-      return {};
+    if (!outerModulePromise) {
+      const moduleUrl = new URL('/outer-canary/outer.js', location.origin);
+      if (outerImportAttempt) moduleUrl.searchParams.set('retry', String(outerImportAttempt));
+      outerImportAttempt++;
+      outerModulePromise = import(moduleUrl.href).then(mod => {
+        if (typeof mod?.callHistory !== 'function') throw Error('outer module missing callHistory');
+        outerModuleCache = mod;
+        return mod;
+      }).catch(error => {
+        outerModulePromise = null;
+        throw error;
+      });
     }
+    return outerModulePromise;
+  }
+  function createLazyCallHistory(placeholder, call) {
+    let realPanel = null;
+    let fallbackBox = null;
+    let activeId = '';
+    let activeCurrent = () => false;
+    let loading = false;
+    const clearFallback = () => {
+      if (fallbackBox) { fallbackBox.remove(); fallbackBox = null; }
+    };
+    const showRetry = () => {
+      if (!activeCurrent() || !placeholder.isConnected) return;
+      clearFallback();
+      const box = document.createElement('div');
+      box.className = 'goal-call-history-retry';
+      const msg = document.createElement('p');
+      msg.textContent = '外层调用记录脚本暂时未能加载。';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = '重试加载调用记录';
+      btn.onclick = () => { btn.disabled = true; loadAndRefresh(activeId, activeCurrent); };
+      box.append(msg, btn);
+      placeholder.after(box);
+      fallbackBox = box;
+    };
+    const loadAndRefresh = async (id, current) => {
+      activeId = id;
+      activeCurrent = typeof current === 'function' ? current : () => true;
+      if (realPanel) return realPanel.refresh(activeId, activeCurrent);
+      if (loading) return;
+      loading = true;
+      try {
+        const mod = await loadOuterModule();
+        if (!activeCurrent() || !placeholder.isConnected) return;
+        clearFallback();
+        if (!realPanel) realPanel = mod.callHistory(placeholder, call);
+        return realPanel.refresh(activeId, activeCurrent);
+      } catch {
+        showRetry();
+      } finally {
+        loading = false;
+      }
+    };
+    return {
+      select(id) { activeId = id; realPanel?.select?.(id); },
+      refresh(id, current) { return loadAndRefresh(id, current); },
+    };
   }
   const clearStageParams = () => {
     const url = new URL(location.href);
@@ -180,17 +233,14 @@ function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary, optio
     if (!stageRoot || !canaryRequest) return null;
     if (stageApi) return stageApi;
     if (!stagePromise) {
-      stagePromise = Promise.all([
-        loadGoalTeamModule(),
-        loadOuterModule(),
-      ]).then(([teamMod, outerMod])=>{
+      stagePromise = loadGoalTeamModule().then(teamMod=>{
         stageBooting = true;
         try {
           stageApi = teamMod.mountGoalTeam(stageRoot, {
             request: canaryRequest,
             renewSession,
             initial: lastDraftsData || {enabled:true, drafts:[]},
-            callHistory: outerMod.callHistory,
+            callHistory: createLazyCallHistory,
             formalModelInputConsent: true,
             inlineShell: true,
             onReturnHome: ({fromRoute}={}) => leaveStage({fromRoute}),

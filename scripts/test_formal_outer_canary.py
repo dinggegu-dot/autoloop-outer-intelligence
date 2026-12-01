@@ -1068,6 +1068,31 @@ assert.match(rGoal.rendered, /当前进展：已完成独立验收，可查看�
 assert.match(rGoal.rendered, /交付 v2 文件：reports\/brief\.md/);
 assert.ok(rGoal.links.some(a => a.href === '/?new=plain#tasks'), 'formal canary degraded view must link plain creation back to main workbench');
 
+// 1b) 无需人工签收的自动验收交付（仅 execution.goal_delivery，无 artifact_reviews）也必须在降级视图展示，且与 artifact_reviews 同摘要时去重
+const rAuto = await runDegraded(process.argv[1], false, '?goal=wb-auto-7', async () => ({
+  id: 'wb-auto-7', title: '自动验收交付工单', status: 'AUTHORIZED',
+  journey: { station: 'delivery', instruction: '已完成独立验收，可查看归档交付。' },
+  execution: {
+    status: 'completed',
+    goal_delivery: { assignment: 'assign-auto-1', sequence: 1, artifact_sha256: 'feedface12345678', files: { 'out/summary.md': '1234567890abcdef' } },
+  },
+}));
+assert.match(rAuto.rendered, /交付 v1 文件：out\/summary\.md/);
+
+const rDedup = await runDegraded(process.argv[1], false, '?goal=wb-auto-8', async () => ({
+  id: 'wb-auto-8', title: '去重交付工单', status: 'AUTHORIZED',
+  execution: {
+    status: 'completed',
+    goal_delivery: { assignment: 'assign-dup-1', sequence: 1, artifact_sha256: 'aaaabbbbccccdddd', files: { 'out/report.md': '1111222233334444' } },
+    goal_execution: {
+      artifact_reviews: [
+        { assignment: 'assign-dup-1', sequence: 1, state: 'accepted', artifact_sha256: 'aaaabbbbccccdddd', files: { 'out/report.md': '1111222233334444' } },
+      ],
+    },
+  },
+}));
+assert.equal((rDedup.rendered.match(/out\/report\.md/g) || []).length, 1, 'duplicate goal_delivery & artifact_reviews must be deduplicated');
+
 // 2) 盲评工单在锁票前不得在降级视图披露原始文件名、归档摘要或历史交付文件；锁票后恢复展示
 const blindPayload = {
   id: 'wb-blind-1', title: '盲评对照工单', status: 'AUTHORIZED',
@@ -1156,6 +1181,68 @@ console.log('DEGRADED_WORKBENCH_OK');
         )
         self.assertEqual(res_deg.returncode, 0, res_deg.stderr)
         self.assertIn("DEGRADED_WORKBENCH_OK", res_deg.stdout)
+
+        # 验证 formal_home_goal_queue.js 语法合法且 lazy callHistory 在 outer.js 首次加载失败后可点击重试恢复，不缓存空模块
+        hq_path = Path(__file__).with_name("formal_home_goal_queue.js")
+        chk_hq = subprocess.run(["node", "--check", str(hq_path)], capture_output=True, text=True, check=False)
+        self.assertEqual(chk_hq.returncode, 0, chk_hq.stderr)
+        hq_src = hq_path.read_text(encoding="utf-8")
+        self.assertIn("callHistory: createLazyCallHistory,", hq_src)
+        self.assertIn("await loaded.defaultTeam.reload();", script)
+        lazy_start = hq_src.index("  function createLazyCallHistory(placeholder, call) {")
+        lazy_end = hq_src.index("  const clearStageParams =", lazy_start)
+        lazy_src = hq_src[lazy_start:lazy_end]
+        lazy_probe = r"""
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+
+function makeEl(tag) {
+  return {
+    tagName: tag.toUpperCase(), className: '', type: '', textContent: '', disabled: false,
+    isConnected: true, children: [], next: null, removed: false,
+    append(...items) { this.children.push(...items); },
+    after(node) { this.next = node; },
+    remove() { this.removed = true; },
+  };
+}
+let attempts = 0;
+let realRefreshes = [];
+const ctx = {
+  document: { createElement: tag => makeEl(tag) },
+  async loadOuterModule() {
+    attempts += 1;
+    if (attempts === 1) throw Error('temporary 503');
+    return {
+      callHistory(placeholder, call) {
+        return {
+          select() {},
+          async refresh(id, current) { realRefreshes.push({ id, ok: current(), call }); },
+        };
+      },
+    };
+  },
+};
+const createLazy = vm.runInNewContext(process.argv[1] + '\n;createLazyCallHistory;', ctx);
+const placeholder = makeEl('div');
+const panel = createLazy(placeholder, () => {});
+await panel.refresh('wb-retry-1', () => true);
+assert.equal(attempts, 1);
+assert.ok(placeholder.next, 'retry fallback box must be inserted on initial load failure');
+assert.equal(realRefreshes.length, 0);
+const retryBtn = placeholder.next.children.find(c => c.tagName === 'BUTTON');
+assert.ok(retryBtn);
+const firstBox = placeholder.next;
+await retryBtn.onclick();
+await new Promise(r => setImmediate(r));
+assert.equal(attempts, 2);
+assert.equal(firstBox.removed, true, 'retry box must be removed once real callHistory loads');
+assert.equal(realRefreshes.length, 1);
+assert.equal(realRefreshes[0].id, 'wb-retry-1');
+console.log('LAZY_CALL_HISTORY_OK');
+"""
+        res_lazy = subprocess.run(["node", "--input-type=module", "-e", lazy_probe, lazy_src], capture_output=True, text=True, check=False)
+        self.assertEqual(res_lazy.returncode, 0, res_lazy.stderr)
+        self.assertIn("LAZY_CALL_HISTORY_OK", res_lazy.stdout)
 
     def test_calls_endpoint_allows_json_array_while_other_endpoints_reject_arrays(self):
         import subprocess

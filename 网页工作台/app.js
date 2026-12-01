@@ -328,10 +328,22 @@ async function renderDegradedGoalView(outer){
       const progressText=row.journey?.instruction || row.journey?.reason;
       if(progressText)section.append(node('p','当前进展：'+progressText));
       if(row.journey?.next)section.append(node('p','下一步：'+row.journey.next));
-      const currentCandidates=row.execution?.goal_execution?.artifact_reviews || [];
+      const currentCandidates=[];
+      const seenKeys=new Set();
+      const addCandidate=cand=>{
+        if(!cand || typeof cand!=='object') return;
+        const key=(cand.assignment || '')+'|'+(cand.artifact_sha256 || '');
+        if(key!=='|' && seenKeys.has(key)) return;
+        if(key!=='|') seenKeys.add(key);
+        currentCandidates.push(cand);
+      };
+      if(row.execution?.goal_delivery) addCandidate(row.execution.goal_delivery);
+      for(const cand of (row.execution?.goal_execution?.artifact_reviews || [])) addCandidate(cand);
       const canReadPrior=!blindRequired(row,null) || row.execution?.status==='completed';
-      const priorCandidates=canReadPrior ? (row.prior_deliveries || []) : [];
-      for(const cand of [...currentCandidates,...priorCandidates]){
+      if(canReadPrior){
+        for(const cand of (row.prior_deliveries || [])) addCandidate(cand);
+      }
+      for(const cand of currentCandidates){
         const seq=cand?.sequence!=null ? ('交付 v'+cand.sequence) : '交付候选';
         if(isProtectedBlindCandidate(row,cand)){
           section.append(node('p',seq+'：当前处于盲评锁票前保护状态，已隐藏原始文件与归档摘要；请重新加载完整工作台完成匿名对照并锁票后再查看。'));

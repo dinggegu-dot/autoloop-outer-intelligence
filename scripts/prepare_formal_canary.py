@@ -788,9 +788,10 @@ import research_library""")
       if (refresh) loaded.resetCache();
       const opts = refresh ? await loaded.teamProfile.reload() : await loaded.teamProfile.load({force:true});
       if (!opts) { teamDefaultsState='error'; syncTeamSummary(); return false; }
-      if (refresh && !loaded.defaultTeam.isDirty()) {
-        loaded.defaultTeam.apply(savedTeamRoles);
-        if (savedTeamVersion !== null) {
+      if (refresh) {
+        const wasDefaultDirty = loaded.defaultTeam.isDirty();
+        await loaded.defaultTeam.reload();
+        if (!wasDefaultDirty && !loaded.defaultTeam.isDirty() && savedTeamVersion !== null) {
           editorTeamVersion=savedTeamVersion;
           pendingConflictVersion=null;
           pendingConflictSummary='';
