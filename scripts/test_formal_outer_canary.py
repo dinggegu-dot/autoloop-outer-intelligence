@@ -277,14 +277,14 @@ class FormalOuterCanaryTests(unittest.TestCase):
         self.assertIn("location.assign(fallbackUrl)", queue_js)
 
     def test_direct_deep_links_fallback_to_workbench_when_stage_import_fails(self):
-        queue_js = (Path(__file__).with_name("formal_home_goal_queue.js")).read_text(encoding="utf-8")
-        # 端到端在 Node 中验证直达工单（含锚点）和直达工单簿在模块导入失败时回退到独立 /workbench 并保留查询参数与锚点。
+        # 旧页面改写视图锚点后，工单章节仍可传给独立工作台。
         probe = r"""
 import fs from 'node:fs';
 import vm from 'node:vm';
 
 const source = fs.readFileSync(process.argv[1], 'utf8');
-function runCase(search, hash) {
+const boot = fs.readFileSync(process.argv[2], 'utf8');
+function runCase(search, hash, view='tasks') {
   let assigned = null;
   const makeEl = () => ({
     hidden: false, dataset: {}, className: '', textContent: '', innerHTML: '', value: '',
@@ -296,6 +296,7 @@ function runCase(search, hash) {
     replaceChildren() {},
     append() {},
     closest() { return makeEl(); },
+    contains() { return false; },
     querySelector() { return makeEl(); },
     querySelectorAll() { return []; },
     focus() {},
@@ -314,7 +315,9 @@ function runCase(search, hash) {
     addEventListener() {},
     scrollTo() {},
     location: { origin: 'http://127.0.0.1:8765', href: 'http://127.0.0.1:8765/' + search + hash, search, hash, assign(u) { assigned = u; } },
-    history: { state: null, pushState() {}, replaceState() {} },
+    history: { state: null, pushState() {}, replaceState(_state, _title, url) {
+      Object.assign(win.location, { href: url.href, search: url.search, hash: url.hash });
+    } },
     URL, URLSearchParams,
     MutationObserver: class { observe() {} },
     setInterval: () => 0,
@@ -323,6 +326,12 @@ function runCase(search, hash) {
     HTMLElement: class {},
   };
   const ctx = vm.createContext({ ...win, window: win, location: win.location, history: win.history });
+  vm.runInContext(boot, ctx);
+  const afterBoot = new URL(win.location.href);
+  // 与正式 app.js 一样，旧壳只保留已知的顶层页面锚点。
+  const shellRoute = new URL(afterBoot.href);
+  shellRoute.hash = view;
+  win.history.replaceState(null, '', shellRoute);
   let importCalls = 0;
   // 模拟内嵌脚本模块加载失败（503）：移除 export 并将 dynamic import 替换为计数的拒绝 Promise。
   const patched = source
@@ -335,29 +344,39 @@ function runCase(search, hash) {
     canaryRequest: async () => ({}),
   });
   api.initRoute();
-  return new Promise(resolve => setTimeout(() => resolve({ assigned, importCalls }), 20));
+  return new Promise(resolve => setTimeout(() => resolve({ assigned, importCalls, afterBoot }), 20));
 }
 
-const ticketFallback = await runCase('?goal=wb-abc123&goal_panel=artifacts', '#artifacts');
+const ticketFallback = await runCase('?goal=wb-abc123', '#artifacts');
+const explicitPanel = await runCase('?goal=wb-abc123&goal_panel=checks', '#artifacts');
 const eventFallback = await runCase('?outer_event=evt-999', '#decision');
 const ledgerFallback = await runCase('?station=flight&ledger=1', '#tasks');
+const unrelatedView = await runCase('?goal=wb-abc123', '#library', 'library');
+const unrelatedAnchor = await runCase('?task=wb-abc123', '#artifacts');
 for (const [label, res] of [['ticket', ticketFallback], ['event', eventFallback], ['ledger', ledgerFallback]]) {
   if (res.importCalls < 1) throw new Error(label + ' did not exercise dynamic import failure');
 }
-if (ticketFallback.assigned !== 'http://127.0.0.1:8765/workbench?goal=wb-abc123&goal_panel=artifacts#artifacts') {
+if (ticketFallback.assigned !== 'http://127.0.0.1:8765/workbench?goal=wb-abc123&goal_panel=artifacts') {
   throw new Error('ticket fallback mismatch: ' + ticketFallback.assigned);
 }
-if (eventFallback.assigned !== 'http://127.0.0.1:8765/workbench?outer_event=evt-999#decision') {
+if (explicitPanel.assigned !== 'http://127.0.0.1:8765/workbench?goal=wb-abc123&goal_panel=checks') {
+  throw new Error('explicit section was overwritten: ' + explicitPanel.assigned);
+}
+if (eventFallback.assigned !== 'http://127.0.0.1:8765/workbench?outer_event=evt-999&goal_panel=decision') {
   throw new Error('event fallback mismatch: ' + eventFallback.assigned);
 }
 if (ledgerFallback.assigned !== 'http://127.0.0.1:8765/workbench?station=flight') {
   throw new Error('ledger fallback mismatch: ' + ledgerFallback.assigned);
 }
+if (unrelatedView.afterBoot.hash !== '#library' || unrelatedView.assigned || unrelatedAnchor.afterBoot.searchParams.has('goal_panel')) {
+  throw new Error('non-team route was changed');
+}
 console.log('DEEP_LINK_FALLBACK_OK');
 """
-        import subprocess
         res = subprocess.run(
-            ["node", "--input-type=module", "-e", probe, str(Path(__file__).with_name("formal_home_goal_queue.js"))],
+            ["node", "--input-type=module", "-e", probe,
+             str(Path(__file__).with_name("formal_home_goal_queue.js")),
+             str(Path(__file__).with_name("formal_ticket_route.js"))],
             capture_output=True, text=True, check=False,
         )
         self.assertEqual(res.returncode, 0, res.stderr)
@@ -477,7 +496,8 @@ console.log('DEEP_LINK_FALLBACK_OK');
             approvals.append(makeEl('a'), appStatus);
             approvalView.append(approvals);
             reg(makeEl('p', 'formal-home-ordinary-status'));
-            reg(makeEl('p', 'formal-home-codex-status'));
+            const codexStatus = reg(makeEl('p', 'formal-home-codex-status'));
+            const teamReceipt = reg(makeEl('p', 'formal-home-team-receipt'));
 
             let draftsShouldFail = false;
             const docListeners = new Map();
@@ -495,6 +515,7 @@ console.log('DEEP_LINK_FALLBACK_OK');
                 getElementById: id => byId.get(id) || null,
                 querySelector: () => null,
                 createElement: tag => makeEl(tag),
+                createTextNode: text => Object.assign(makeEl('text'), {textContent:text}),
                 addEventListener(type, fn){ (docListeners.get(type) || docListeners.set(type, []).get(type)).push(fn); },
               },
               fetch: async () => {
@@ -529,6 +550,7 @@ console.log('DEEP_LINK_FALLBACK_OK');
             assert.equal(api.hasSearch(), true);
             assert.deepEqual(api.filterOrdinary(ordTasks).map(t => t.id), ['t2']);
 
+            api.notifyDeferredResult({ticket_id: 'wb-registered'});
             draftsShouldFail = true;
             const beforeCount = searchChangedCount;
             decisions.querySelector('button').dispatch('click');
@@ -538,6 +560,8 @@ console.log('DEEP_LINK_FALLBACK_OK');
             assert.equal(homeSearch.value, '');
             assert.ok(searchChangedCount > beforeCount);
             assert.deepEqual(api.filterOrdinary(ordTasks).map(t => t.id), ['t2', 't3']);
+            assert.match(codexStatus.textContent, /暂无法核对/);
+            assert.equal(teamReceipt.querySelector('a').href, 'http://127.0.0.1:8765/workbench?goal=wb-registered');
 
             // 2) 打开团队工单簿仍在异步加载时，用户点击普通工单待办 -> 取消较早团队导航，不覆盖普通工单！
             const pendingLedger = api.openTeamLedger('');
@@ -1311,7 +1335,7 @@ const ctx = {
     getElementById: id => id === 'task-dialog' ? taskDialog : null,
     createTextNode: t => ({ textContent: t }),
   },
-  codexStatus: { replaceChildren(...items) { statusChildren.splice(0, statusChildren.length, ...items); } },
+  teamReceipt: { replaceChildren(...items) { statusChildren.splice(0, statusChildren.length, ...items); } },
   create: (tag, text, cls) => ({ tagName: tag.toUpperCase(), textContent: text, className: cls, href: '' }),
   ensureStage: () => new Promise((_, rej) => { rejectStage = rej; }),
   enterStage() { throw Error('should not enter stage when aborted'); },

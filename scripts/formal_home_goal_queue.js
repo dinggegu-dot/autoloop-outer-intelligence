@@ -43,6 +43,7 @@ function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary, optio
   const decisionHeading = decisions.querySelector('h2');
   const ordinaryStatus = document.getElementById('formal-home-ordinary-status');
   const codexStatus = document.getElementById('formal-home-codex-status');
+  const teamReceipt = document.getElementById('formal-home-team-receipt');
   const decisionCount = decisions.querySelector('.goal-count');
   const decisionList = decisions.querySelector('ul');
   const extraDecisions = decisions.querySelector('.desk-more-decisions');
@@ -304,12 +305,12 @@ function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary, optio
   }
 
   function showDeferredResultLink(result) {
-    if (!codexStatus) return;
+    if (!teamReceipt) return;
     const target = buildResultTarget(result);
     const ref = result.ticket_id || result.event_id || '';
     const link = create('a', '查看上一张已登记工单（' + ref + '）', 'goal-button');
     link.href = target.href;
-    codexStatus.replaceChildren(document.createTextNode('上一张工单已登记，已保留当前视图与草稿：'), link);
+    teamReceipt.replaceChildren(document.createTextNode('上一张工单已登记，当前视图和草稿已保留。'), link);
   }
 
   async function openTeamResult(result, {shouldAbort, expectedToken} = {}) {

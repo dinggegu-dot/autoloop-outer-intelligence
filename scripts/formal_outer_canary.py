@@ -50,6 +50,7 @@ TICKET = r"wb-[a-f0-9]{32}"
 ASSETS = {
     "/workbench": "index.html",
     "/outer-canary/app.js": "app.js",
+    "/outer-canary/ticket_route.js": "ticket_route.js",
     "/outer-canary/outer.js": "outer.js",
     "/outer-canary/style.css": "style.css",
     "/outer-canary/goal_team.js": "goal_team.js",

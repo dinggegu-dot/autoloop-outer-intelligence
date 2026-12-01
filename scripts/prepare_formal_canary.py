@@ -129,7 +129,7 @@ import research_library""")
     server = replace_once(server, "        self.respond(file.read_bytes(), types[file.suffix])", """
         body = file.read_bytes()
         if route in ('/', '/index.html') and not getattr(self.server, 'outer_canary', None):
-            for region in (b'OUTER-CANARY', b'OUTER-TEAM-OPTIONS', b'OUTER-INTAKE-ADVANCED', b'OUTER-HOME-ASSETS', b'OUTER-HOME-QUEUE', b'OUTER-HOME-APPROVALS', b'OUTER-SIDEBAR-LEDGER', b'OUTER-HOME-SUMMARY', b'OUTER-TEAM-SUMMARY'):
+            for region in (b'OUTER-CANARY', b'OUTER-TEAM-OPTIONS', b'OUTER-INTAKE-ADVANCED', b'OUTER-HOME-ASSETS', b'OUTER-HOME-ROUTE', b'OUTER-HOME-QUEUE', b'OUTER-HOME-APPROVALS', b'OUTER-SIDEBAR-LEDGER', b'OUTER-HOME-SUMMARY', b'OUTER-TEAM-SUMMARY'):
                 body = body.replace(b'<!--' + region + b'-BEGIN-->', b'<template>', 1)
                 body = body.replace(b'<!--' + region + b'-END-->', b'</template>', 1)
         self.respond(body, types[file.suffix])""".lstrip("\n"))
@@ -137,6 +137,9 @@ import research_library""")
                           "        files['/intake_dialog.js']='intake_dialog.js'\n"
                           "        files['/outer-canary/task_presentation.js']='outer-canary/task_presentation.js'")
     html = (formal / "index.html").read_text()
+    html = replace_once(html, '<script src="app.js" defer></script>',
+                        '<!--OUTER-HOME-ROUTE-BEGIN--><script src="/outer-canary/ticket_route.js" defer></script><!--OUTER-HOME-ROUTE-END-->\n'
+                        '  <script src="app.js" defer></script>')
     html = replace_once(html, '</head>', '''<!--OUTER-HOME-ASSETS-BEGIN--><link rel="stylesheet" href="/outer-canary/goal_team.css"><!--OUTER-HOME-ASSETS-END-->
 </head>''')
     html = replace_once(html, '<button class="nav-item active" data-view="tasks" aria-current="page"><span class="nav-icon">⚑</span> 工单工作台 <span class="nav-count">—</span></button>',
@@ -152,6 +155,7 @@ import research_library""")
           </div>
           <p class="goal-connection" id="formal-home-ordinary-status" role="status">正在读取普通工单待办。</p>
           <p class="goal-connection" id="formal-home-codex-status" role="status">正在读取团队工单待办。</p>
+          <p class="goal-connection" id="formal-home-team-receipt" role="status"></p>
           <button type="button" class="goal-button" hidden>重新读取团队工单</button>
           <ul class="goal-home-list" hidden></ul>
           <details class="desk-more-decisions" hidden><summary></summary><ul class="goal-home-list"></ul></details>
@@ -1022,6 +1026,7 @@ import research_library""")
     shutil.copy2(REPO / "scripts/formal_outer_canary_wire.py", front)
     ui = front / "outer-canary"
     ui.mkdir()
+    shutil.copy2(REPO / "scripts/formal_ticket_route.js", ui / "ticket_route.js")
     candidate = (BOARD / "index.html").read_text().replace('href="/style.css"', 'href="/outer-canary/style.css"').replace(
         'src="/app.js"', 'src="/outer-canary/app.js"').replace('<form id="new">', '<form id="new" hidden>')
     candidate = replace_once(candidate, '<a id="map-link" href="/">王国地图</a><a href="#tickets">工单簿</a>',
