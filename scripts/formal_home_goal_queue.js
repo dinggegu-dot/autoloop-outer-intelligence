@@ -217,6 +217,7 @@ function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary, optio
   }
 
   function leaveStage({fromRoute=false}={}) {
+    cancelPendingNavigation();
     if (!stageRoot) return;
     stageApi?.deactivate?.();
     delete taskView.dataset.deskMode;
@@ -295,35 +296,41 @@ function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary, optio
     }
   }
 
-  async function openTeamResult(result, {shouldAbort} = {}) {
+  function buildResultTarget(result) {
+    const target = new URL('/workbench', location.origin);
+    if (result.ticket_id) target.searchParams.set('goal', result.ticket_id);
+    else target.searchParams.set('outer_event', result.event_id);
+    return target;
+  }
+
+  function showDeferredResultLink(result) {
+    if (!codexStatus) return;
+    const target = buildResultTarget(result);
+    const ref = result.ticket_id || result.event_id || '';
+    const link = create('a', '查看上一张已登记工单（' + ref + '）', 'goal-button');
+    link.href = target.href;
+    codexStatus.replaceChildren(document.createTextNode('上一张工单已登记，已保留当前视图与草稿：'), link);
+  }
+
+  async function openTeamResult(result, {shouldAbort, expectedToken} = {}) {
+    if (expectedToken !== undefined && expectedToken !== stageNavToken) {
+      showDeferredResultLink(result);
+      return 'cancelled';
+    }
     const token = ++stageNavToken;
-    const buildTarget = () => {
-      const target = new URL('/workbench', location.origin);
-      if (result.ticket_id) target.searchParams.set('goal', result.ticket_id);
-      else target.searchParams.set('outer_event', result.event_id);
-      return target;
-    };
     const isAborted = () => token !== stageNavToken
       || Boolean(document.getElementById('task-dialog')?.open)
       || Boolean(shouldAbort?.());
-    const showDeferredLink = () => {
-      if (!codexStatus) return;
-      const target = buildTarget();
-      const ref = result.ticket_id || result.event_id || '';
-      const link = create('a', '查看上一张已登记工单（' + ref + '）', 'goal-button');
-      link.href = target.href;
-      codexStatus.replaceChildren(document.createTextNode('上一张工单已登记，已保留当前草稿：'), link);
-    };
     try {
       const api = await ensureStage();
-      if (isAborted()) { showDeferredLink(); return 'cancelled'; }
+      if (isAborted()) { showDeferredResultLink(result); return 'cancelled'; }
       if (!api) return 'failed';
       enterStage('团队工单');
       api.register(result);
       return 'opened';
     } catch {
-      if (isAborted()) { showDeferredLink(); return 'cancelled'; }
-      location.assign(buildTarget());
+      if (isAborted()) { showDeferredResultLink(result); return 'cancelled'; }
+      location.assign(buildResultTarget(result));
       return 'failed';
     }
   }
@@ -774,6 +781,8 @@ function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary, optio
     openTeamTicket,
     openTeamLedger,
     openTeamResult,
+    navToken: () => stageNavToken,
+    notifyDeferredResult: showDeferredResultLink,
     cancelPendingNavigation,
     closeStage() {
       cancelPendingNavigation();

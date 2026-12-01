@@ -3,7 +3,7 @@ const ALLOW_PLAIN_CREATION=true;
 const byId=id=>document.getElementById(id);
 const scriptURL=document.currentScript.src;
 const form=byId('new'), selector=byId('tasks'), detail=byId('detail');
-let goalTeam, syncTeamReview, teamProfile, syncConsentRecipient, savedDefaults=null, routerEnabled=false, outerMounted=false, teamDefaultsLoaded=false, teamDefaultsError=false, useSystemDefaultFallback=false, formVersion=0;
+let goalTeam, syncTeamReview, teamProfile, syncConsentRecipient, savedDefaults=null, routerEnabled=false, outerMounted=false, deferExecutionRefresh=false, teamDefaultsLoaded=false, teamDefaultsError=false, useSystemDefaultFallback=false, formVersion=0;
 let selected=new URLSearchParams(location.search).get('task')||'', csrf='', creation='', busy=false;
 const node=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text});
 const notice=text=>{byId('notice').textContent=text;};
@@ -441,15 +441,26 @@ async function renderDegradedGoalView(outer){
   const submitBtn=byId('create-task-submit');if(submitBtn)submitBtn.textContent='登记任务';
   const executionBox=byId('execution');
   const launch=byId('launch');
+  const isDeepLink=Boolean(goalId || eventId);
   const canCreatePlain=ALLOW_PLAIN_CREATION && outer?.workbench_entry!==false;
+  if(isDeepLink && !params.has('task')){
+    deferExecutionRefresh=true;
+    if(executionBox){
+      executionBox.hidden=false;
+      executionBox.open=false;
+      executionBox.ontoggle=()=>{if(executionBox.open && deferExecutionRefresh){deferExecutionRefresh=false;refresh();}};
+    }
+  }else{
+    deferExecutionRefresh=false;
+    if(canCreatePlain && executionBox){executionBox.hidden=false;executionBox.open=true;}
+  }
   if(canCreatePlain){
-    if(executionBox){executionBox.hidden=false;executionBox.open=true;}
     if(launch){
       launch.hidden=false;
       launch.textContent='＋ 新建普通工单';
       launch.onclick=()=>{form.hidden=false;form.elements?.goal?.focus?.();};
     }
-    form.hidden=Boolean(goalId || eventId);
+    form.hidden=isDeepLink;
     if(!form.hidden && params.has('new'))form.elements?.goal?.focus?.();
     notice('完整团队脚本暂不可用，已以独立降级视图展示团队工单；普通工单仍可正常新建与查看。');
   }else{
@@ -469,9 +480,10 @@ async function start(){try{await renewSession();
     }catch{
       routerEnabled=false;
       await renderDegradedGoalView(outer);
-      await refresh();
+      if(!deferExecutionRefresh) await refresh();
       return;
     }
+    deferExecutionRefresh=false;
     const {mountGoalTeam,mountTeamReviewControl,mountTeamProfileControl,teamUsesAntigravity,teamRecipient}=goalTeamMod;
     const {callHistory}=outerMod;
     const sheet=node('link','');sheet.rel='stylesheet';sheet.href=new URL('goal_team.css',scriptURL);document.head.append(sheet);
@@ -549,11 +561,11 @@ async function start(){try{await renewSession();
     }catch{
       routerEnabled=false;
       await renderDegradedGoalView(outer);
-      await refresh();
+      if(!deferExecutionRefresh) await refresh();
       return;
     }
   }
   if(!outerMounted&&new URLSearchParams(location.search).has("new")){form.elements.goal.focus();}
   await refresh();}catch(error){notice(error.message);}}
 byId('refresh').onclick=start;start();
-setInterval(()=>{if(!busy&&!document.hidden&&csrf)refresh();},5000);
+setInterval(()=>{if(!busy&&!document.hidden&&csrf&&!deferExecutionRefresh)refresh();},5000);

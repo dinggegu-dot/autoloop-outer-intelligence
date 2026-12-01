@@ -308,6 +308,7 @@ import research_library""")
         }
         const postEditVersion = formEditVersion;
         const postDialogGen = dialogOpenGen;
+        const postNavToken = homeQueue?.navToken?.() ?? null;
         const result = await canaryRequest('/api/tasks', body);
         if (mySubmitGen !== submitGeneration) return;
         const hasTicket = typeof result.ticket_id === 'string' && result.ticket_id.length > 0;
@@ -315,6 +316,7 @@ import research_library""")
         if (!hasTicket && !hasEvent) {
           throw Error('登记回执缺少工单或事件编号，已保留原草稿与请求编号，请重试或刷新核对。');
         }
+        const navChanged = postNavToken !== null && homeQueue?.navToken?.() !== postNavToken;
         const staleModalOrDraft = formEditVersion !== postEditVersion || dialogOpenGen !== postDialogGen;
         const showStaleReceipt = (prefix) => {
           const target = new URL('/workbench', location.origin);
@@ -327,13 +329,15 @@ import research_library""")
           intakeStatus.replaceChildren(document.createTextNode(prefix), link);
         };
         if (synthetic) {
-          if (staleModalOrDraft) {
-            showStaleReceipt('合成试单已登记，当前弹窗与草稿已保留：');
+          if (staleModalOrDraft || navChanged) {
+            if (navChanged) homeQueue?.notifyDeferredResult?.(result);
+            if (staleModalOrDraft || node('#task-dialog')?.open) showStaleReceipt('合成试单已登记，当前视图与草稿已保留：');
             return;
           }
           if (!pendingTeamSubmit) node('#task-dialog').close();
           if (homeQueue?.openTeamResult) {
             await homeQueue.openTeamResult(result, {
+              expectedToken: postNavToken,
               shouldAbort: () => Boolean(node('#task-dialog')?.open || formEditVersion !== postEditVersion || dialogOpenGen !== postDialogGen),
             });
           } else {
@@ -351,6 +355,7 @@ import research_library""")
         }
         if (staleModalOrDraft) {
           syncPendingSubmitUI();
+          if (navChanged) homeQueue?.notifyDeferredResult?.(result);
           showStaleReceipt('上一条工单已登记，当前弹窗与草稿已保留：');
           return;
         }
@@ -360,8 +365,13 @@ import research_library""")
         node('#task-dialog').close();
         form.reset();
         syncTeamMode();
+        if (navChanged) {
+          homeQueue?.notifyDeferredResult?.(result);
+          return;
+        }
         if (homeQueue?.openTeamResult) {
           await homeQueue.openTeamResult(result, {
+            expectedToken: postNavToken,
             shouldAbort: () => Boolean(node('#task-dialog')?.open || formEditVersion !== postEditVersion || dialogOpenGen !== postDialogGen),
           });
         } else {

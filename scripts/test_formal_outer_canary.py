@@ -1284,11 +1284,15 @@ console.log('DEGRADED_WORKBENCH_OK');
         self.assertIn("打开独立团队工单簿", hq_src)
         self.assertIn("查看上一张已登记工单", hq_src)
         self.assertIn("const postDialogGen = dialogOpenGen;", script)
+        self.assertIn("const postNavToken = homeQueue?.navToken?.() ?? null;", script)
+        self.assertIn("const navChanged = postNavToken !== null && homeQueue?.navToken?.() !== postNavToken;", script)
         self.assertIn("const staleModalOrDraft = formEditVersion !== postEditVersion || dialogOpenGen !== postDialogGen;", script)
         self.assertIn("if (teamDefaultsState==='ready' && useSystemDefaultFallback)", script)
+        self.assertIn("expectedToken: postNavToken,", script)
+        self.assertIn("if(!deferExecutionRefresh) await refresh();", app_js)
         self.assertIn("shouldAbort: () => Boolean(node('#task-dialog')?.open || formEditVersion !== postEditVersion || dialogOpenGen !== postDialogGen)", script)
-        # 实测：openTeamResult 等待 ensureStage 期间若用户重新打开新建弹窗并编辑新草稿，随后模块加载失败时绝不调用 location.assign，改为留在当前页并展示上一张工单链接
-        otr_start = hq_src.index("  async function openTeamResult(result, {shouldAbort} = {}) {")
+        # 实测：openTeamResult 在发出请求后若导航代次已变化（用户已打开另一张工单）或弹窗重新打开，绝不劫持当前视图或跳转独立页，改为留下上单链接
+        otr_start = hq_src.index("  function buildResultTarget(result) {")
         otr_end = hq_src.index("  function showList(name) {", otr_start)
         otr_src = hq_src[otr_start:otr_end]
         otr_probe = r"""
@@ -1313,8 +1317,15 @@ const ctx = {
   enterStage() { throw Error('should not enter stage when aborted'); },
 };
 const openTeamResult = vm.runInNewContext(process.argv[1] + '\n;openTeamResult;', ctx);
-const pending = openTeamResult({ ticket_id: 'wb-prev-1' }, { shouldAbort: () => taskDialog.open });
-// 用户重新打开新建弹窗开始输入下一张工单
+// 1) 提交时导航代次为 0，等待回执期间用户打开工单 B 使 stageNavToken 变为 1 -> 直接取消不进入 ensureStage
+ctx.stageNavToken = 1;
+const staleNavOutcome = await openTeamResult({ ticket_id: 'wb-prev-A' }, { expectedToken: 0 });
+assert.equal(staleNavOutcome, 'cancelled');
+assert.equal(assignedUrl, null);
+assert.ok(statusChildren.some(n => n.tagName === 'A' && n.href === 'http://127.0.0.1:8765/workbench?goal=wb-prev-A'));
+
+// 2) openTeamResult 等待 ensureStage 期间用户重新打开新建弹窗 -> 模块加载失败时绝不 location.assign
+const pending = openTeamResult({ ticket_id: 'wb-prev-1' }, { expectedToken: 1, shouldAbort: () => taskDialog.open });
 taskDialog.open = true;
 rejectStage(Error('module 503'));
 const outcome = await pending;
