@@ -245,7 +245,7 @@
 }
 #formal-home-decisions .goal-card + .goal-card { border-top: 1px solid #ebf0f3 !important; }
 #formal-home-decisions .goal-card h4 { grid-column: 1; grid-row: 1; font-size: 15.5px; line-height: 1.45; }
-#formal-home-decisions .goal-card .goal-chip { grid-column: 2; grid-row: 1; max-width: 10em; justify-self: end; font-size: 12px; }
+#formal-home-decisions .goal-card .goal-chip { grid-column: 2; grid-row: 1; white-space: nowrap; flex-shrink: 0; justify-self: end; font-size: 12px; }
 #formal-home-decisions .goal-card :is(p, small) { grid-column: 1 / -1; margin: 0; font-size: 13px; line-height: 1.55; }
 #formal-home-decisions .goal-card .goal-button {
   grid-column: 1 / -1;
@@ -303,7 +303,7 @@
 .desk-ticket-link:hover { background: #f3f7fa; }
 #formal-goal-home .desk-ticket-link h4 { font-size: 14px; font-weight: 630; line-height: 1.48; margin: 0; }
 .desk-ticket-link:hover h4 { color: #1d4f6d; }
-.desk-ticket-link .goal-chip { align-self: center; max-width: 10em; font-size: 11.5px; }
+.desk-ticket-link .goal-chip { align-self: center; white-space: nowrap; flex-shrink: 0; font-size: 11.5px; }
 .desk-row-arrow { color: #6c8392; font-size: 19px; line-height: 1; }
 .desk-short-id { font-weight: 400; color: #536977; }
 #formal-goal-home .goal-queue > a, #formal-goal-home .goal-actions a {

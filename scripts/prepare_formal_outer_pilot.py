@@ -49,6 +49,11 @@ def resolve_server(match):
                           '/outer-ui/task_presentation.js':'outer-ui/task_presentation.js',
                           '/outer-ui/goal_team.js':'outer-ui/goal_team.js',
                           '/outer-ui/goal_team.css':'outer-ui/goal_team.css'})
+            for mod in ('config.js','entry_config.js','api.js','dom_helpers.js','blind_review.js','blind_visibility.js',
+                        'degraded_view.js','ticket_projection.js','team_defaults.js','draft_preview.js',
+                        'ticket_sections.js','ticket_detail.js','home_queue.js','formal_dom.js',
+                        'formal_intake.js','formal_bridge.js'):
+                files['/outer-ui/frontend/' + mod] = 'outer-ui/frontend/' + mod
             if getattr(self.server.workbench, 'outer_goal_team', False):
                 files['/workbench'] = 'index.html'
 """
@@ -67,7 +72,7 @@ def resolve_workbench(match):
 
 
 def source_only(formal):
-    root_dirs = {'assets', 'superagent', 'vendor'}
+    root_dirs = {'assets', 'frontend', 'superagent', 'vendor'}
     root_extensions = {'.py', '.js', '.css', '.html'}
     asset_extensions = {'.png', '.jpg', '.jpeg', '.webp', '.svg', '.gif'}
     # 历史快照入口会读取现役中台。隔离副本不携带它或其离线数据。
@@ -86,6 +91,8 @@ def source_only(formal):
                 allowed = name in root_dirs if entry.is_dir() else entry.suffix in root_extensions
             elif relative.parts[0] == 'assets':
                 allowed = entry.is_dir() or entry.suffix in asset_extensions
+            elif relative.parts == ('frontend',):
+                allowed = entry.is_file() and entry.suffix in ('.js', '.css')
             elif relative.parts == ('vendor',):
                 allowed = entry.is_file() and (entry.suffix == '.js' or name == 'THREE-LICENSE.txt')
             else:
@@ -313,6 +320,7 @@ const initialView = location.hash.slice(1);""")
         ui.mkdir()
         for name in ('app.js', 'style.css', 'outer.js', 'goal_team.js', 'goal_team.css', 'task_presentation.js'):
             shutil.copy2(BOARD / name, ui / name)
+        shutil.copytree(BOARD / 'frontend', ui / 'frontend')
         outer_page = (BOARD / 'index.html').read_text().replace('href="/style.css"', 'href="/outer-ui/style.css"').replace('src="/app.js"', 'src="/outer-ui/app.js"')
         (ui / 'index.html').write_text(outer_page)
 

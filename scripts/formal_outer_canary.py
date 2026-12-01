@@ -47,6 +47,24 @@ TEAM_ORDER = {
 }
 PREFIX = "/api/outer-canary/"
 TICKET = r"wb-[a-f0-9]{32}"
+FRONTEND_MODULES = (
+    "config.js",
+    "entry_config.js",
+    "api.js",
+    "dom_helpers.js",
+    "blind_review.js",
+    "blind_visibility.js",
+    "degraded_view.js",
+    "ticket_projection.js",
+    "team_defaults.js",
+    "draft_preview.js",
+    "ticket_sections.js",
+    "ticket_detail.js",
+    "home_queue.js",
+    "formal_dom.js",
+    "formal_intake.js",
+    "formal_bridge.js",
+)
 ASSETS = {
     "/workbench": "index.html",
     "/outer-canary/app.js": "app.js",
@@ -58,6 +76,7 @@ ASSETS = {
     "/outer-canary/bowser.png": "bowser.png",
     "/outer-canary/peach.png": "peach.png",
     "/outer-canary/task_presentation.js": "task_presentation.js",
+    **{f"/outer-canary/frontend/{name}": f"frontend/{name}" for name in FRONTEND_MODULES},
 }
 MIMES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png"}
 VERSION_FIELDS = {"ticket_id", "revision", "request_id"}
