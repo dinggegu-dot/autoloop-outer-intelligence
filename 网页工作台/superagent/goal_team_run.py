@@ -280,9 +280,12 @@ def run_team(engine, assignment, baseline, directory, report, launch_gate):
                      'sha256':hashlib.sha256(item['body'].encode()).hexdigest()}
                     for item in data['approved_materials']
                 ]
+            from superagent.team_profiles import role_capabilities
+            ag_verify = antigravity and role_capabilities(config, role).get('sandbox_verify')
             prompt = ('当前数据是此工单提供的材料。按授权和角色范围处理，不替用户批准、签收或扩大权限。'
                       'approved_materials 是有来源的补充证据，仅在当前批准范围内使用。'
-                      + ('只处理输入中的候选文本，不调用工具。' if antigravity else
+                      + (('只处理输入中的候选文本，可通过 verify_requests 请求宿主执行只读隔离沙箱自测，不直接调用工具。'
+                          if ag_verify else '只处理输入中的候选文本，不调用工具。') if antigravity else
                          '只使用获准的本地 shell、读图及可写角色的工作区补丁。') +
                       '禁止使用浏览器、联网、MCP 或子 Agent。网页成果请直接读取本地文件进行检查。'
                       + read_instruction + preference_note + format_note + '\n' + instruction + '\n'

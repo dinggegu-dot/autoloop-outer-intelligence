@@ -11,6 +11,113 @@ _STRING = {'type':'string'}
 _LIMIT = 12
 _CLI_CHECK_SECONDS = 10
 _SHA256 = re.compile(r'[a-f0-9]{64}')
+LOCAL_FAST_REPAIR_LIMIT = 2
+LOCAL_FAST_REPAIR_MIN_BUDGET_SECONDS = 45
+_SCOPE_CONFLICT_MARKERS = (
+    '超出范围', '禁止操作', '权限不足', 'scope_conflict', 'forbidden', 'permission denied', 'outside workspace',
+)
+
+
+def classify_local_fast_repair(task, assignment, rows, contract, *,
+                               max_repair_attempts=LOCAL_FAST_REPAIR_LIMIT,
+                               min_budget_seconds=LOCAL_FAST_REPAIR_MIN_BUDGET_SECONDS,
+                               repair_limit=3):
+    """区分单步可自定位的局部验收失败与需升格给外层协调的复杂失败。"""
+    state = task.get('goal_execution') or {}
+    criteria = {row['criterion_id']: row for row in contract['criteria']}
+    failed = [
+        row for row in rows
+        if row['status'] != 'PASS' and row['id'] in criteria
+        and criteria[row['id']]['required']
+        and criteria[row['id']].get('verification_type') != 'HUMAN_REVIEW'
+    ]
+    failed_ids = [row['id'] for row in failed]
+    if not failed:
+        return dict(eligible=False, phase=None, reason='no_local_failures', failed_ids=[],
+                    failed_paths=[], retained=[], signature='', attempt=0, max_attempts=0)
+
+    local = set(task['plan']['steps'][task['step']]['acceptance'])
+    if any(row['id'] not in local for row in failed):
+        return dict(eligible=False, phase=None, reason='cross_stage_failure', failed_ids=failed_ids,
+                    failed_paths=[], retained=[], signature='', attempt=0, max_attempts=0)
+
+    kinds = {row['status'] for row in failed}
+    phase = {'FAIL': 'repair', 'ERROR': 'review'}.get(next(iter(kinds))) if len(kinds) == 1 else None
+    if not phase:
+        return dict(eligible=False, phase=None, reason='mixed_or_inconclusive', failed_ids=failed_ids,
+                    failed_paths=[], retained=[], signature='', attempt=0, max_attempts=0)
+
+    if any(any(marker in str(row.get('detail') or '').lower() for marker in _SCOPE_CONFLICT_MARKERS)
+           for row in failed):
+        return dict(eligible=False, phase=None, reason='scope_conflict', failed_ids=failed_ids,
+                    failed_paths=[], retained=[], signature='', attempt=0, max_attempts=0)
+
+    mandate = ((state.get('outer') or {}).get('mandate') or state.get('mandate') or {})
+    budget = mandate.get('budget_seconds')
+    elapsed = task.get('elapsed_seconds', 0)
+    if isinstance(budget, (int, float)) and isinstance(elapsed, (int, float)) and budget - elapsed < min_budget_seconds:
+        return dict(eligible=False, phase=None, reason='budget_low', failed_ids=failed_ids,
+                    failed_paths=[], retained=[], signature='', attempt=0, max_attempts=0)
+
+    if phase == 'repair' and state.get('repairs', 0) >= repair_limit:
+        return dict(eligible=False, phase=None, reason='repair_limit_reached', failed_ids=failed_ids,
+                    failed_paths=[], retained=[], signature='', attempt=0, max_attempts=0)
+
+    cap = 1 if phase == 'review' else max(1, int(max_repair_attempts))
+    key = f"{assignment['version']}:{assignment['step']}:{phase}"
+    records = state.get('local_fast_repairs') or {}
+    legacy_used = bool((state.get('team_review_retries') or {}).get(key))
+    entry = records.get(key)
+    if isinstance(entry, dict):
+        count = int(entry.get('count', 0))
+        signatures = list(entry.get('signatures', ()))
+    else:
+        count = 1 if legacy_used else 0
+        signatures = []
+
+    artifact_digest = (state.get('checkpoint') or {}).get('digest') or ''
+    signature = sha256({
+        'step': assignment['step'],
+        'artifact': artifact_digest,
+        'failed': sorted((row['id'], row['status'], str(row.get('detail') or '')) for row in failed),
+    })
+    if signature in signatures:
+        return dict(eligible=False, phase=None, reason='repeated_failure', failed_ids=failed_ids,
+                    failed_paths=[], retained=[], signature=signature, attempt=count, max_attempts=cap)
+    if count >= cap:
+        return dict(eligible=False, phase=None, reason='cap_exceeded', failed_ids=failed_ids,
+                    failed_paths=[], retained=[], signature=signature, attempt=count, max_attempts=cap)
+
+    failed_paths = sorted({
+        path for row in failed
+        for path in (criteria[row['id']]['test_spec'].get('path',
+                     criteria[row['id']]['test_spec'].get('script')),)
+        if path
+    })
+    retained = []
+    if phase == 'repair':
+        passed_paths = {
+            criteria[row['id']]['test_spec'].get('path', criteria[row['id']]['test_spec'].get('script'))
+            for row in rows if row.get('passed') and row['id'] in criteria
+        }
+        files = (state.get('checkpoint') or {}).get('files') or {}
+        retained = [
+            {'path': path, 'sha256': value}
+            for path, value in files.items()
+            if path in passed_paths - set(failed_paths)
+        ]
+
+    return dict(
+        eligible=True,
+        phase=phase,
+        reason='transient_verifier_error' if phase == 'review' else 'local_deterministic_failure',
+        failed_ids=failed_ids,
+        failed_paths=failed_paths,
+        retained=retained,
+        signature=signature,
+        attempt=count + 1,
+        max_attempts=cap,
+    )
 
 
 def _object(*names):

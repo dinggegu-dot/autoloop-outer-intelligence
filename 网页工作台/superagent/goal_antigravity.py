@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import selectors
+import shutil
 import stat
 import subprocess
 import sys
@@ -43,6 +44,19 @@ _ARTIFACT_CHANGE = {
         'content': {'type': 'string'},
     },
     'required': ['path', 'action', 'content'],
+    'additionalProperties': False,
+}
+SANDBOX_VERIFIERS = ('json_parse', 'python_syntax', 'python_unittest', 'node_syntax', 'node_test')
+MAX_SANDBOX_CHECKS = 6
+_SANDBOX_CHECK_TIMEOUT = 10
+_SANDBOX_OUTPUT_BYTES = 2000
+_VERIFY_REQUEST = {
+    'type': 'object',
+    'properties': {
+        'kind': {'type': 'string', 'enum': list(SANDBOX_VERIFIERS)},
+        'target': {'type': 'string'},
+    },
+    'required': ['kind', 'target'],
     'additionalProperties': False,
 }
 
@@ -197,12 +211,145 @@ def _apply(workspace, before, occupied, provided, changes):
             temporary.unlink(missing_ok=True)
 
 
-def _response_schema(schema, writable):
-    if not writable:
+def _verify_seatbelt(workspace, staging):
+    home = _owner_home()
+    blocked = [home / name for name in (
+        'Documents', 'Desktop', 'Downloads', '.codex', '.ssh', '.aws', '.agent-autoloop',
+        '.gemini', '.agents', 'Library/Application Support/Autoloop',
+    )]
+    return '\n'.join([
+        '(version 1)',
+        '(allow default)',
+        '(deny network*)',
+        '(deny file-write*)',
+        f'(allow file-write* (subpath {json.dumps(str(staging), ensure_ascii=False)}))',
+        f'(allow file-write* (literal "/dev/null"))',
+        *[f'(deny file-read* file-write* (subpath {json.dumps(str(path), ensure_ascii=False)}))'
+          for path in blocked if path != workspace and path not in workspace.parents],
+    ])
+
+
+def _resolve_workspace_target(workspace, relative):
+    cleaned = goal_checks._path(relative)
+    root = Path(workspace).resolve(strict=True)
+    current = root
+    for part in cleaned.split('/'):
+        current = current / part
+        if current.is_symlink():
+            raise ValueError('沙箱验证目标不能包含符号链接')
+    resolved = current.resolve(strict=True)
+    if resolved == root or root not in resolved.parents or not resolved.is_file():
+        raise ValueError('沙箱验证目标必须指向候选中存在的普通文件')
+    return cleaned, resolved
+
+
+def _truncate_output(raw):
+    text = raw if isinstance(raw, str) else raw.decode('utf-8', errors='replace')
+    encoded = text.encode('utf-8')
+    if len(encoded) <= _SANDBOX_OUTPUT_BYTES:
+        return text
+    return encoded[:_SANDBOX_OUTPUT_BYTES].decode('utf-8', errors='ignore') + '…'
+
+
+def run_sandboxed_verifications(workspace, requests, *, timeout=_SANDBOX_CHECK_TIMEOUT, use_seatbelt=True):
+    """在隔离只读沙箱中执行 Antigravity 角色提交的白名单验证命令并返回结构化回执。"""
+    if type(requests) is not list or len(requests) > MAX_SANDBOX_CHECKS:
+        raise ValueError('沙箱验证请求超出数量上限或格式无效')
+    root = Path(workspace).resolve(strict=True)
+    receipts = []
+    for item in requests:
+        if type(item) is not dict or set(item) != {'kind', 'target'}:
+            raise ValueError('沙箱验证项格式无效')
+        kind = item['kind']
+        if kind not in SANDBOX_VERIFIERS:
+            raise ValueError(f'不允许的沙箱验证类型：{kind}')
+        target, target_path = _resolve_workspace_target(root, item['target'])
+        started = time.monotonic()
+        if kind == 'json_parse':
+            try:
+                json.loads(target_path.read_text(encoding='utf-8'))
+                exit_code, stdout, stderr = 0, 'JSON 解析通过', ''
+            except (OSError, UnicodeDecodeError, ValueError) as error:
+                exit_code, stdout, stderr = 1, '', str(error)
+        elif kind == 'python_syntax':
+            if not target.endswith('.py'):
+                raise ValueError('python_syntax 仅支持 .py 文件')
+            try:
+                compile(target_path.read_text(encoding='utf-8'), target, 'exec')
+                exit_code, stdout, stderr = 0, 'Python 语法检查通过', ''
+            except (OSError, UnicodeDecodeError, SyntaxError, ValueError) as error:
+                exit_code, stdout, stderr = 1, '', str(error)
+        else:
+            if kind == 'python_unittest':
+                if not target.endswith('.py'):
+                    raise ValueError('python_unittest 仅支持 .py 文件')
+                argv = [sys.executable, '-I', '-B', '-m', 'unittest', target]
+            else:
+                if not target.endswith(('.js', '.mjs', '.cjs')):
+                    raise ValueError(f'{kind} 仅支持 .js/.mjs/.cjs 文件')
+                node_bin = shutil.which('node')
+                if not node_bin:
+                    receipts.append({
+                        'name': 'antigravity_sandbox_verify', 'kind': kind, 'target': target,
+                        'settled': True, 'paired': True, 'status': 'error', 'exit_code': -1,
+                        'stdout': '', 'stderr': '本机未安装 node，无法执行该项验证',
+                        'duration_ms': int((time.monotonic() - started) * 1000),
+                    })
+                    continue
+                flag = '--check' if kind == 'node_syntax' else '--test'
+                argv = [node_bin, flag, target]
+            with tempfile.TemporaryDirectory(prefix='autoloop-ag-verify-') as temp:
+                staging = Path(temp).resolve()
+                cmd = argv
+                if use_seatbelt and sys.platform == 'darwin' and _SANDBOX.is_file():
+                    policy = staging / 'verify.sb'
+                    policy.write_text(_verify_seatbelt(root, staging))
+                    cmd = [str(_SANDBOX), '-f', str(policy), *argv]
+                env = {
+                    'PATH': '/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin',
+                    'TMPDIR': str(staging),
+                    'PYTHONDONTWRITEBYTECODE': '1',
+                    'LANG': 'en_US.UTF-8',
+                }
+                try:
+                    proc = subprocess.run(
+                        cmd, cwd=root, env=env, stdin=subprocess.DEVNULL,
+                        capture_output=True, text=True, timeout=timeout, check=False,
+                    )
+                    exit_code = proc.returncode
+                    stdout, stderr = _truncate_output(proc.stdout), _truncate_output(proc.stderr)
+                except subprocess.TimeoutExpired:
+                    exit_code, stdout, stderr = 124, '', f'沙箱验证超时（>{timeout}s）'
+                except OSError as error:
+                    exit_code, stdout, stderr = -1, '', str(error)
+        duration_ms = int((time.monotonic() - started) * 1000)
+        receipts.append({
+            'name': 'antigravity_sandbox_verify',
+            'kind': kind,
+            'target': target,
+            'settled': True,
+            'paired': True,
+            'status': 'completed' if exit_code == 0 else 'failed',
+            'exit_code': exit_code,
+            'stdout': stdout,
+            'stderr': stderr,
+            'duration_ms': duration_ms,
+        })
+    return receipts
+
+
+def _response_schema(schema, writable, *, allow_sandbox_verify=False):
+    if not writable and not allow_sandbox_verify:
         return schema
-    return {'type': 'object', 'properties': {
-        'result': schema, 'changes': {'type': 'array', 'items': _ARTIFACT_CHANGE},
-    }, 'required': ['result', 'changes'], 'additionalProperties': False}
+    props = {'result': schema}
+    required = ['result']
+    if writable:
+        props['changes'] = {'type': 'array', 'items': _ARTIFACT_CHANGE}
+        required.append('changes')
+    if allow_sandbox_verify:
+        props['verify_requests'] = {'type': 'array', 'items': _VERIFY_REQUEST, 'maxItems': MAX_SANDBOX_CHECKS}
+        required.append('verify_requests')
+    return {'type': 'object', 'properties': props, 'required': required, 'additionalProperties': False}
 
 
 def _get_event(connection, deadline):
@@ -252,13 +399,14 @@ def _exchange(connection, *, staging, model, schema, packet, deadline, launch_ga
 
 
 def invoke(*, model, effort, sandbox, prompt, schema, workspace, output_dir, deadline,
-           launch_gate=contextlib.nullcontext, read_challenge=None):
+           launch_gate=contextlib.nullcontext, read_challenge=None, sandbox_verify=False):
     program = executable()
     if program is None:
         raise GoalAppServerError('provider_unavailable', '本机的 Google Antigravity CLI 暂不可用')
     writable = sandbox == 'workspace-write'
+    allow_verify = bool(sandbox_verify)
     evidence = dict(requested_model=model, effort=effort, sandbox=sandbox, started_ns=time.time_ns(),
-                    usage=None, tools=[])
+                    usage=None, tools=[], sandbox_verify_enabled=allow_verify)
     try:
         model_flags = ['--model', model, '--effort', effort]
         cli_model = None
@@ -269,10 +417,15 @@ def invoke(*, model, effort, sandbox, prompt, schema, workspace, output_dir, dea
             model_flags = ['--model', cli_model]
         workspace = Path(workspace).resolve(strict=True)
         checkpoint, files, occupied = _inputs(workspace)
-        response_schema = _response_schema(schema, writable)
+        response_schema = _response_schema(schema, writable, allow_sandbox_verify=allow_verify)
+        verify_hint = (
+            '可在 verify_requests 中提交最多 6 项只读隔离沙箱自测（kind 仅限 json_parse/python_syntax/'
+            'python_unittest/node_syntax/node_test，target 为相对文件路径），由宿主在应用变更后执行并记入回执。'
+            if allow_verify else '先仔细自查，不得声称运行了 shell 或工作台验收。'
+        )
         delivery = ('只通过 changes 提交文件变更。write 的 content 写完整文本，delete 的 content 留空。'
-                    '先仔细自查，不得声称运行了 shell 或工作台验收。' if writable else
-                    '本角色只读，直接返回要求的回执。')
+                    + verify_hint if writable else
+                    ('本角色只读，直接返回要求的回执。' + (verify_hint if allow_verify else '')))
         input_text = (f'{prompt}\n你只能处理下方工单候选文本。系统会核对路径并应用变更。'
                       f'不要调用任何工具。{delivery}\n候选文本文件：\n'
                       + json.dumps(files, ensure_ascii=False))
@@ -307,11 +460,12 @@ def invoke(*, model, effort, sandbox, prompt, schema, workspace, output_dir, dea
                                           schema=response_schema, packet=packet, deadline=deadline,
                                           launch_gate=launch_gate, evidence=evidence, cli_model=cli_model)
         with launch_gate():
+            verify_requests = reply.get('verify_requests', []) if (writable or allow_verify) and isinstance(reply, dict) else []
             if writable:
                 _apply(workspace, checkpoint, occupied, files, reply['changes'])
                 result = reply['result']
             else:
-                result = reply
+                result = reply['result'] if allow_verify else reply
                 if read_challenge:
                     evidence['tools'].append({
                         'name':'antigravity_context', 'settled':True, 'paired':True, 'status':'completed', 'exit_code':0,
@@ -320,6 +474,10 @@ def invoke(*, model, effort, sandbox, prompt, schema, workspace, output_dir, dea
                             for path, text in files.items()
                         ],
                     })
+            if allow_verify and verify_requests:
+                verifications = run_sandboxed_verifications(workspace, verify_requests)
+                evidence['tools'].extend(verifications)
+                evidence['sandbox_verifications'] = verifications
     except GoalAppServerError as error:
         error.evidence.update(evidence, ended_ns=time.time_ns(), failure_code=error.code)
         raise

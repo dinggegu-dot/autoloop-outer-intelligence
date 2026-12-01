@@ -22,6 +22,7 @@ MIXED_VERSION = 4
 CATALOGUE_VERSION = 5
 CODEX = 'codex-app-server'
 ANTIGRAVITY = 'antigravity-cli'
+ANTIGRAVITY_SANDBOX_VERIFY_ROLES = frozenset(('lead', 'implementer', 'reviewer'))
 ROLE_LABELS = {'lead': '负责人', 'advisor': '只读顾问', 'design_advisor': '复杂设计顾问',
                'implementer': '执行者', 'reviewer': '复核者'}
 ROLE_DESCRIPTIONS = {
@@ -88,6 +89,10 @@ def selectable_agents(*, include_antigravity=True):
         'models': {model: name for model, name in google['models'].items() if offered[model]},
         'model_efforts': {model: efforts for model, efforts in offered.items() if efforts},
         'unavailable_models': {model: google['models'][model] for model in GOOGLE_MODELS if not offered[model]},
+        'capabilities': {
+            'sandbox_verify_roles': sorted(ANTIGRAVITY_SANDBOX_VERIFY_ROLES),
+            'summary': '支持候选文本编辑与隔离沙箱受控自测（python/node/json 语法与单测白名单）',
+        },
     }
     return agents
 
@@ -184,8 +189,30 @@ def uses_antigravity(profile):
     return ANTIGRAVITY in (profile or {}).get('role_runtimes', {}).values()
 
 
+def role_capabilities(profile, role):
+    """返回指定角色在当前冻结配置下获准使用的工具能力边界。"""
+    runtime = role_runtime(profile, role)
+    writable = role in ('lead', 'implementer')
+    if runtime == ANTIGRAVITY:
+        return {
+            'runtime': runtime,
+            'read_workspace': True,
+            'write_workspace': writable,
+            'sandbox_verify': role in ANTIGRAVITY_SANDBOX_VERIFY_ROLES,
+            'shell': False,
+        }
+    return {
+        'runtime': runtime,
+        'read_workspace': True,
+        'write_workspace': writable,
+        'sandbox_verify': True,
+        'shell': True,
+    }
+
+
 def _codex_turn(**kwargs):
     from .goal_app_server import invoke
+    kwargs.pop('sandbox_verify', None)
     return invoke(**kwargs)
 
 
@@ -204,9 +231,12 @@ def invoke_role(profile, role, **kwargs):
     sandbox = kwargs.get('sandbox')
     if sandbox not in ('read-only', 'workspace-write') or (sandbox == 'workspace-write' and role not in ('lead', 'implementer')):
         raise ValueError('该角色未获所请求的工作区权限')
-    adapter = ROLE_ADAPTERS.get(role_runtime(profile, role))
+    runtime = role_runtime(profile, role)
+    adapter = ROLE_ADAPTERS.get(runtime)
     if adapter is None:
         raise ValueError('本机尚未安装本单指定的角色执行器')
+    if runtime == ANTIGRAVITY and 'sandbox_verify' not in kwargs and role in ANTIGRAVITY_SANDBOX_VERIFY_ROLES:
+        kwargs = {**kwargs, 'sandbox_verify': True}
     return adapter(model=profile['roles'][role], **kwargs)
 
 
