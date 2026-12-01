@@ -77,6 +77,15 @@ def write(path, text):
     path.write_text(text)
 
 
+def build_canary_workbench_app(source):
+    app = replace_once(source, "const ALLOW_PLAIN_CREATION=true;", "const ALLOW_PLAIN_CREATION=false;")
+    app = replace_once(app, "request,renewSession,initial:outer,callHistory,",
+                       "request,renewSession,initial:outer,callHistory,formalModelInputConsent:true,")
+    return app.replace("'/api/tasks", "'/api/outer-canary/tasks").replace(
+        "'/api/outer'", "'/api/outer-canary/drafts'"
+    ).replace("'/api/outer/", "'/api/outer-canary/")
+
+
 def frontend(formal, front):
     server = (formal / "server.py").read_text()
     server = replace_once(server, "import research_library", """from importlib.util import module_from_spec, spec_from_file_location
@@ -936,11 +945,16 @@ import research_library""")
       clearOrdinaryFocus: () => { if (linkedTask) { clearTaskFocus(); if (state) render(); } },
     });
   homeQueue?.initRoute();
-  if (new URLSearchParams(location.search).has('new')) {
+  const newParam = new URLSearchParams(location.search).get('new');
+  if (newParam !== null) {
     const clean = new URL(location.href);
     clean.searchParams.delete('new');
     history.replaceState(history.state, '', clean);
     showModal('#task-dialog');
+    if (newParam === 'plain' && teamMode) {
+      teamMode.checked = false;
+      syncTeamMode();
+    }
   }
   start();
 })();""")
@@ -956,12 +970,7 @@ import research_library""")
     candidate = replace_once(candidate, '<a id="map-link" href="/">王国地图</a><a href="#tickets">工单簿</a>',
                              '<a id="map-link" href="/#tasks">工单工作台</a><a href="/workbench">工单簿</a>')
     write(ui / "index.html", candidate)
-    app = replace_once((BOARD / "app.js").read_text(), "    form.hidden=!outer.workbench_entry;\n    byId('outer-opt-in').hidden=!outer.workbench_entry;\n", "")
-    app = replace_once(app, "launch.hidden=false;launch.textContent", "launch.hidden=true;launch.textContent")
-    app = replace_once(app, "if(new URLSearchParams(location.search).has('new'))launch.click();", "")
-    app = replace_once(app, "request,renewSession,initial:outer,callHistory,",
-                       "request,renewSession,initial:outer,callHistory,formalModelInputConsent:true,")
-    app = app.replace("'/api/tasks", "'/api/outer-canary/tasks").replace("'/api/outer'", "'/api/outer-canary/drafts'").replace("'/api/outer/", "'/api/outer-canary/")
+    app = build_canary_workbench_app((BOARD / "app.js").read_text())
     write(ui / "app.js", app)
     outer = (BOARD / "outer.js").read_text().replace("'/api/tasks/", "'/api/outer-canary/tasks/").replace(
         "'/api/outer/'", "'/api/outer-canary/'").replace("'/api/outer'", "'/api/outer-canary/drafts'")

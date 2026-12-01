@@ -980,17 +980,28 @@ console.log('SYSTEM_DEFAULT_FALLBACK_OK');
         chk_app = subprocess.run(["node", "--check", str(board_dir / "app.js")], capture_output=True, text=True, check=False)
         self.assertEqual(chk_app.returncode, 0, chk_app.stderr)
 
-        # 验证正式灰度重写后的独立工作台 /workbench 在 goal_team.js 持续加载失败（404）时，通过 /api/outer-canary/get 与 /api/outer-canary/event 渲染真实交付结构与收件回执
-        rewritten_app = app_js.replace("'/api/tasks", "'/api/outer-canary/tasks").replace(
-            "'/api/outer'", "'/api/outer-canary/drafts'"
-        ).replace("'/api/outer/", "'/api/outer-canary/")
+        # 验证正式灰度生成器 build_canary_workbench_app 对目标版 app.js 的真实构建通过且语法合法
+        import prepare_formal_canary
+        import tempfile
+        rewritten_app = prepare_formal_canary.build_canary_workbench_app(app_js)
+        self.assertIn("const ALLOW_PLAIN_CREATION=false;", rewritten_app)
         self.assertIn("'/api/outer-canary/get'", rewritten_app)
         self.assertIn("'/api/outer-canary/event'", rewritten_app)
         self.assertNotIn("'/api/outer/get'", rewritten_app)
         self.assertNotIn("'/api/outer/event'", rewritten_app)
+        self.assertIn("if (newParam === 'plain' && teamMode)", script)
+        with tempfile.TemporaryDirectory() as tmp_app_dir:
+            gen_app = Path(tmp_app_dir) / "app.js"
+            gen_app.write_text(rewritten_app, encoding="utf-8")
+            chk_gen = subprocess.run(["node", "--check", str(gen_app)], capture_output=True, text=True, check=False)
+            self.assertEqual(chk_gen.returncode, 0, chk_gen.stderr)
+
         degraded_start = rewritten_app.index("async function renderDegradedGoalView(outer){")
         degraded_end = rewritten_app.index("async function start(){", degraded_start)
         degraded_src = rewritten_app[degraded_start:degraded_end]
+        standalone_start = app_js.index("async function renderDegradedGoalView(outer){")
+        standalone_end = app_js.index("async function start(){", standalone_start)
+        standalone_src = app_js[standalone_start:standalone_end]
         degraded_probe = r"""
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -1001,35 +1012,45 @@ function makeNode(tag, text='') {
     append(...items) { this.children.push(...items); },
     replaceChildren(...items) { this.children = [...items]; },
     collectText() { return [this.textContent, ...this.children.map(c => c?.collectText ? c.collectText() : (c?.textContent || ''))].join('\n'); },
+    findLinks() {
+      const out = this.tagName === 'A' ? [this] : [];
+      for (const c of this.children) if (c?.findLinks) out.push(...c.findLinks());
+      return out;
+    },
   };
 }
-async function runDegraded(search, handler) {
+async function runDegraded(src, allowPlain, search, handler, extraNodes = {}) {
   const host = makeNode('div'); host.hidden = true;
-  const form = makeNode('form'); form.hidden = false;
+  const form = extraNodes.form || makeNode('form'); form.hidden = false;
   let noticeText = '';
+  const launch = extraNodes.launch || Object.assign(makeNode('button'), { hidden: true });
+  const nodes = { 'goal-team': host, launch, ...extraNodes };
   const ctx = {
+    ALLOW_PLAIN_CREATION: allowPlain,
     URLSearchParams,
     location: { search, reload(){} },
     document: { createElement: tag => makeNode(tag), createTextNode: text => ({ textContent: text }) },
-    byId: id => id === 'goal-team' ? host : null,
+    byId: id => nodes[id] || null,
     node: (tag, text) => makeNode(tag, text),
     form,
     notice: t => { noticeText = t; },
     request: handler,
   };
-  const fn = vm.runInNewContext(process.argv[1] + '\n;renderDegradedGoalView;', ctx);
+  const fn = vm.runInNewContext(src + '\n;renderDegradedGoalView;', ctx);
   await fn({ enabled: true, drafts: [] });
-  return { host, form, noticeText, rendered: host.collectText() };
+  return { host, form, launch, noticeText, rendered: host.collectText(), links: host.findLinks() };
 }
 
-// 1) ?goal=... 深链走 /api/outer-canary/get 并解析真实 execution.goal_execution.artifact_reviews[].files 结构
-const rGoal = await runDegraded('?goal=wb-fallback-42', async (path, body) => {
+// 1) ?goal=... 深链走 /api/outer-canary/get，解析真实 artifact_reviews[].files 与 journey.instruction
+const rGoal = await runDegraded(process.argv[1], false, '?goal=wb-fallback-42', async (path, body) => {
   assert.equal(path, '/api/outer-canary/get');
   assert.equal(body.ticket_id, 'wb-fallback-42');
   return {
-    id: 'wb-fallback-42', title: '降级可读工单标题', status: 'DELIVERED',
+    id: 'wb-fallback-42', title: '降级可读工单标题', status: 'AUTHORIZED',
     summary: '已完成交付汇总',
+    journey: { station: 'delivery', instruction: '已完成独立验收，可查看归档交付。' },
     execution: {
+      status: 'completed',
       goal_execution: {
         artifact_reviews: [
           { sequence: 2, state: 'accepted', artifact_sha256: 'deadbeef12345678', files: { 'reports/brief.md': 'abcdef0123456789' } },
@@ -1040,13 +1061,45 @@ const rGoal = await runDegraded('?goal=wb-fallback-42', async (path, body) => {
 });
 assert.equal(rGoal.host.hidden, false);
 assert.equal(rGoal.form.hidden, true);
+assert.equal(rGoal.launch.hidden, true);
 assert.match(rGoal.rendered, /团队工单降级视图/);
 assert.match(rGoal.rendered, /降级可读工单标题/);
+assert.match(rGoal.rendered, /当前进展：已完成独立验收，可查看归档交付。/);
 assert.match(rGoal.rendered, /交付 v2 文件：reports\/brief\.md/);
-assert.match(rGoal.noticeText, /独立降级视图/);
+assert.ok(rGoal.links.some(a => a.href === '/?new=plain#tasks'), 'formal canary degraded view must link plain creation back to main workbench');
 
-// 2) ?outer_event=... 深链走 /api/outer-canary/event 并呈现关联工单入口
-const rEvt = await runDegraded('?outer_event=evt-fallback-9', async (path, body) => {
+// 2) 盲评工单在锁票前不得在降级视图披露原始文件名、归档摘要或历史交付文件；锁票后恢复展示
+const blindPayload = {
+  id: 'wb-blind-1', title: '盲评对照工单', status: 'AUTHORIZED',
+  journey: { station: 'decision', instruction: '请逐例比较匿名回应，锁定评价后再决定是否签收。' },
+  acceptance_contract: { criteria: [{ required: true, verifier_id: 'blind-projection' }] },
+  blind_review: { candidate: 'cand-secret-1', artifact_sha256: '9999aaaa8888bbbb', status: 'awaiting_ballot', current: true },
+  prior_deliveries: [{ sequence: 1, state: 'accepted', artifact_sha256: '1111222233334444', files: { 'prior/secret.md': '5555666677778888' } }],
+  execution: {
+    status: 'awaiting_artifact_review',
+    goal_execution: {
+      artifact_reviews: [
+        { assignment: 'cand-secret-1', sequence: 2, state: 'pending', artifact_sha256: '9999aaaa8888bbbb', files: { 'secret/team_answer.md': 'abcd1234ef567890' } },
+      ],
+    },
+  },
+};
+const rBlindPre = await runDegraded(process.argv[1], false, '?goal=wb-blind-1', async () => blindPayload);
+assert.doesNotMatch(rBlindPre.rendered, /secret\/team_answer\.md/);
+assert.doesNotMatch(rBlindPre.rendered, /9999aaaa8888bbbb/);
+assert.doesNotMatch(rBlindPre.rendered, /prior\/secret\.md/);
+assert.match(rBlindPre.rendered, /盲评锁票前保护状态/);
+assert.match(rBlindPre.rendered, /当前进展：请逐例比较匿名回应/);
+
+const blindLockedPayload = {
+  ...blindPayload,
+  blind_review: { ...blindPayload.blind_review, status: 'locked' },
+};
+const rBlindPost = await runDegraded(process.argv[1], false, '?goal=wb-blind-1', async () => blindLockedPayload);
+assert.match(rBlindPost.rendered, /交付 v2 文件：secret\/team_answer\.md/);
+
+// 3) ?outer_event=... 深链走 /api/outer-canary/event 并呈现关联工单入口
+const rEvt = await runDegraded(process.argv[1], false, '?outer_event=evt-fallback-9', async (path, body) => {
   assert.equal(path, '/api/outer-canary/event');
   assert.equal(body.event_id, 'evt-fallback-9');
   return { event_id: 'evt-fallback-9', state: 'DONE', ticket_id: 'wb-fallback-42' };
@@ -1054,9 +1107,14 @@ const rEvt = await runDegraded('?outer_event=evt-fallback-9', async (path, body)
 assert.match(rEvt.rendered, /收件回执 evt-fallback-9/);
 assert.match(rEvt.rendered, /打开已关联工单 wb-fallback-42/);
 
-// 3) 首页降级（无 ?goal / ?outer_event）不得禁用独立工作台普通建单：保持 #new 可见、绑定 #launch、禁用团队选项与同意框
+// 4) 正式灰度 /workbench 首页降级（ALLOW_PLAIN_CREATION=false）保持表单与 #launch 隐藏，提供返回主工作台普通建单链接
+const rCanaryRoot = await runDegraded(process.argv[1], false, '', async () => ({}));
+assert.equal(rCanaryRoot.form.hidden, true);
+assert.equal(rCanaryRoot.launch.hidden, true);
+assert.ok(rCanaryRoot.links.some(a => a.href === '/?new=plain#tasks'));
+
+// 5) 独立工作台首页降级（ALLOW_PLAIN_CREATION=true）保持 #new 可见、绑定 #launch、禁用团队选项与同意框
 {
-  const host = makeNode('div'); host.hidden = true;
   let focusedGoal = false;
   const workflowEl = { checked: true, disabled: false };
   const goalInput = { focus() { focusedGoal = true; } };
@@ -1068,24 +1126,12 @@ assert.match(rEvt.rendered, /打开已关联工单 wb-fallback-42/);
   const submitBtn = makeNode('button', '登记目标');
   const executionBox = Object.assign(makeNode('details'), { hidden: true, open: false });
   const launch = makeNode('button'); launch.hidden = true;
-  const nodes = {
-    'goal-team': host, 'outer-opt-in': optIn, 'router-consent-field': consentField,
+  const rStandalone = await runDegraded(process.argv[2], true, '', async () => ({}), {
+    form, 'outer-opt-in': optIn, 'router-consent-field': consentField,
     'router-consent': consent, 'goal-entry-message': goalMsg, 'create-task-submit': submitBtn,
-    'execution': executionBox, 'launch': launch,
-  };
-  const ctx = {
-    URLSearchParams,
-    location: { search: '', reload(){} },
-    document: { createElement: tag => makeNode(tag), createTextNode: text => ({ textContent: text }) },
-    byId: id => nodes[id] || null,
-    node: (tag, text) => makeNode(tag, text),
-    form,
-    notice() {},
-    request: async () => ({}),
-  };
-  const fn = vm.runInNewContext(process.argv[1] + '\n;renderDegradedGoalView;', ctx);
-  await fn({ enabled: true, drafts: [] });
-  assert.equal(form.hidden, false, 'root degraded view must keep plain ticket form visible');
+    'execution': executionBox, launch,
+  });
+  assert.equal(rStandalone.form.hidden, false, 'standalone root degraded view must keep plain ticket form visible');
   assert.equal(workflowEl.checked, false);
   assert.equal(workflowEl.disabled, true);
   assert.equal(optIn.hidden, true);
@@ -1104,7 +1150,10 @@ assert.match(rEvt.rendered, /打开已关联工单 wb-fallback-42/);
 }
 console.log('DEGRADED_WORKBENCH_OK');
 """
-        res_deg = subprocess.run(["node", "--input-type=module", "-e", degraded_probe, degraded_src], capture_output=True, text=True, check=False)
+        res_deg = subprocess.run(
+            ["node", "--input-type=module", "-e", degraded_probe, degraded_src, standalone_src],
+            capture_output=True, text=True, check=False,
+        )
         self.assertEqual(res_deg.returncode, 0, res_deg.stderr)
         self.assertIn("DEGRADED_WORKBENCH_OK", res_deg.stdout)
 

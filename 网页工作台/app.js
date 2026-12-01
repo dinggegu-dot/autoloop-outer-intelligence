@@ -1,4 +1,5 @@
 'use strict';
+const ALLOW_PLAIN_CREATION=true;
 const byId=id=>document.getElementById(id);
 const scriptURL=document.currentScript.src;
 const form=byId('new'), selector=byId('tasks'), detail=byId('detail');
@@ -293,12 +294,30 @@ async function renderDegradedGoalView(outer){
   const homeLink=node('a','返回工作台首页');
   homeLink.href='/#tasks';
   actions.append(retry,document.createTextNode(' '),homeLink);
+  if(!ALLOW_PLAIN_CREATION){
+    const plainLink=node('a','新建普通工单（返回主工作台）');
+    plainLink.href='/?new=plain#tasks';
+    actions.append(document.createTextNode(' '),plainLink);
+  }
   section.append(head,tip,actions);
   const params=new URLSearchParams(location.search);
   const goalId=params.get('goal') || '';
   const eventId=params.get('outer_event') || '';
   const station=params.get('station') || '';
   const drafts=Array.isArray(outer?.drafts) ? outer.drafts : [];
+  const sameBlindCandidate=(review,cand)=>Boolean(review && cand && review.candidate===cand.assignment && review.artifact_sha256===cand.artifact_sha256);
+  const blindRequired=(r,cand)=>sameBlindCandidate(r.blind_review,cand) ||
+    Boolean(r.acceptance_contract?.criteria?.some(item=>item.required && item.verifier_id==='blind-projection')) ||
+    Boolean(r.blind_review) || Boolean(r.blind_status);
+  const currentBlindStatus=(r,cand)=>r.execution
+    ? (sameBlindCandidate(r.blind_review,cand) && r.blind_review.current!==false && r.blind_review.status)
+    : r.blind_status;
+  const blindLocked=(r,cand)=>currentBlindStatus(r,cand)==='locked';
+  const isProtectedBlindCandidate=(r,cand)=>{
+    if(!blindRequired(r,cand)) return false;
+    if(r.execution?.status==='completed') return false;
+    return !blindLocked(r,cand);
+  };
   if(goalId){
     let row=drafts.find(item=>item?.id===goalId) || null;
     try{row=await request('/api/outer/get',{ticket_id:goalId});}catch{}
@@ -306,14 +325,18 @@ async function renderDegradedGoalView(outer){
       const title=row.title || row.name || row.goal_contract?.goal_statement || row.summary || goalId;
       section.append(node('h3',title),node('p','工单号：'+row.id+' · 状态：'+(row.status || '待核对')));
       if(row.summary)section.append(node('p',row.summary));
-      if(row.journey?.reason)section.append(node('p','当前进展：'+row.journey.reason));
+      const progressText=row.journey?.instruction || row.journey?.reason;
+      if(progressText)section.append(node('p','当前进展：'+progressText));
       if(row.journey?.next)section.append(node('p','下一步：'+row.journey.next));
-      const candidates=[
-        ...(row.execution?.goal_execution?.artifact_reviews || []),
-        ...(row.prior_deliveries || []),
-      ];
-      for(const cand of candidates){
+      const currentCandidates=row.execution?.goal_execution?.artifact_reviews || [];
+      const canReadPrior=!blindRequired(row,null) || row.execution?.status==='completed';
+      const priorCandidates=canReadPrior ? (row.prior_deliveries || []) : [];
+      for(const cand of [...currentCandidates,...priorCandidates]){
         const seq=cand?.sequence!=null ? ('交付 v'+cand.sequence) : '交付候选';
+        if(isProtectedBlindCandidate(row,cand)){
+          section.append(node('p',seq+'：当前处于盲评锁票前保护状态，已隐藏原始文件与归档摘要；请重新加载完整工作台完成匿名对照并锁票后再查看。'));
+          continue;
+        }
         const fileEntries=Object.entries(cand?.files || {});
         if(fileEntries.length){
           for(const [fpath,sha] of fileEntries){
@@ -369,16 +392,23 @@ async function renderDegradedGoalView(outer){
   const goalMsg=byId('goal-entry-message');if(goalMsg)goalMsg.hidden=true;
   const fallbackBox=byId('router-team-fallback');if(fallbackBox)fallbackBox.hidden=true;
   const submitBtn=byId('create-task-submit');if(submitBtn)submitBtn.textContent='登记任务';
-  const executionBox=byId('execution');if(executionBox){executionBox.hidden=false;executionBox.open=true;}
+  const executionBox=byId('execution');
   const launch=byId('launch');
-  if(launch){
-    launch.hidden=false;
-    launch.textContent='＋ 新建普通工单';
-    launch.onclick=()=>{form.hidden=false;form.elements?.goal?.focus?.();};
+  if(ALLOW_PLAIN_CREATION){
+    if(executionBox){executionBox.hidden=false;executionBox.open=true;}
+    if(launch){
+      launch.hidden=false;
+      launch.textContent='＋ 新建普通工单';
+      launch.onclick=()=>{form.hidden=false;form.elements?.goal?.focus?.();};
+    }
+    form.hidden=Boolean(goalId || eventId);
+    if(!form.hidden && params.has('new'))form.elements?.goal?.focus?.();
+    notice('完整团队脚本暂不可用，已以独立降级视图展示团队工单；普通工单仍可正常新建与查看。');
+  }else{
+    if(launch)launch.hidden=true;
+    form.hidden=true;
+    notice('完整团队脚本暂不可用，已以独立降级视图展示团队工单；如需新建普通工单请返回主工作台。');
   }
-  form.hidden=Boolean(goalId || eventId);
-  if(!form.hidden && params.has('new'))form.elements?.goal?.focus?.();
-  notice('完整团队脚本暂不可用，已以独立降级视图展示团队工单；普通工单仍可正常新建与查看。');
 }
 async function start(){try{await renewSession();
   const outer=outerMounted ? null : await request('/api/outer');
@@ -400,7 +430,7 @@ async function start(){try{await renewSession();
       regularOpen:async id=>{selected=id;await refresh();detail.scrollIntoView({block:'start'});},
       regularVisibility:visible=>{byId('execution').hidden=!visible;byId('execution').open=visible;},
     });
-    const launch=byId('launch');launch.hidden=false;launch.textContent='＋ 新建工单';
+    const launch=byId('launch');launch.hidden=!ALLOW_PLAIN_CREATION;launch.textContent='＋ 新建工单';
     launch.onclick=()=>{form.hidden=false;form.elements.goal.focus();};
     form.hidden=true;
     byId('execution').hidden=true;
@@ -456,13 +486,15 @@ async function start(){try{await renewSession();
       teamProfile.load({force:true});
     }
     syncGoalMode();
-    if(new URLSearchParams(location.search).has('new'))launch.click();
+    if(ALLOW_PLAIN_CREATION && new URLSearchParams(location.search).has('new'))launch.click();
     outerMounted=true;
   }else if(outer?.enabled){
     try{
       const {mountOuter}=await import('./outer.js');
-      form.hidden=!outer.workbench_entry;
-      byId('outer-opt-in').hidden=!outer.workbench_entry;
+      if(ALLOW_PLAIN_CREATION){
+        form.hidden=!outer.workbench_entry;
+        byId('outer-opt-in').hidden=!outer.workbench_entry;
+      }
       mountOuter(request,notice,async id=>{selected=id;byId('execution').open=true;await refresh();detail.scrollIntoView();});outerMounted=true;
     }catch{
       routerEnabled=false;
