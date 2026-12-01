@@ -685,7 +685,7 @@ import research_library""")
           const incomingVer = Number.isInteger(rawVer) && rawVer >= 0 ? rawVer : null;
           if (incomingVer !== null && savedTeamVersion !== null && incomingVer < savedTeamVersion) {
             // 忽略落后于已确认版本的延迟 GET / 保存 / 冲突回执，保留最新分工预览、缓存与发送许可状态。
-            if (mode === 'save' || (mode === 'get' && source === 'defaultTeam' && (!defaultTeamControl || !defaultTeamControl.isDirty()))) {
+            if (mode === 'save' || (mode === 'get' && source === 'defaultTeam' && (editorTeamVersion === null || !defaultTeamControl || !defaultTeamControl.isDirty()))) {
               editorTeamVersion=incomingVer;
               pendingConflictVersion=savedTeamVersion;
               pendingConflictSummary=summarizeTeamFn
@@ -709,7 +709,7 @@ import research_library""")
               pendingConflictSummary='';
             } else if (mode === 'conflict') {
               pendingConflictVersion=incomingVer;
-            } else if (source === 'defaultTeam' && (!defaultTeamControl || !defaultTeamControl.isDirty())) {
+            } else if (source === 'defaultTeam' && (editorTeamVersion === null || !defaultTeamControl || !defaultTeamControl.isDirty())) {
               editorTeamVersion=incomingVer;
               pendingConflictVersion=null;
               pendingConflictSummary='';

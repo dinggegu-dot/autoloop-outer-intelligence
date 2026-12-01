@@ -120,8 +120,20 @@ function syncTeamFallbackUI(){
   const isOuter=routerEnabled && form.elements.workflow?.checked && !form.elements.workflow?.disabled;
   box.hidden=!(isOuter && teamDefaultsError && !teamProfile?.isDirty() && !frozenCreation);
 }
-form.oninput=event=>{formVersion+=1;if(event.target?.id!=='router-consent'){creation='';frozenCreation=null;}syncConsentRecipient?.();syncTeamFallbackUI();};
-form.addEventListener('change',event=>{formVersion+=1;if(event.target?.id!=='router-consent'){creation='';frozenCreation=null;}syncTeamFallbackUI();});
+function clearFrozenAndResetFallback(){
+  const hadFrozen=Boolean(frozenCreation);
+  creation='';
+  frozenCreation=null;
+  if(hadFrozen && !teamDefaultsError && useSystemDefaultFallback){
+    useSystemDefaultFallback=false;
+    const cb=byId('router-use-system-default');
+    if(cb)cb.checked=false;
+    const consent=byId('router-consent');
+    if(consent)consent.checked=false;
+  }
+}
+form.oninput=event=>{formVersion+=1;if(event.target?.id!=='router-consent')clearFrozenAndResetFallback();syncConsentRecipient?.();syncTeamFallbackUI();};
+form.addEventListener('change',event=>{formVersion+=1;if(event.target?.id!=='router-consent')clearFrozenAndResetFallback();syncConsentRecipient?.();syncTeamFallbackUI();});
 form.addEventListener('reset',()=>setTimeout(()=>{formVersion+=1;creation='';frozenCreation=null;useSystemDefaultFallback=false;const cb=byId('router-use-system-default');if(cb)cb.checked=false;teamProfile?.apply(savedDefaults);syncConsentRecipient?.();syncTeamFallbackUI();},0));
 byId('router-use-system-default')?.addEventListener('change',event=>{
   useSystemDefaultFallback=Boolean(event.target.checked);
@@ -394,7 +406,16 @@ async function renderDegradedGoalView(outer){
   }else{
     const listTitle=node('h3',station ? ('团队工单（筛选：'+station+'）') : '团队工单列表');
     section.append(listTitle);
-    const filtered=station ? drafts.filter(item=>(item?.journey?.station || '')===station) : drafts;
+    const degradedStation=item=>{
+      if(item?.needs_model_consent===true && !['PAUSED','STOPPED'].includes(item?.status)) return 'decision';
+      return item?.journey?.station || '';
+    };
+    const filtered=station ? drafts.filter(item=>degradedStation(item)===station) : drafts;
+    if(station){
+      const clearLink=node('a','清除筛选 · 查看全部团队工单');
+      clearLink.href=location.pathname || '/workbench';
+      section.append(clearLink);
+    }
     if(!filtered.length){
       section.append(node('p','当前没有可展示的团队工单。'));
     }else{

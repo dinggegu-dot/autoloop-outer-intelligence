@@ -267,7 +267,7 @@ class FormalOuterCanaryTests(unittest.TestCase):
         self.assertIn("if (event.target !== teamConsent) clearPendingIfDraftChanged();", script)
         self.assertIn("expected_version:expectedVersion", script)
         self.assertIn("editorTeamVersion=incomingVer;", script)
-        self.assertIn("if (source === 'defaultTeam' && (!defaultTeamControl || !defaultTeamControl.isDirty()))", script)
+        self.assertIn("if (source === 'defaultTeam' && (editorTeamVersion === null || !defaultTeamControl || !defaultTeamControl.isDirty()))", script)
         self.assertIn("incomingVer < savedTeamVersion", script)
         self.assertIn("modUrl.searchParams.set('retry', String(teamModuleAttempt));", script)
         self.assertIn("const loadTeamModule=()=>{", script)
@@ -845,6 +845,16 @@ storage.set('autoloop.team.test', JSON.stringify(legacyLocal));
 ctx.defaultTeamControl = { isDirty: () => true };
 fn(v5, 6, { mode: 'get', authoritative: true, source: 'teamProfile' });
 assert.deepEqual(JSON.parse(storage.get('autoloop.team.test')), legacyLocal, 'in-flight/unsynced migration must preserve localStorage cache');
+
+// 7) 旧版浏览器待迁移配置首次加载 defaultTeam（editorTeamVersion===null 且 isDirty()===true）仍须初始化 editorTeamVersion=0 以便点击保存迁移；后续刷新则保持原版本 0
+ctx.savedTeamVersion = null;
+ctx.editorTeamVersion = null;
+ctx.pendingConflictVersion = null;
+ctx.defaultTeamControl = { isDirty: () => true };
+fn(null, 0, { mode: 'get', authoritative: false, source: 'defaultTeam' });
+assert.equal(ctx.editorTeamVersion, 0, 'initial defaultTeam load must bind editorTeamVersion=0 even for unmigrated local config');
+fn(v5, 1, { mode: 'get', authoritative: true, source: 'defaultTeam' });
+assert.equal(ctx.editorTeamVersion, 0, 'subsequent reload while dirty must keep editorTeamVersion=0 for 409 CAS');
 console.log('DELAYED_SAVE_RACE_OK');
 """
         import subprocess
@@ -999,6 +1009,7 @@ console.log('SYSTEM_DEFAULT_FALLBACK_OK');
         self.assertIn("async function renderDegradedGoalView(outer)", app_js)
         self.assertIn("let beforeDigest='invalid';", app_js)
         self.assertIn("const postFormVersion=formVersion;", app_js)
+        self.assertIn("function clearFrozenAndResetFallback()", app_js)
         self.assertIn("if (newRequestBtn) newRequestBtn.hidden = !pendingTeamSubmit || working;", script)
         self.assertIn("if (mySubmitGen !== submitGeneration) return;", script)
         self.assertIn("const postEditVersion = formEditVersion;", script)
@@ -1223,6 +1234,35 @@ assert.ok(rCanaryRoot.links.some(a => a.href === '/?new=plain#tasks'));
   assert.equal(form.hidden, true, 'degraded view must hide form when server workbench_entry is false');
   assert.equal(launch.hidden, true);
   assert.match(ctx.noticeText, /未开放建单/);
+}
+
+// 7) 降级工单簿 ?station=decision 必须纳入 needs_model_consent=true 的有效草稿，并提供清除筛选链接
+{
+  const host = makeNode('div'); host.hidden = true;
+  const form = makeNode('form');
+  const ctx = {
+    ALLOW_PLAIN_CREATION: false,
+    URLSearchParams,
+    location: { pathname: '/workbench', search: '?station=decision', reload(){} },
+    document: { createElement: tag => makeNode(tag), createTextNode: text => ({ textContent: text }) },
+    byId: id => id === 'goal-team' ? host : null,
+    node: (tag, text) => makeNode(tag, text),
+    form,
+    notice() {},
+    request: async () => ({}),
+  };
+  const fn = vm.runInNewContext(process.argv[1] + '\n;renderDegradedGoalView;', ctx);
+  await fn({
+    enabled: true,
+    drafts: [
+      { id: 'wb-consent-1', title: '待授权渠道草稿', status: 'DRAFT', needs_model_consent: true, journey: { station: 'flight' } },
+      { id: 'wb-stopped-1', title: '已取消旧草稿', status: 'STOPPED', needs_model_consent: true, journey: { station: 'dock' } },
+    ],
+  });
+  const text = host.collectText();
+  assert.match(text, /待授权渠道草稿/, 'needs_model_consent active draft must appear under station=decision');
+  assert.doesNotMatch(text, /已取消旧草稿/, 'stopped draft must NOT appear under station=decision');
+  assert.ok(host.findLinks().some(a => a.textContent.includes('清除筛选') && a.href === '/workbench'));
 }
 console.log('DEGRADED_WORKBENCH_OK');
 """
