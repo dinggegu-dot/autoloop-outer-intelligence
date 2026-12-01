@@ -314,6 +314,18 @@ import research_library""")
         if (!hasTicket && !hasEvent) {
           throw Error('登记回执缺少工单或事件编号，已保留原草稿与请求编号，请重试或刷新核对。');
         }
+        if (synthetic) {
+          if (!pendingTeamSubmit) node('#task-dialog').close();
+          if (homeQueue?.openTeamResult) {
+            await homeQueue.openTeamResult(result);
+          } else {
+            const target = new URL('/workbench', location.origin);
+            if (result.ticket_id) target.searchParams.set('goal', result.ticket_id);
+            else target.searchParams.set('outer_event', result.event_id);
+            location.assign(target);
+          }
+          return;
+        }
         if (pendingTeamSubmit?.request_id === body.request_id) {
           requestId = null;
           pendingTeamSubmit = null;
@@ -324,9 +336,6 @@ import research_library""")
           intakeStatus.textContent = '上一条工单已登记（' + (result.ticket_id || result.event_id) + '），您正在编辑的新草稿已保留。';
           return;
         }
-        requestId = null;
-        pendingTeamSubmit = null;
-        pendingTeamDraft = null;
         useSystemDefaultFallback = false;
         if (useSystemDefaultInput) useSystemDefaultInput.checked = false;
         syncPendingSubmitUI();
@@ -392,6 +401,10 @@ import research_library""")
   let ensureTeamDefaultsReady=null, formEditVersion=0, submitGeneration=0, pendingTeamSubmit=null, pendingTeamDraft=null;
   const syncPendingSubmitUI=()=>{
     if (newRequestBtn) newRequestBtn.hidden = !pendingTeamSubmit || working;
+    for (const id of ['#outer-canary-submit', '#outer-team-canary-submit']) {
+      const btn = node(id);
+      if (btn) btn.disabled = Boolean(pendingTeamSubmit || working);
+    }
   };
   const effectiveTeamChoices=()=>{
     if (useSystemDefaultFallback && !teamProfile?.isDirty()) return null;

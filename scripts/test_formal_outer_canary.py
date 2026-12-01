@@ -1184,6 +1184,29 @@ assert.ok(rCanaryRoot.links.some(a => a.href === '/?new=plain#tasks'));
   assert.equal(form.hidden, false);
   assert.equal(focusedGoal, true);
 }
+
+// 6) 独立工作台服务端关闭 workbench_entry=false 时，降级视图不得开放建单表单
+{
+  const form = makeNode('form'); form.hidden = false;
+  const launch = makeNode('button'); launch.hidden = false;
+  const ctx = {
+    ALLOW_PLAIN_CREATION: true,
+    URLSearchParams,
+    location: { search: '', reload(){} },
+    document: { createElement: tag => makeNode(tag), createTextNode: text => ({ textContent: text }) },
+    byId: id => ({ 'goal-team': makeNode('div'), launch })[id] || null,
+    node: (tag, text) => makeNode(tag, text),
+    form,
+    notice(t) { ctx.noticeText = t; },
+    noticeText: '',
+    request: async () => ({}),
+  };
+  const fn = vm.runInNewContext(process.argv[2] + '\n;renderDegradedGoalView;', ctx);
+  await fn({ enabled: true, workbench_entry: false, drafts: [] });
+  assert.equal(form.hidden, true, 'degraded view must hide form when server workbench_entry is false');
+  assert.equal(launch.hidden, true);
+  assert.match(ctx.noticeText, /未开放建单/);
+}
 console.log('DEGRADED_WORKBENCH_OK');
 """
         res_deg = subprocess.run(
@@ -1200,6 +1223,8 @@ console.log('DEGRADED_WORKBENCH_OK');
         hq_src = hq_path.read_text(encoding="utf-8")
         self.assertIn("callHistory: createLazyCallHistory,", hq_src)
         self.assertIn("await loaded.defaultTeam.reload();", script)
+        self.assertIn("if (!pendingTeamSubmit) node('#task-dialog').close();", script)
+        self.assertIn("for (const id of ['#outer-canary-submit', '#outer-team-canary-submit'])", script)
         lazy_start = hq_src.index("  function createLazyCallHistory(placeholder, call) {")
         lazy_end = hq_src.index("  const clearStageParams =", lazy_start)
         lazy_src = hq_src[lazy_start:lazy_end]
@@ -1308,6 +1333,31 @@ async function runSuite(src, fnName, extraCtx) {
 
 await runSuite(process.argv[1], 'request', { csrf: 'tok-1' });
 await runSuite(process.argv[2], 'canaryRequest', { csrf: 'tok-1', session: async () => {} });
+
+// 验证独立工作台 app.js 的 request() 遇到 403 会话失效时先刷新 /api/session 更新 CSRF 再重试一次并保留原请求体
+{
+  const calls = [];
+  let postAttempts = 0;
+  const ctx = {
+    csrf: 'stale-csrf',
+    async fetch(url, opts) {
+      calls.push({ url, csrf: opts?.headers?.['X-Odyssey-CSRF'] || null, body: opts?.body || null });
+      if (url === '/api/session') return { ok: true, status: 200, async json() { return { csrf: 'fresh-csrf' }; } };
+      postAttempts += 1;
+      if (postAttempts === 1) return { ok: false, status: 403, async json() { return { error: '会话已过期' }; } };
+      return { ok: true, status: 200, async json() { return { ticket_id: 'wb-recovered', ok: true }; } };
+    },
+  };
+  const req = vm.runInNewContext(process.argv[1] + '\n;request;', ctx);
+  const frozenBody = { workflow: 'outer', name: '恢复单', goal: '测试续期', request_id: 'req-keep-1' };
+  const res = await req('/api/tasks', frozenBody);
+  assert.equal(res.ticket_id, 'wb-recovered');
+  assert.equal(ctx.csrf, 'fresh-csrf');
+  assert.deepEqual(calls.map(c => c.url), ['/api/tasks', '/api/session', '/api/tasks']);
+  assert.equal(calls[0].csrf, 'stale-csrf');
+  assert.equal(calls[2].csrf, 'fresh-csrf');
+  assert.equal(calls[2].body, JSON.stringify(frozenBody));
+}
 console.log('CALLS_ARRAY_GUARD_OK');
 """
         res = subprocess.run(

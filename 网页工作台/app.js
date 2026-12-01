@@ -8,8 +8,22 @@ let selected=new URLSearchParams(location.search).get('task')||'', csrf='', crea
 const node=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text});
 const notice=text=>{byId('notice').textContent=text;};
 async function request(path,body){
-  const options=body?{method:'POST',headers:{'Content-Type':'application/json','X-Odyssey-CSRF':csrf},body:JSON.stringify(body)}:{cache:'no-store'};
-  const response=await fetch(path,options);
+  const send=()=>{
+    const options=body?{method:'POST',headers:{'Content-Type':'application/json','X-Odyssey-CSRF':csrf},body:JSON.stringify(body),credentials:'same-origin'}:{cache:'no-store',credentials:'same-origin'};
+    return fetch(path,options);
+  };
+  let response=await send();
+  if(response.status===403 && path!=='/api/session'){
+    const sRes=await fetch('/api/session',{cache:'no-store',credentials:'same-origin'});
+    if(sRes.ok){
+      let sData=null;
+      try{sData=await sRes.json();}catch{}
+      if(sData?.csrf){
+        csrf=sData.csrf;
+        response=await send();
+      }
+    }
+  }
   let data=null, parseFailed=false;
   try{data=await response.json();}catch{parseFailed=true;}
   if(!response.ok)throw new Error(data?.error||'请求结果未确认');
@@ -406,7 +420,8 @@ async function renderDegradedGoalView(outer){
   const submitBtn=byId('create-task-submit');if(submitBtn)submitBtn.textContent='登记任务';
   const executionBox=byId('execution');
   const launch=byId('launch');
-  if(ALLOW_PLAIN_CREATION){
+  const canCreatePlain=ALLOW_PLAIN_CREATION && outer?.workbench_entry!==false;
+  if(canCreatePlain){
     if(executionBox){executionBox.hidden=false;executionBox.open=true;}
     if(launch){
       launch.hidden=false;
@@ -419,7 +434,9 @@ async function renderDegradedGoalView(outer){
   }else{
     if(launch)launch.hidden=true;
     form.hidden=true;
-    notice('完整团队脚本暂不可用，已以独立降级视图展示团队工单；如需新建普通工单请返回主工作台。');
+    notice(ALLOW_PLAIN_CREATION
+      ? '完整团队脚本暂不可用，已以独立降级视图展示团队工单；当前入口未开放建单。'
+      : '完整团队脚本暂不可用，已以独立降级视图展示团队工单；如需新建普通工单请返回主工作台。');
   }
 }
 async function start(){try{await renewSession();

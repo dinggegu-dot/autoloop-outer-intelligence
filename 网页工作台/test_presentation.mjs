@@ -1556,3 +1556,77 @@ test('重复刷新目录时持续保留用户未保存的推理强度草稿，�
  assert.equal(saveBtn.disabled,false,'restored xhigh must clear unavailable state');
  assert.equal(selects()[2].value,'xhigh');
 });
+
+test('内嵌工单提交补充后在回执前返回并重开输入新草稿，旧回执不得清空新输入的补充内容',async t=>{
+ const {mountGoalTeam}=await import('./goal_team.js');
+ const previous={window:globalThis.window,document:globalThis.document,location:globalThis.location,
+  history:globalThis.history,requestAnimationFrame:globalThis.requestAnimationFrame,sessionStorage:globalThis.sessionStorage};
+ t.after(()=>Object.assign(globalThis,previous));
+ const storage=new Map();
+ const root=new GoalElement('root');
+ root.closest=selector=>selector==='[hidden]' && root.hidden ? root : null;
+ Object.assign(globalThis,{
+  window:{addEventListener(){}},
+  document:{hidden:false,createElement:tag=>new GoalElement(tag),addEventListener(){}},
+  location:{origin:'http://127.0.0.1:8765',href:'http://127.0.0.1:8765/?goal=wb-draft1&goal_panel=feedback#tasks',pathname:'/',search:'?goal=wb-draft1&goal_panel=feedback',hash:'#tasks'},
+  history:{
+   state:null,
+   pushState(_s,_t,u){
+    const parsed=new URL(String(u),'http://127.0.0.1:8765');
+    globalThis.location.href=parsed.href; globalThis.location.search=parsed.search; globalThis.location.hash=parsed.hash;
+   },
+   replaceState(_s,_t,u){
+    const parsed=new URL(String(u),'http://127.0.0.1:8765');
+    globalThis.location.href=parsed.href; globalThis.location.search=parsed.search; globalThis.location.hash=parsed.hash;
+   },
+  },
+  sessionStorage:{
+   getItem:k=>storage.get(k) ?? null,
+   setItem:(k,v)=>storage.set(k,String(v)),
+   removeItem:k=>storage.delete(k),
+  },
+  requestAnimationFrame:()=>{},
+ });
+ t.mock.method(globalThis,'setInterval',()=>0);
+ const row={
+  id:'wb-draft1',status:'AUTHORIZED',revision:2,goal_revision:1,acceptance_revision:1,
+  allow_model_input:true,ticket_team:{id:'wb-draft1'},journey:{station:'flight'},
+ };
+ let resolveSubmit;
+ const team=mountGoalTeam(root,{
+  initial:{drafts:[row]},
+  inlineShell:true,
+  formalModelInputConsent:true,
+  request:async(path)=>{
+   if(path==='/api/outer') return {drafts:[row]};
+   if(path==='/api/outer/get') return row;
+   if(path==='/api/outer/submit') return new Promise(resolve=>{resolveSubmit=resolve;});
+   return {};
+  },
+ });
+ await flushGoalUI();
+ const field1=root.querySelector('#goal-supplement-text');
+ assert.ok(field1,'supplement textarea should render');
+ field1.value='第一次提交的补充';
+ field1.oninput();
+ root.querySelector('#goal-submit-supplement').onclick();
+ root.querySelector('dialog').querySelectorAll('button')[1].onclick();
+ await flushGoalUI();
+ assert.ok(resolveSubmit,'submit request should be in flight');
+ // 回执尚未返回时退出并重新打开同一工单，在同草稿键下写入新的补充内容
+ root.hidden=true;
+ team.deactivate();
+ root.hidden=false;
+ team.open('wb-draft1','feedback');
+ await flushGoalUI();
+ const field2=root.querySelector('#goal-supplement-text');
+ assert.ok(field2);
+ field2.value='重新打开后输入的新补充内容';
+ field2.oninput();
+ // 旧提交回执到达：必须清除旧请求指纹，但绝不能清空新草稿内容
+ resolveSubmit({event_id:'evt-old-1'});
+ await flushGoalUI();
+ const saved=JSON.parse(storage.get('autoloop-goal-draft:wb-draft1/router-feedback') || '{}');
+ assert.equal(saved.text,'重新打开后输入的新补充内容');
+ assert.equal(saved.requests,undefined);
+});

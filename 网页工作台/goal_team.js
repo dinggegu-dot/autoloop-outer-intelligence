@@ -658,6 +658,7 @@ function restorePosition(parent, saved) {
 }
 function draftStore() {
   const content = new Map();
+  const versions = new Map();
   return key => {
     if (!content.has(key)) {
       let saved;
@@ -665,16 +666,37 @@ function draftStore() {
       content.set(key,saved || {});
     }
     const draft = content.get(key);
+    const persist = () => {
+      try { sessionStorage.setItem('autoloop-goal-draft:'+key,JSON.stringify(draft)); } catch {}
+    };
+    const clearAll = () => {
+      content.delete(key);
+      versions.delete(key);
+      try { sessionStorage.removeItem('autoloop-goal-draft:'+key); } catch {}
+    };
     return {
       data: draft,
+      version() { return versions.get(key) || 0; },
       save(fields) {
+        if (Object.keys(fields).some(name => name !== 'requests')) {
+          versions.set(key, (versions.get(key) || 0) + 1);
+        }
         Object.assign(draft,fields);
-        try { sessionStorage.setItem('autoloop-goal-draft:'+key,JSON.stringify(draft)); } catch {}
+        persist();
       },
-      clear() {
-        content.delete(key);
-        try { sessionStorage.removeItem('autoloop-goal-draft:'+key); } catch {}
+      clearRequest(fingerprint) {
+        if (draft.requests && Object.hasOwn(draft.requests, fingerprint)) {
+          delete draft.requests[fingerprint];
+          if (!Object.keys(draft.requests).length) delete draft.requests;
+          if (Object.keys(draft).length) persist();
+          else clearAll();
+        }
       },
+      clearIfVersion(expectedVersion, fingerprint) {
+        if (fingerprint) this.clearRequest(fingerprint);
+        if ((versions.get(key) || 0) === expectedVersion) clearAll();
+      },
+      clear: clearAll,
     };
   };
 }
@@ -1226,6 +1248,7 @@ export function mountGoalTeam(root, {request, renewSession, initial, regularOpen
     let requestId = tokens.get(fingerprint) || draft?.data.requests?.[fingerprint];
     if (!requestId) requestId = crypto.randomUUID();
     tokens.set(fingerprint,requestId);
+    const submitDraftVersion = draft?.version?.() ?? 0;
     draft?.save({requests:{...draft.data.requests,[fingerprint]:requestId}});
     commandInFlight = true;
     const actionVersion = ++loadVersion;
@@ -1233,7 +1256,9 @@ export function mountGoalTeam(root, {request, renewSession, initial, regularOpen
     feedback.textContent = '正在提交…';
     try {
       const result = await call(command,{...payload,request_id:requestId});
-      tokens.delete(fingerprint); draft?.clear();
+      tokens.delete(fingerprint);
+      if (draft?.clearIfVersion) draft.clearIfVersion(submitDraftVersion, fingerprint);
+      else draft?.clear();
       if (actionVersion===loadVersion && row.id===focused && !root.closest('[hidden]')) {
         if (result.event_id && command==='submit') {
           eventId = result.event_id;
