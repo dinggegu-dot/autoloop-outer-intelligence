@@ -1216,11 +1216,10 @@ class GoalEngine:
             return
         contract = state.get('verification_contract')
         if phase in ('plan','replan'):
-            from superagent.goal_team_blind import required_blind
             revision = len(state['revisions'])+1
             outer_contract = (state.get('outer') or {}).get('acceptance_contract') or {}
-            blind = profile(state) and required_blind(outer_contract)
-            planned = plan_result(result, revision, max_checks=len(outer_contract['criteria']) if blind else 8)
+            max_checks = max(8, len(outer_contract.get('criteria') or ())) if state.get('outer') else 8
+            planned = plan_result(result, revision, max_checks=max_checks)
             if state.get('outer'):
                 self._bind_outer_plan(task, assignment, planned)
                 bind_router_route(task, assignment, planned, result)

@@ -353,6 +353,15 @@ class OuterExecutionTests(unittest.TestCase):
         return dict(name='shell',settled=True,paired=True,status='completed',exit_code=0,
                     candidate_reads=[dict(path=path,sha256=checkpoint['files'][path]) for path in paths])
 
+    def test_outer_plan_allows_more_than_eight_criteria_in_single_step(self):
+        names = [f'c{i:02d}' for i in range(1, 12)]
+        self.authorize(*(criterion(name) for name in names))
+        settled = self.plan(names)
+        self.assertEqual(settled['status'], 'queued')
+        self.assertEqual(settled['phase'], 'execute')
+        self.assertEqual(len(settled['plan']['steps']), 1)
+        self.assertEqual(settled['plan']['steps'][0]['acceptance'], names)
+
     def write_team_handoff(self, assignment, directory, *, ask=False, quote='true', recover=False, extra=(), assets=None,
                            keep=False, option_count=3):
         instruction = dict(action='ask' if ask else 'done', summary='选择下一版方向' if ask else '继续完善草稿',

@@ -73,21 +73,91 @@ class Store:
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.path = self.root / 'tasks.sqlite3'
+        lock_path = self.root / '.tasks.schema.lock'
+        lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            with self.connect() as db:
+                db.executescript('''
+                PRAGMA journal_mode=WAL;
+                CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, request_id TEXT UNIQUE NOT NULL, body TEXT NOT NULL, updated_at TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS progress(seq INTEGER PRIMARY KEY AUTOINCREMENT, task TEXT NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY, task TEXT NOT NULL, event TEXT NOT NULL, response TEXT);
+                CREATE TABLE IF NOT EXISTS receipts(run INTEGER PRIMARY KEY, task TEXT NOT NULL, body TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS inbox_notes(message TEXT PRIMARY KEY,task TEXT NOT NULL,body TEXT NOT NULL,at TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS inbox_task ON inbox_notes(task);
+                CREATE TABLE IF NOT EXISTS note_moves(request TEXT PRIMARY KEY,message TEXT NOT NULL,previous TEXT NOT NULL,target TEXT NOT NULL,revision INTEGER NOT NULL,UNIQUE(message,revision));
+                CREATE TABLE IF NOT EXISTS handoffs(request TEXT PRIMARY KEY,task TEXT NOT NULL,state TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS handoff_aliases(id TEXT PRIMARY KEY,request TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS mobile_replies(event TEXT PRIMARY KEY,stamp TEXT NOT NULL,result TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS workbench_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1);
+                ''')
+                db.execute('BEGIN IMMEDIATE')
+                cols = {row['name'] for row in db.execute('PRAGMA table_info(workbench_settings)').fetchall()}
+                if 'version' not in cols:
+                    try:
+                        db.execute('ALTER TABLE workbench_settings ADD COLUMN version INTEGER NOT NULL DEFAULT 1')
+                    except sqlite3.OperationalError as err:
+                        if 'duplicate column name' not in str(err).lower():
+                            raise
+            os.chmod(self.path, 0o600)
+        finally:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            finally:
+                os.close(lock_fd)
+
+    def get_setting_state(self, key):
         with self.connect() as db:
-            db.executescript('''
-            PRAGMA journal_mode=WAL;
-            CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, request_id TEXT UNIQUE NOT NULL, body TEXT NOT NULL, updated_at TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS progress(seq INTEGER PRIMARY KEY AUTOINCREMENT, task TEXT NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY, task TEXT NOT NULL, event TEXT NOT NULL, response TEXT);
-            CREATE TABLE IF NOT EXISTS receipts(run INTEGER PRIMARY KEY, task TEXT NOT NULL, body TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS inbox_notes(message TEXT PRIMARY KEY,task TEXT NOT NULL,body TEXT NOT NULL,at TEXT NOT NULL);
-            CREATE INDEX IF NOT EXISTS inbox_task ON inbox_notes(task);
-            CREATE TABLE IF NOT EXISTS note_moves(request TEXT PRIMARY KEY,message TEXT NOT NULL,previous TEXT NOT NULL,target TEXT NOT NULL,revision INTEGER NOT NULL,UNIQUE(message,revision));
-            CREATE TABLE IF NOT EXISTS handoffs(request TEXT PRIMARY KEY,task TEXT NOT NULL,state TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS handoff_aliases(id TEXT PRIMARY KEY,request TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS mobile_replies(event TEXT PRIMARY KEY,stamp TEXT NOT NULL,result TEXT NOT NULL);
-            ''')
-        os.chmod(self.path, 0o600)
+            row = db.execute('SELECT value, version FROM workbench_settings WHERE key=?', (key,)).fetchone()
+        if not row:
+            return False, None, 0
+        version = int(row['version']) if row['version'] is not None else 1
+        try:
+            return True, json.loads(row['value']), version
+        except (ValueError, TypeError):
+            return False, None, version
+
+    def get_setting_entry(self, key):
+        found, value, _version = self.get_setting_state(key)
+        return found, value
+
+    def get_setting(self, key, default=None):
+        found, value = self.get_setting_entry(key)
+        return value if found else default
+
+    def set_setting(self, key, value):
+        encoded = json.dumps(value, ensure_ascii=False, allow_nan=False)
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            db.execute(
+                '''INSERT INTO workbench_settings(key,value,updated_at,version) VALUES(?,?,?,1)
+                   ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at,
+                   version=workbench_settings.version+1''',
+                (key, encoded, now()),
+            )
+        return value
+
+    def compare_and_set_setting(self, key, value, expected_version):
+        encoded = json.dumps(value, ensure_ascii=False, allow_nan=False)
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT value, version FROM workbench_settings WHERE key=?', (key,)).fetchone()
+            current_version = int(row['version']) if row and row['version'] is not None else 0
+            if current_version != expected_version:
+                if not row:
+                    return False, False, None, 0
+                try:
+                    return False, True, json.loads(row['value']), current_version
+                except (ValueError, TypeError):
+                    return False, False, None, current_version
+            new_version = current_version + 1
+            db.execute(
+                '''INSERT INTO workbench_settings(key,value,updated_at,version) VALUES(?,?,?,?)
+                   ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at,version=excluded.version''',
+                (key, encoded, now(), new_version),
+            )
+            return True, True, value, new_version
 
     @contextmanager
     def connect(self):

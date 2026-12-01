@@ -100,3 +100,17 @@ class TeamProfileTest(TestCase):
                 profiles.invoke_role(future, 'advisor', effort='high', sandbox='workspace-write')
         with self.assertRaises(ValueError):
             profiles.invoke_role(future, 'advisor', effort='high', sandbox='read-only')
+
+    def test_validate_default_selections_and_role_descriptions(self):
+        with patch('superagent.goal_antigravity.executable', return_value=None):
+            options = profiles.team_options()
+            self.assertEqual(set(options['role_descriptions']), set(options['roles']))
+            self.assertIsNone(profiles.validate_default_selections(None))
+            custom = {'implementer': {'runtime': profiles.CODEX, 'model': 'gpt-6.2-astra', 'effort': 'high'}}
+            self.assertEqual(profiles.validate_default_selections(custom), custom)
+            # 与系统默认完全相同的选择会归一为 None
+            same_as_default = {'implementer': {'runtime': profiles.CODEX, 'model': 'gpt-6.2-sol', 'effort': ''}}
+            self.assertIsNone(profiles.validate_default_selections(same_as_default))
+            for bad in ({}, [], {'unknown': custom['implementer']}, {'lead': {'runtime': 'codex-app-server', 'model': 'nope', 'effort': ''}}):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    profiles.validate_default_selections(bad)

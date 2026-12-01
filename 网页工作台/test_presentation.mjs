@@ -788,3 +788,713 @@ test('协调原单展开真实脱敏回执即可读到修法、保留版本、�
   globalThis.document=previous.document; globalThis.location=previous.location;
  }
 });
+
+test('小队摘要正确展示默认分工与自定义配置',async()=>{
+ const {summarizeTeamChoices}=await import('./goal_team.js');
+ const def=summarizeTeamChoices(null);
+ assert.equal(def.customized,false);
+ assert.equal(def.usesGoogle,false);
+ assert.match(def.label,/默认小队/);
+ const custom=summarizeTeamChoices({
+  implementer:{runtime:'antigravity-cli',model:'gemini-4-neon',effort:'xhigh'},
+  reviewer:{runtime:'codex-app-server',model:'gpt-6.2-astra',effort:'high'},
+ },{
+  roles:{implementer:'执行者',reviewer:'复核者'},
+  efforts:{xhigh:'超高',high:'高'},
+  agents:{
+   'antigravity-cli':{models:{'gemini-4-neon':'Gemini 4 Neon'}},
+   'codex-app-server':{models:{'gpt-6.2-astra':'GPT-6.2 Astra'}},
+  },
+ });
+ assert.equal(custom.customized,true);
+ assert.equal(custom.usesGoogle,true);
+ assert.equal(custom.label,'已自定义小队（2 项）');
+ assert.match(custom.detail,/执行者：Antigravity · Gemini 4 Neon（超高）/);
+ assert.match(custom.detail,/复核者：GPT-6.2 Astra（高）/);
+});
+
+test('单页内嵌模式支持打开工单簿与无刷新返回首页，同时保留渐进增强链接',async t=>{
+ const {mountGoalTeam}=await import('./goal_team.js');
+ const root=new GoalElement('root');
+ const listeners=new WeakMap();
+ const origAdd=GoalElement.prototype.addEventListener;
+ t.after(()=>{GoalElement.prototype.addEventListener=origAdd;});
+ GoalElement.prototype.addEventListener=function(type,fn){
+  const list=listeners.get(this) || [];
+  list.push([type,fn]);
+  listeners.set(this,list);
+ };
+ const previous={window:globalThis.window,document:globalThis.document,location:globalThis.location,
+  history:globalThis.history,requestAnimationFrame:globalThis.requestAnimationFrame};
+ t.after(()=>Object.assign(globalThis,previous));
+ const pushed=[];
+ const loc=new URL('http://localhost/?goal=wb-inline#tasks');
+ Object.assign(globalThis,{
+  window:{addEventListener(){}},
+  document:{createElement:tag=>new GoalElement(tag),addEventListener(){}},
+  location:loc,
+  history:{
+   state:null,
+   pushState(_s,_t,u){pushed.push(String(u));loc.href=String(u);},
+   replaceState(_s,_t,u){pushed.push(String(u));loc.href=String(u);},
+  },
+  requestAnimationFrame:()=>{},
+ });
+ t.mock.method(globalThis,'setInterval',()=>0);
+ const row={id:'wb-inline',workbench_name:'内嵌工单测试',status:'AUTHORIZED',journey:{station:'flight',label:'正在推进'}};
+ let returned=0, newClicked=0, syncedDrafts=0;
+ const team=mountGoalTeam(root,{
+  initial:{drafts:[row]},
+  formalModelInputConsent:true,
+  inlineShell:true,
+  onReturnHome:()=>{returned++;},
+  onNewTicket:()=>{newClicked++;},
+  onDraftsChange:()=>{syncedDrafts++;},
+  request:async path=>path==='/api/outer'?{drafts:[row]}:row,
+ });
+ await team.refresh();
+ assert.equal(syncedDrafts,1);
+ const homeLink=root.querySelector('#goal-home-return');
+ assert.equal(homeLink.href,'/#tasks');
+ assert.equal(homeLink.textContent,'返回工单工作台');
+ // 普通左键点击触发同页返回首页，不刷新页面
+ let prevented=false;
+ const clickHandler=(listeners.get(homeLink) || []).find(([type])=>type==='click')?.[1];
+ assert.ok(clickHandler);
+ clickHandler({button:0,metaKey:false,ctrlKey:false,shiftKey:false,altKey:false,preventDefault(){prevented=true;}});
+ assert.equal(prevented,true);
+ assert.equal(returned,1);
+ assert.ok(!loc.searchParams.has('goal'));
+ // 工单簿上的新建工单按钮直接调用内嵌弹窗回调
+ team.openLedger('flight');
+ assert.equal(loc.searchParams.get('ledger'),'1');
+ assert.equal(loc.searchParams.get('station'),'flight');
+ root.querySelector('#goal-ledger-new').onclick();
+ assert.equal(newClicked,1);
+});
+
+test('小队设置区分未配置服务端与显式重置，并保留本地升级前的自定义配置',async t=>{
+ const {mountTeamProfileControl}=await import('./goal_team.js');
+ const previous={document:globalThis.document,Option:globalThis.Option,Event:globalThis.Event};
+ t.after(()=>Object.assign(globalThis,previous));
+ class SelectElement extends GoalElement {
+  constructor(tag){super(tag); this.options=[];}
+  replaceChildren(...children){super.replaceChildren(...children); this.options=children.filter(c=>c.tag==='option'); if(this.options.length && !this.options.some(o=>o.value===this.value)) this.value=this.options[0].value;}
+ }
+ globalThis.document={createElement:tag=>tag==='select'?new SelectElement(tag):new GoalElement(tag)};
+ globalThis.Option=class extends GoalElement {constructor(text,value){super('option'); this.textContent=text; this.value=value;}};
+ globalThis.Event=class {constructor(type){this.type=type;}};
+ const baseOptions={
+  roles:{lead:'负责人',implementer:'执行者'},
+  role_descriptions:{lead:'拆分任务',implementer:'编码实现'},
+  efforts:{high:'高',max:'最高'},
+  defaults:{runtime:'codex-app-server',roles:{lead:'gpt-6.2-sol',implementer:'gpt-6.2-sol'},efforts:{lead:'high',implementer:'high'}},
+  agents:{'codex-app-server':{label:'Codex',roles:['lead','implementer'],models:{'gpt-6.2-sol':'GPT-6.2 Sol','gpt-6.2-astra':'GPT-6.2 Astra'},efforts:['high','max']}},
+ };
+ const localCustom={implementer:{runtime:'codex-app-server',model:'gpt-6.2-astra',effort:'max'}};
+ const unconfigured=mountTeamProfileControl(
+  {after(){}},
+  async()=>({...baseOptions,saved_defaults:null,saved_defaults_configured:false}),
+  {initial:localCustom},
+ );
+ await unconfigured.load({force:true});
+ assert.deepEqual(unconfigured.choices(),localCustom);
+
+ const explicitReset=mountTeamProfileControl(
+  {after(){}},
+  async()=>({...baseOptions,saved_defaults:null,saved_defaults_configured:true}),
+  {initial:localCustom},
+ );
+ await explicitReset.load({force:true});
+ assert.equal(explicitReset.choices(),null);
+});
+
+test('内嵌模式忽略非 tasks 哈希的后退路由，且后台轮询不会在请求未完成时重叠发送',async t=>{
+ const {mountGoalTeam}=await import('./goal_team.js');
+ const root=new GoalElement('root');
+ const winHandlers=new Map();
+ const previous={window:globalThis.window,document:globalThis.document,location:globalThis.location,
+  history:globalThis.history,requestAnimationFrame:globalThis.requestAnimationFrame};
+ t.after(()=>Object.assign(globalThis,previous));
+ const loc=new URL('http://localhost/?goal=wb-slow#tasks');
+ Object.assign(globalThis,{
+  window:{addEventListener(type,fn){winHandlers.set(type,fn);}},
+  document:{hidden:false,createElement:tag=>new GoalElement(tag),addEventListener(){}},
+  location:loc,
+  history:{state:null,pushState(_s,_t,u){loc.href=String(u);},replaceState(_s,_t,u){loc.href=String(u);}},
+  requestAnimationFrame:()=>{},
+ });
+ let tickFn=null;
+ t.mock.method(globalThis,'setInterval',fn=>{tickFn=fn; return 1;});
+ let draftsCalls=0;
+ let releaseFirst;
+ const firstGate=new Promise(resolve=>{releaseFirst=resolve;});
+ const row={id:'wb-slow',workbench_name:'慢响应工单',status:'AUTHORIZED',journey:{station:'flight',label:'正在推进'}};
+ let viewChanges=0, returnedHome=0;
+ const api=mountGoalTeam(root,{
+  formalModelInputConsent:true,
+  inlineShell:true,
+  viewChanged:()=>{viewChanges++;},
+  onReturnHome:()=>{returnedHome++;},
+  request:async path=>{
+   if (path==='/api/outer') {
+    draftsCalls++;
+    if (draftsCalls===1) await firstGate;
+    return {drafts:[row]};
+   }
+   return row;
+  },
+ });
+ await flushGoalUI();
+ assert.equal(draftsCalls,1);
+ tickFn();
+ tickFn();
+ await flushGoalUI();
+ assert.equal(draftsCalls,1);
+ loc.href='http://localhost/?goal=wb-slow#agents';
+ const beforeChanges=viewChanges;
+ winHandlers.get('popstate')?.();
+ assert.equal(viewChanges,beforeChanges);
+ releaseFirst();
+ await flushGoalUI();
+ await flushGoalUI();
+ tickFn();
+ await flushGoalUI();
+ assert.equal(draftsCalls,2);
+ // 完整模拟：带 #artifacts 锚点打开 -> 返回工单工作台 -> 浏览器后退恢复带锚点内嵌工单
+ loc.href='http://localhost/?goal=wb-slow#artifacts';
+ winHandlers.get('popstate')?.();
+ const afterAnchorOpen=viewChanges;
+ assert.equal(afterAnchorOpen,beforeChanges+1);
+ api.closeToHome();
+ assert.equal(returnedHome,1);
+ assert.equal(loc.href,'http://localhost/#tasks');
+ loc.href='http://localhost/?goal=wb-slow#artifacts';
+ winHandlers.get('popstate')?.();
+ assert.equal(viewChanges,afterAnchorOpen+1);
+});
+
+test('保存默认小队期间冻结控件，且中途修改版本变化时不会误标为已保存',async t=>{
+ const {mountTeamProfileControl}=await import('./goal_team.js');
+ const previous={document:globalThis.document,Option:globalThis.Option,Event:globalThis.Event};
+ t.after(()=>Object.assign(globalThis,previous));
+ const listeners=new WeakMap();
+ const origAdd=GoalElement.prototype.addEventListener;
+ t.after(()=>{GoalElement.prototype.addEventListener=origAdd;});
+ GoalElement.prototype.addEventListener=function(type,fn){
+  const list=listeners.get(this) || [];
+  list.push([type,fn]);
+  listeners.set(this,list);
+ };
+ class SelectElement extends GoalElement {
+  constructor(tag){super(tag); this.options=[];}
+  replaceChildren(...children){super.replaceChildren(...children); this.options=children.filter(c=>c.tag==='option'); if(this.options.length && !this.options.some(o=>o.value===this.value)) this.value=this.options[0].value;}
+ }
+ globalThis.document={createElement:tag=>tag==='select'?new SelectElement(tag):new GoalElement(tag)};
+ globalThis.Option=class extends GoalElement {constructor(text,value){super('option'); this.textContent=text; this.value=value;}};
+ globalThis.Event=class {constructor(type){this.type=type;}};
+ const baseOptions={
+  roles:{lead:'负责人',implementer:'执行者'},
+  role_descriptions:{lead:'拆分任务',implementer:'编码实现'},
+  efforts:{high:'高',max:'最高'},
+  defaults:{runtime:'codex-app-server',roles:{lead:'gpt-6.2-sol',implementer:'gpt-6.2-sol'},efforts:{lead:'high',implementer:'high'}},
+  agents:{'codex-app-server':{label:'Codex',roles:['lead','implementer'],models:{'gpt-6.2-sol':'GPT-6.2 Sol','gpt-6.2-astra':'GPT-6.2 Astra'},efforts:['high','max']}},
+ };
+ let panelNode=null;
+ let releaseSave;
+ const saveGate=new Promise(resolve=>{releaseSave=resolve;});
+ const ctrl=mountTeamProfileControl(
+  {after(node){panelNode=node;}},
+  async()=>({...baseOptions,saved_defaults:null,saved_defaults_configured:true}),
+  {
+   async onSave(){ await saveGate; return '已保存。'; },
+  },
+ );
+ await ctrl.load({force:true});
+ const selects=panelNode.querySelectorAll('select');
+ const saveBtn=panelNode.querySelector('.team-profile-save');
+ const feedback=panelNode.querySelector('.team-profile-feedback');
+ const clickSave=(listeners.get(saveBtn) || []).find(([type])=>type==='click')?.[1];
+ assert.ok(clickSave);
+ const pending=clickSave();
+ // 保存期间全部下拉框应被冻结
+ assert.ok(selects.every(s=>s.disabled===true));
+ // 即使有脚本强行触发了输入变更，editVersion 变化后也不会误清 isDirty 或提示“已保存。”
+ const modelInput=(listeners.get(selects[1]) || []).find(([type])=>type==='input')?.[1];
+ selects[1].value='gpt-6.2-astra';
+ modelInput();
+ releaseSave();
+ await pending;
+ assert.equal(ctrl.isDirty(),true);
+ assert.match(feedback.textContent,/仍有未保存/);
+ assert.ok(selects.every(s=>s.disabled===false));
+});
+
+test('小队控件 reload 在未手动修改时同步其他窗口保存的新默认，手动修改后保留本单覆盖',async t=>{
+ const {mountTeamProfileControl}=await import('./goal_team.js');
+ const previous={document:globalThis.document,Option:globalThis.Option,Event:globalThis.Event};
+ t.after(()=>Object.assign(globalThis,previous));
+ const listeners=new WeakMap();
+ const origAdd=GoalElement.prototype.addEventListener;
+ t.after(()=>{GoalElement.prototype.addEventListener=origAdd;});
+ GoalElement.prototype.addEventListener=function(type,fn){
+  const list=listeners.get(this) || [];
+  list.push([type,fn]);
+  listeners.set(this,list);
+ };
+ class SelectElement extends GoalElement {
+  constructor(tag){super(tag); this.options=[];}
+  replaceChildren(...children){super.replaceChildren(...children); this.options=children.filter(c=>c.tag==='option'); if(this.options.length && !this.options.some(o=>o.value===this.value)) this.value=this.options[0].value;}
+ }
+ globalThis.document={createElement:tag=>tag==='select'?new SelectElement(tag):new GoalElement(tag)};
+ globalThis.Option=class extends GoalElement {constructor(text,value){super('option'); this.textContent=text; this.value=value;}};
+ globalThis.Event=class {constructor(type){this.type=type;}};
+ const baseOptions={
+  roles:{lead:'负责人',implementer:'执行者'},
+  role_descriptions:{lead:'拆分任务',implementer:'编码实现'},
+  efforts:{high:'高',max:'最高'},
+  defaults:{runtime:'codex-app-server',roles:{lead:'gpt-6.2-sol',implementer:'gpt-6.2-sol'},efforts:{lead:'high',implementer:'high'}},
+  agents:{
+   'codex-app-server':{label:'Codex',roles:['lead','implementer'],models:{'gpt-6.2-sol':'GPT-6.2 Sol','gpt-6.2-astra':'GPT-6.2 Astra'},efforts:['high','max']},
+   'antigravity-cli':{label:'Google Antigravity',roles:['implementer'],models:{},unavailable_models:{'gemini-4-neon':'Gemini 4 Neon'},efforts:['high']},
+  },
+ };
+ let unlocked=false;
+ let serverSaved=null;
+ let panelNode=null;
+ const ctrl=mountTeamProfileControl(
+  {after(node){panelNode=node;}},
+  async()=>({
+   ...baseOptions,
+   agents:{
+    ...baseOptions.agents,
+    'antigravity-cli':unlocked
+     ? {label:'Google Antigravity',roles:['implementer'],models:{'gemini-4-neon':'Gemini 4 Neon'},efforts:['high','max']}
+     : baseOptions.agents['antigravity-cli'],
+   },
+   saved_defaults:serverSaved,
+   saved_defaults_configured:true,
+  }),
+ );
+ await ctrl.load({force:true});
+ assert.equal(ctrl.choices(),null);
+ // 另一浏览器解锁了 Antigravity 并保存为新默认：reload 必须按新目录重建控件并正确应用新默认
+ unlocked=true;
+ serverSaved={implementer:{runtime:'antigravity-cli',model:'gemini-4-neon',effort:'high'}};
+ await ctrl.reload();
+ assert.deepEqual(ctrl.choices(),serverSaved);
+ // 用户在当前弹窗手动修改本单覆盖后，再次 reload 不应覆盖本单选择
+ const selects=panelNode.querySelectorAll('select');
+ const leadModelInput=(listeners.get(selects[1]) || []).find(([type])=>type==='input')?.[1];
+ selects[1].value='gpt-6.2-astra';
+ leadModelInput();
+ serverSaved=null;
+ await ctrl.reload();
+ assert.equal(ctrl.choices().lead.model,'gpt-6.2-astra');
+});
+
+test('默认小队徽标按读取、失败、未保存、保存中和已确认状态准确更新',async t=>{
+ const {mountTeamProfileControl}=await import('./goal_team.js');
+ const previous={document:globalThis.document,Option:globalThis.Option,Event:globalThis.Event};
+ t.after(()=>Object.assign(globalThis,previous));
+ const listeners=new WeakMap();
+ const origAdd=GoalElement.prototype.addEventListener;
+ t.after(()=>{GoalElement.prototype.addEventListener=origAdd;});
+ GoalElement.prototype.addEventListener=function(type,fn){
+  const list=listeners.get(this) || [];
+  list.push([type,fn]);
+  listeners.set(this,list);
+ };
+ class SelectElement extends GoalElement {
+  constructor(tag){super(tag); this.options=[];}
+  replaceChildren(...children){super.replaceChildren(...children); this.options=children.filter(c=>c.tag==='option'); if(this.options.length && !this.options.some(o=>o.value===this.value)) this.value=this.options[0].value;}
+ }
+ globalThis.document={createElement:tag=>tag==='select'?new SelectElement(tag):new GoalElement(tag)};
+ globalThis.Option=class extends GoalElement {constructor(text,value){super('option'); this.textContent=text; this.value=value;}};
+ globalThis.Event=class {constructor(type){this.type=type;}};
+ const baseOptions={
+  roles:{lead:'负责人'},
+  role_descriptions:{lead:'拆分任务'},
+  efforts:{high:'高'},
+  defaults:{runtime:'codex-app-server',roles:{lead:'gpt-6.2-sol'},efforts:{lead:'high'}},
+  agents:{'codex-app-server':{label:'Codex',roles:['lead'],models:{'gpt-6.2-sol':'GPT-6.2 Sol','gpt-6.2-astra':'GPT-6.2 Astra'},efforts:['high']}},
+  saved_defaults:null,
+  saved_defaults_configured:true,
+ };
+ let failLoad=true, releaseSave=null, panelNode=null;
+ const ctrl=mountTeamProfileControl(
+  {after(node){panelNode=node;}},
+  async()=>{ if(failLoad) throw Error('offline'); return baseOptions; },
+  {
+   onSave:async()=>new Promise(resolve=>{releaseSave=()=>resolve('ok');}),
+  },
+ );
+ const badge=panelNode.querySelector('.team-profile-badge');
+ assert.equal(badge.textContent,'正在读取本机配置…');
+ await ctrl.load({force:true});
+ assert.equal(badge.textContent,'暂未同步 · 请重试');
+ failLoad=false;
+ await ctrl.load({force:true});
+ assert.equal(badge.textContent,'本机已同步 · 跨浏览器通用');
+ const selects=panelNode.querySelectorAll('select');
+ const modelInput=(listeners.get(selects[1]) || []).find(([type])=>type==='input')?.[1];
+ selects[1].value='gpt-6.2-astra';
+ modelInput();
+ assert.equal(badge.textContent,'有未保存修改');
+ const saveBtn=panelNode.querySelector('.team-profile-save');
+ const saveClick=(listeners.get(saveBtn) || []).find(([type])=>type==='click')?.[1];
+ const pending=saveClick();
+ assert.equal(badge.textContent,'保存中…');
+ releaseSave();
+ await pending;
+ assert.equal(badge.textContent,'本机已同步 · 跨浏览器通用');
+});
+
+test('离开内嵌工单视图后，迟到的收件终态回执不得改写当前地址',async t=>{
+ const {mountGoalTeam}=await import('./goal_team.js');
+ const previous={window:globalThis.window,document:globalThis.document,location:globalThis.location,
+  history:globalThis.history,requestAnimationFrame:globalThis.requestAnimationFrame};
+ t.after(()=>Object.assign(globalThis,previous));
+ const replacedUrls=[];
+ const root=new GoalElement('root');
+ root.closest=selector=>selector==='[hidden]' && root.hidden ? root : null;
+ Object.assign(globalThis,{
+  window:{addEventListener(){}},
+  document:{hidden:false,createElement:tag=>new GoalElement(tag),addEventListener(){}},
+  location:{origin:'http://127.0.0.1:8765',href:'http://127.0.0.1:8765/#tasks',pathname:'/',search:'',hash:'#tasks'},
+  history:{
+   state:null,
+   pushState(_s,_t,u){globalThis.location.href=String(u);},
+   replaceState(_s,_t,u){replacedUrls.push(String(u)); globalThis.location.href=String(u);},
+  },
+  requestAnimationFrame:()=>{},
+ });
+ t.mock.method(globalThis,'setInterval',()=>0);
+ let resolveEvent;
+ const team=mountGoalTeam(root,{
+  initial:{drafts:[]},
+  inlineShell:true,
+  formalModelInputConsent:true,
+  request:async(path,body)=>{
+   if(path==='/api/outer') return {drafts:[]};
+   if(path==='/api/outer/event') return new Promise(resolve=>{resolveEvent=resolve;});
+   return {id:body?.ticket_id || 'wb-late',status:'AUTHORIZED',journey:{station:'flight'}};
+  },
+ });
+ team.register({event_id:'evt-late-1'});
+ await flushGoalUI();
+ assert.ok(resolveEvent,'event polling should be in flight');
+ const countBeforeLeave=replacedUrls.length;
+ // 用户切至其他视图（如 #settings），外部工作台隐藏内嵌区并调用 deactivate
+ globalThis.location.href='http://127.0.0.1:8765/#settings';
+ globalThis.location.hash='#settings';
+ root.hidden=true;
+ team.deactivate();
+ resolveEvent({event_id:'evt-late-1',state:'DONE',ticket_id:'wb-late'});
+ await flushGoalUI();
+ assert.equal(replacedUrls.length,countBeforeLeave,'delayed event poll must not rewrite route after deactivate');
+ assert.equal(globalThis.location.hash,'#settings');
+});
+
+test('打开确认框后浏览器后退关闭模态框并清除回调，旧刷新悬挂不阻断新工单后台轮询',async t=>{
+ const {mountGoalTeam}=await import('./goal_team.js');
+ const previous={window:globalThis.window,document:globalThis.document,location:globalThis.location,
+  history:globalThis.history,requestAnimationFrame:globalThis.requestAnimationFrame};
+ t.after(()=>Object.assign(globalThis,previous));
+ const windowListeners=new Map();
+ const root=new GoalElement('root');
+ root.closest=selector=>selector==='[hidden]' && root.hidden ? root : null;
+ Object.assign(globalThis,{
+  window:{addEventListener(type,fn){ (windowListeners.get(type) || windowListeners.set(type,[]).get(type)).push(fn); }},
+  document:{hidden:false,createElement:tag=>new GoalElement(tag),addEventListener(){}},
+  location:{origin:'http://127.0.0.1:8765',href:'http://127.0.0.1:8765/?goal=wb-t1#tasks',pathname:'/',search:'?goal=wb-t1',hash:'#tasks'},
+  history:{
+   state:null,
+   pushState(_s,_t,u){
+    const parsed=new URL(String(u),'http://127.0.0.1:8765');
+    globalThis.location.href=parsed.href; globalThis.location.search=parsed.search; globalThis.location.hash=parsed.hash;
+   },
+   replaceState(_s,_t,u){
+    const parsed=new URL(String(u),'http://127.0.0.1:8765');
+    globalThis.location.href=parsed.href; globalThis.location.search=parsed.search; globalThis.location.hash=parsed.hash;
+   },
+  },
+  requestAnimationFrame:()=>{},
+ });
+ let pollFn=null;
+ t.mock.method(globalThis,'setInterval',fn=>{pollFn=fn; return 1;});
+ let outerCalls=0, stopCalls=0, returnedHome=false;
+ const t1={id:'wb-t1',status:'AUTHORIZED',revision:1,goal_revision:1,acceptance_revision:1,
+  allow_model_input:true,journey:{station:'decision',stop:true},pending_preference:null};
+ const t2={id:'wb-t2',status:'AUTHORIZED',revision:1,goal_revision:1,acceptance_revision:1,
+  allow_model_input:true,journey:{station:'flight'}};
+ let hangGetT1=true;
+ const team=mountGoalTeam(root,{
+  initial:{drafts:[t1,t2]},
+  inlineShell:true,
+  formalModelInputConsent:true,
+  onReturnHome:()=>{returnedHome=true; root.hidden=true;},
+  request:async(path,body)=>{
+   if(path==='/api/outer') { outerCalls++; return {drafts:[t1,t2]}; }
+   if(path==='/api/outer/stop') { stopCalls++; return {ok:true}; }
+   if(path==='/api/outer/get' && body?.ticket_id==='wb-t1') {
+    if(hangGetT1) return new Promise(()=>{});
+    return t1;
+   }
+   return t2;
+  },
+ });
+ await flushGoalUI();
+ // 1) wb-t1 的 get 请求永远悬挂时，切到 wb-t2 并触发后台定时器轮询必须正常发起新请求（不被旧请求锁死）
+ team.open('wb-t2','progress');
+ await flushGoalUI();
+ const beforePoll=outerCalls;
+ pollFn();
+ await flushGoalUI();
+ assert.ok(outerCalls>beforePoll,'background poll must run for new ticket even if prior ticket refresh hung');
+
+ // 2) 切回 wb-t1 打开取消确认框，然后触发浏览器后退回到首页：确认框必须关闭且确认回调被清除
+ hangGetT1=false;
+ team.open('wb-t1','progress');
+ await flushGoalUI();
+ const stopBtn=root.querySelector('#goal-stop');
+ assert.ok(stopBtn,'stop button should render');
+ stopBtn.onclick();
+ const dialog=root.querySelector('dialog');
+ assert.equal(dialog.open,true);
+ // 模拟浏览器后退到首页（无 goal/station/ledger 参数）
+ globalThis.location.href='http://127.0.0.1:8765/#tasks';
+ globalThis.location.search='';
+ globalThis.location.hash='#tasks';
+ for(const fn of (windowListeners.get('popstate') || [])) fn();
+ assert.equal(returnedHome,true);
+ assert.equal(dialog.open,false,'popstate back to home must close modal confirm dialog');
+ // 即使旧确认按钮被再次触发，也不得执行已失效的取消回调
+ const confirmBtn=dialog.querySelectorAll('button')[1];
+ confirmBtn.onclick();
+ await flushGoalUI();
+ assert.equal(stopCalls,0,'stale confirm callback must be cleared on popstate');
+});
+
+test('提交 Router 选单后离开内嵌视图，迟到的选单回执不得覆盖当前路由',async t=>{
+ const {mountGoalTeam}=await import('./goal_team.js');
+ const previous={window:globalThis.window,document:globalThis.document,location:globalThis.location,
+  history:globalThis.history,requestAnimationFrame:globalThis.requestAnimationFrame};
+ t.after(()=>Object.assign(globalThis,previous));
+ const replacedUrls=[];
+ const root=new GoalElement('root');
+ root.closest=selector=>selector==='[hidden]' && root.hidden ? root : null;
+ Object.assign(globalThis,{
+  window:{addEventListener(){}},
+  document:{hidden:false,createElement:tag=>new GoalElement(tag),addEventListener(){}},
+  location:{origin:'http://127.0.0.1:8765',href:'http://127.0.0.1:8765/?outer_event=evt-sel-1#tasks',pathname:'/',search:'?outer_event=evt-sel-1',hash:'#tasks'},
+  history:{
+   state:null,
+   pushState(_s,_t,u){globalThis.location.href=String(u);},
+   replaceState(_s,_t,u){replacedUrls.push(String(u)); globalThis.location.href=String(u);},
+  },
+  requestAnimationFrame:()=>{},
+ });
+ t.mock.method(globalThis,'setInterval',()=>0);
+ let resolveSelect;
+ const team=mountGoalTeam(root,{
+  initial:{drafts:[]},
+  inlineShell:true,
+  formalModelInputConsent:true,
+  request:async(path)=>{
+   if(path==='/api/outer') return {drafts:[]};
+   if(path==='/api/outer/event') return {
+    event_id:'evt-sel-1', state:'NEEDS_SELECTION', router_selection:true,
+    choices:[{id:'wb-existing', summary:'归入已有工单'}],
+   };
+   if(path==='/api/outer/select') return new Promise(resolve=>{resolveSelect=resolve;});
+   return {};
+  },
+ });
+ await flushGoalUI();
+ const pickBtn=root.querySelectorAll('button').find(b=>b.textContent==='归入已有工单');
+ assert.ok(pickBtn,'router selection choice button should render');
+ pickBtn.onclick();
+ await flushGoalUI();
+ assert.ok(resolveSelect,'select request should be in flight');
+ const countBeforeLeave=replacedUrls.length;
+ // 用户切至其他视图并停用内嵌工单舞台
+ globalThis.location.href='http://127.0.0.1:8765/#settings';
+ globalThis.location.hash='#settings';
+ root.hidden=true;
+ team.deactivate();
+ resolveSelect({ticket_id:'wb-existing', event_id:'evt-sel-2'});
+ await flushGoalUI();
+ assert.equal(replacedUrls.length,countBeforeLeave,'delayed select response must not overwrite route after leaving stage');
+ assert.equal(globalThis.location.hash,'#settings');
+});
+
+test('签收回执尚未返回时退出并重开同一工单的进度面板，旧回执不得覆盖新面板路由',async t=>{
+ const {mountGoalTeam}=await import('./goal_team.js');
+ const previous={window:globalThis.window,document:globalThis.document,location:globalThis.location,
+  history:globalThis.history,requestAnimationFrame:globalThis.requestAnimationFrame};
+ t.after(()=>Object.assign(globalThis,previous));
+ const root=new GoalElement('root');
+ root.closest=selector=>selector==='[hidden]' && root.hidden ? root : null;
+ Object.assign(globalThis,{
+  window:{addEventListener(){}},
+  document:{hidden:false,createElement:tag=>new GoalElement(tag),addEventListener(){}},
+  location:{origin:'http://127.0.0.1:8765',href:'http://127.0.0.1:8765/?goal=wb-sign1#artifacts',pathname:'/',search:'?goal=wb-sign1',hash:'#artifacts'},
+  history:{
+   state:null,
+   pushState(_s,_t,u){
+    const parsed=new URL(String(u),'http://127.0.0.1:8765');
+    globalThis.location.href=parsed.href; globalThis.location.search=parsed.search; globalThis.location.hash=parsed.hash;
+   },
+   replaceState(_s,_t,u){
+    const parsed=new URL(String(u),'http://127.0.0.1:8765');
+    globalThis.location.href=parsed.href; globalThis.location.search=parsed.search; globalThis.location.hash=parsed.hash;
+   },
+  },
+  requestAnimationFrame:()=>{},
+ });
+ t.mock.method(globalThis,'setInterval',()=>0);
+ const candidate={assignment:'a'.repeat(32),sequence:1,state:'pending',artifact_sha256:'b'.repeat(64)};
+ const row={
+  id:'wb-sign1',status:'AUTHORIZED',revision:3,goal_revision:1,acceptance_revision:1,
+  allow_model_input:true,
+  journey:{station:'decision',anchor:'artifacts',artifact_review:true},
+  execution:{status:'awaiting_artifact_review',goal_execution:{artifact_reviews:[candidate]}},
+ };
+ let resolveAccept, outerRefreshes=0;
+ const team=mountGoalTeam(root,{
+  initial:{drafts:[row]},
+  inlineShell:true,
+  formalModelInputConsent:true,
+  request:async(path)=>{
+   if(path==='/api/outer') { outerRefreshes++; return {drafts:[row]}; }
+   if(path==='/api/outer/get') return row;
+   if(path==='/api/outer/accept_artifact') return new Promise(resolve=>{resolveAccept=resolve;});
+   return {};
+  },
+ });
+ await flushGoalUI();
+ const acceptBtn=root.querySelectorAll('button').find(b=>b.id==='goal-accept-artifact');
+ assert.ok(acceptBtn,'accept artifact button should render');
+ acceptBtn.onclick();
+ const dialog=root.querySelector('dialog');
+ assert.equal(dialog.open,true);
+ dialog.querySelectorAll('button')[1].onclick();
+ await flushGoalUI();
+ assert.ok(resolveAccept,'accept_artifact request should be in flight');
+
+ // 退出工单并重新打开同一张工单的 progress 面板（内嵌模式用 goal_panel 标识面板）
+ team.openLedger('');
+ team.open('wb-sign1','progress');
+ assert.equal(new URL(globalThis.location.href).searchParams.get('goal_panel'),'progress');
+ const refreshesBefore=outerRefreshes;
+ resolveAccept({ok:true});
+ await flushGoalUI();
+ assert.equal(new URL(globalThis.location.href).searchParams.get('goal_panel'),'progress','stale accept_artifact receipt must not overwrite reopened progress panel route');
+ assert.ok(outerRefreshes>refreshesBefore,'stale perform completion should still refresh ticket status');
+});
+
+test('调用 deactivate 离开后重新打开同一张未变化工单，写操作仍可正常执行',async t=>{
+ const {mountGoalTeam}=await import('./goal_team.js');
+ const previous={window:globalThis.window,document:globalThis.document,location:globalThis.location,
+  history:globalThis.history,requestAnimationFrame:globalThis.requestAnimationFrame};
+ t.after(()=>Object.assign(globalThis,previous));
+ const root=new GoalElement('root');
+ root.closest=selector=>selector==='[hidden]' && root.hidden ? root : null;
+ Object.assign(globalThis,{
+  window:{addEventListener(){}},
+  document:{hidden:false,createElement:tag=>new GoalElement(tag),addEventListener(){}},
+  location:{origin:'http://127.0.0.1:8765',href:'http://127.0.0.1:8765/?goal=wb-reopen#tasks',pathname:'/',search:'?goal=wb-reopen',hash:'#tasks'},
+  history:{
+   state:null,
+   pushState(_s,_t,u){
+    const parsed=new URL(String(u),'http://127.0.0.1:8765');
+    globalThis.location.href=parsed.href; globalThis.location.search=parsed.search; globalThis.location.hash=parsed.hash;
+   },
+   replaceState(_s,_t,u){
+    const parsed=new URL(String(u),'http://127.0.0.1:8765');
+    globalThis.location.href=parsed.href; globalThis.location.search=parsed.search; globalThis.location.hash=parsed.hash;
+   },
+  },
+  requestAnimationFrame:()=>{},
+ });
+ t.mock.method(globalThis,'setInterval',()=>0);
+ const row={
+  id:'wb-reopen',status:'AUTHORIZED',revision:2,goal_revision:1,acceptance_revision:1,
+  allow_model_input:true,journey:{station:'decision',stop:true},
+ };
+ let stopCalls=0;
+ const team=mountGoalTeam(root,{
+  initial:{drafts:[row]},
+  inlineShell:true,
+  formalModelInputConsent:true,
+  request:async(path)=>{
+   if(path==='/api/outer') return {drafts:[row]};
+   if(path==='/api/outer/get') return row;
+   if(path==='/api/outer/stop') { stopCalls++; return {ok:true}; }
+   return {};
+  },
+ });
+ await flushGoalUI();
+ // 侧栏切换停用工单舞台，随后重新打开完全相同的工单和分区
+ root.hidden=true;
+ team.deactivate();
+ root.hidden=false;
+ team.open('wb-reopen','progress');
+ await flushGoalUI();
+ const stopBtn=root.querySelector('#goal-stop');
+ assert.ok(stopBtn,'stop button must re-render after deactivate + reopen');
+ stopBtn.onclick();
+ const dialog=root.querySelector('dialog');
+ assert.equal(dialog.open,true);
+ dialog.querySelectorAll('button')[1].onclick();
+ await flushGoalUI();
+ assert.equal(stopCalls,1,'write action must succeed after deactivate + reopen of unchanged ticket');
+});
+
+test('服务端尚未配置默认小队但存在本机旧自定义配置时，徽标明确提示待保存同步并在保存后切换为已同步',async t=>{
+ const {mountTeamProfileControl}=await import('./goal_team.js');
+ const previous={document:globalThis.document,Option:globalThis.Option,Event:globalThis.Event};
+ t.after(()=>Object.assign(globalThis,previous));
+ const listeners=new WeakMap();
+ const origAdd=GoalElement.prototype.addEventListener;
+ t.after(()=>{GoalElement.prototype.addEventListener=origAdd;});
+ GoalElement.prototype.addEventListener=function(type,fn){
+  const list=listeners.get(this) || [];
+  list.push([type,fn]);
+  listeners.set(this,list);
+ };
+ class SelectElement extends GoalElement {
+  constructor(tag){super(tag); this.options=[];}
+  replaceChildren(...children){super.replaceChildren(...children); this.options=children.filter(c=>c.tag==='option'); if(this.options.length && !this.options.some(o=>o.value===this.value)) this.value=this.options[0].value;}
+ }
+ globalThis.document={createElement:tag=>tag==='select'?new SelectElement(tag):new GoalElement(tag)};
+ globalThis.Option=class extends GoalElement {constructor(text,value){super('option'); this.textContent=text; this.value=value;}};
+ globalThis.Event=class {constructor(type){this.type=type;}};
+ const baseOptions={
+  roles:{lead:'负责人',implementer:'执行者'},
+  role_descriptions:{lead:'拆分任务',implementer:'编码实现'},
+  efforts:{high:'高',max:'最高'},
+  defaults:{runtime:'codex-app-server',roles:{lead:'gpt-6.2-sol',implementer:'gpt-6.2-sol'},efforts:{lead:'high',implementer:'high'}},
+  agents:{'codex-app-server':{label:'Codex',roles:['lead','implementer'],models:{'gpt-6.2-sol':'GPT-6.2 Sol','gpt-6.2-astra':'GPT-6.2 Astra'},efforts:['high','max']}},
+  saved_defaults:null,
+  saved_defaults_configured:false,
+ };
+ const legacyLocal={implementer:{runtime:'codex-app-server',model:'gpt-6.2-astra',effort:'max'}};
+ let panelNode=null;
+ const ctrl=mountTeamProfileControl(
+  {after(node){panelNode=node;}},
+  async()=>baseOptions,
+  {initial:legacyLocal, onSave:async()=>'已保存为本机默认小队。'},
+ );
+ await ctrl.load({force:true});
+ const badge=panelNode.querySelector('.team-profile-badge');
+ assert.deepEqual(ctrl.choices(),legacyLocal);
+ assert.equal(badge.textContent,'仅本机旧配置 · 点保存同步到服务端');
+ await ctrl.reload();
+ assert.equal(badge.textContent,'仅本机旧配置 · 点保存同步到服务端');
+ const saveBtn=panelNode.querySelector('.team-profile-save');
+ const saveClick=(listeners.get(saveBtn) || []).find(([type])=>type==='click')?.[1];
+ await saveClick();
+ assert.equal(badge.textContent,'本机已同步 · 跨浏览器通用');
+});

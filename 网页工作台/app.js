@@ -2,14 +2,19 @@
 const byId=id=>document.getElementById(id);
 const scriptURL=document.currentScript.src;
 const form=byId('new'), selector=byId('tasks'), detail=byId('detail');
-let goalTeam, syncTeamReview, teamProfile, syncConsentRecipient, routerEnabled=false, outerMounted=false;
+let goalTeam, syncTeamReview, teamProfile, syncConsentRecipient, savedDefaults=null, routerEnabled=false, outerMounted=false, teamDefaultsLoaded=false, teamDefaultsError=false, useSystemDefaultFallback=false, formVersion=0;
 let selected=new URLSearchParams(location.search).get('task')||'', csrf='', creation='', busy=false;
 const node=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text});
 const notice=text=>{byId('notice').textContent=text;};
 async function request(path,body){
   const options=body?{method:'POST',headers:{'Content-Type':'application/json','X-Odyssey-CSRF':csrf},body:JSON.stringify(body)}:{cache:'no-store'};
-  const response=await fetch(path,options), data=await response.json();
-  if(!response.ok)throw new Error(data.error||'请求结果未确认');
+  const response=await fetch(path,options);
+  let data=null, parseFailed=false;
+  try{data=await response.json();}catch{parseFailed=true;}
+  if(!response.ok)throw new Error(data?.error||'请求结果未确认');
+  const cleanPath=String(path||'').split('?',1)[0];
+  const allowArray=cleanPath==='/api/outer/calls'||cleanPath==='/api/outer-canary/calls';
+  if(parseFailed||!data||typeof data!=='object'||(!allowArray&&Array.isArray(data)))throw new Error('响应未完整送达，操作结果待核对，请重试或刷新核对。');
   return data;
 }
 function button(label,handler){
@@ -93,33 +98,143 @@ selector.onchange=()=>{
   history.replaceState(null,'','?task='+encodeURIComponent(selected));
   refresh();
 };
-form.oninput=()=>{creation='';syncConsentRecipient?.();};
-form.addEventListener('reset',()=>setTimeout(()=>{teamProfile?.apply(null);syncConsentRecipient?.();},0));
+let frozenCreation=null;
+function syncTeamFallbackUI(){
+  const box=byId('router-team-fallback');
+  if (!box) return;
+  const isOuter=routerEnabled && form.elements.workflow?.checked && !form.elements.workflow?.disabled;
+  box.hidden=!(isOuter && teamDefaultsError && !teamProfile?.isDirty() && !frozenCreation);
+}
+form.oninput=event=>{formVersion+=1;if(event.target?.id!=='router-consent'){creation='';frozenCreation=null;}syncConsentRecipient?.();syncTeamFallbackUI();};
+form.addEventListener('change',event=>{formVersion+=1;if(event.target?.id!=='router-consent'){creation='';frozenCreation=null;}syncTeamFallbackUI();});
+form.addEventListener('reset',()=>setTimeout(()=>{formVersion+=1;creation='';frozenCreation=null;useSystemDefaultFallback=false;const cb=byId('router-use-system-default');if(cb)cb.checked=false;teamProfile?.apply(savedDefaults);syncConsentRecipient?.();syncTeamFallbackUI();},0));
+byId('router-use-system-default')?.addEventListener('change',event=>{
+  useSystemDefaultFallback=Boolean(event.target.checked);
+  const consent=byId('router-consent');
+  if (consent) consent.checked=false;
+  syncConsentRecipient?.();
+  notice(useSystemDefaultFallback ? '本单已切换为系统 Codex 默认分工，请重新核对资料接收方并勾选发送许可后再登记。' : '');
+});
+byId('router-retry-team-sync')?.addEventListener('click',async()=>{
+  if (!teamProfile) return;
+  const btn=byId('router-retry-team-sync');
+  if (btn) btn.disabled=true;
+  const wasFallback=useSystemDefaultFallback;
+  notice('正在重新同步本机默认小队…');
+  try{
+    const loaded=await teamProfile.reload();
+    if (loaded) {
+      teamDefaultsLoaded=true;
+      teamDefaultsError=false;
+      if (frozenCreation) {
+        syncConsentRecipient?.();
+        syncTeamFallbackUI();
+        notice('已同步最新本机默认小队（将用于下一张新工单）；当前未确认请求的原分工、接收方与请求编号已保留。');
+      } else {
+        useSystemDefaultFallback=false;
+        const cb=byId('router-use-system-default');
+        if (cb) cb.checked=false;
+        if (wasFallback) {
+          const consent=byId('router-consent');
+          if (consent) consent.checked=false;
+        }
+        syncConsentRecipient?.();
+        syncTeamFallbackUI();
+        notice(wasFallback ? '已重新同步本机默认小队，请重新核对资料接收方并勾选发送许可后再登记。' : '已重新同步本机默认小队配置。');
+      }
+    } else {
+      teamDefaultsError=true;
+      syncTeamFallbackUI();
+      notice('仍未读取到本机默认小队，可稍后重试，或勾选「本单使用系统 Codex 默认分工」后登记。');
+    }
+  }finally{
+    if (btn) btn.disabled=false;
+  }
+});
 form.onsubmit=async event=>{
   event.preventDefault();if(busy)return;busy=true;
   try{
-    const body=Object.fromEntries(new FormData(form));
-    if (routerEnabled && body.workflow==='outer') {
-      const choices=teamProfile?.choices();
+    let body;
+    if (frozenCreation) {
       const consent=byId('router-consent');
-      if (!consent.checked) {
+      if (consent && !consent.disabled && !consent.checked) {
         notice('登记前请确认是否同意发送本单填写的文字。');
         consent.focus();
         return;
       }
-      body.allow_model_input=true;
-      if (choices) body.team_roles=choices;
-      if (Object.values(choices || {}).some(choice=>choice.runtime==='antigravity-cli')) body.allow_antigravity_input=true;
+      body=frozenCreation;
+    } else {
+      const submitVersion=formVersion;
+      const isOuter=routerEnabled && form.elements.workflow?.checked && !form.elements.workflow?.disabled;
+      const explicitSystemDefault=Boolean(useSystemDefaultFallback && !teamProfile?.isDirty());
+      if (isOuter && teamProfile && !teamProfile.isDirty() && !explicitSystemDefault) {
+        let beforeDigest='invalid';
+        try { beforeDigest=JSON.stringify(teamProfile.choices()); } catch {}
+        const wasLoaded=teamDefaultsLoaded;
+        const loaded=await teamProfile.reload();
+        if (formVersion!==submitVersion) {
+          notice('同步默认小队期间表单内容有变化，已保留草稿，请核对后重新提交。');
+          return;
+        }
+        if (!loaded) {
+          teamDefaultsError=true;
+          syncTeamFallbackUI();
+          notice('暂未读取到本机默认小队配置，请点击「重新同步默认小队」，或勾选「本单使用系统 Codex 默认分工」确认后再登记。');
+          return;
+        }
+        teamDefaultsLoaded=true;
+        teamDefaultsError=false;
+        syncConsentRecipient?.();
+        syncTeamFallbackUI();
+        const afterDigest=JSON.stringify(teamProfile.choices());
+        if (wasLoaded && beforeDigest!==afterDigest) {
+          notice('本机默认小队已在其他窗口更新，请核对最新分工后再提交。');
+          return;
+        }
+      }
+      body=Object.fromEntries(new FormData(form));
+      if (routerEnabled && body.workflow==='outer') {
+        const choices=explicitSystemDefault ? null : teamProfile?.choices();
+        syncConsentRecipient?.();
+        const consent=byId('router-consent');
+        if (!consent.checked) {
+          notice('登记前请确认是否同意发送本单填写的文字。');
+          consent.focus();
+          return;
+        }
+        body.allow_model_input=true;
+        if (choices) body.team_roles=choices;
+        if (Object.values(choices || {}).some(choice=>choice.runtime==='antigravity-cli')) body.allow_antigravity_input=true;
+      }
+      if(body.workflow!=='outer' || !body.team_review_mode)delete body.team_review_mode;
+      body.name=body.name.trim() || Array.from(body.goal.trim()).slice(0,80).join('');
+      body.request_id=creation||=crypto.randomUUID();
+      if (body.workflow==='outer') {
+        frozenCreation=JSON.parse(JSON.stringify(body));
+        syncTeamFallbackUI();
+      }
     }
-    if(body.workflow!=='outer' || !body.team_review_mode)delete body.team_review_mode;
-    body.name=body.name.trim() || Array.from(body.goal.trim()).slice(0,80).join('');
-    body.request_id=creation||=crypto.randomUUID();
+    const postFormVersion=formVersion;
     const result=await request('/api/tasks',body);
+    if(body.workflow==='outer' && (!result.ticket_id && !result.event_id)){
+      throw new Error('登记回执缺少工单或事件编号，原请求编号已保留，请重试或刷新核对。');
+    }
+    if(body.workflow!=='outer' && !result.task?.id){
+      throw new Error('登记回执缺少工单编号，原请求编号已保留，请重试或刷新核对。');
+    }
+    if(frozenCreation?.request_id===body.request_id){creation='';frozenCreation=null;}
+    if(formVersion!==postFormVersion){
+      const doneId=result.ticket_id || result.event_id || result.task?.id || '';
+      notice('上一条工单已登记（'+doneId+'），您正在编辑的新草稿已保留。');
+      await refresh();
+      return;
+    }
     if(result.workflow==='outer' && goalTeam){
-      creation='';form.reset();syncGoalMode();form.hidden=true;goalTeam.register(result);
+      creation='';frozenCreation=null;useSystemDefaultFallback=false;const cb=byId('router-use-system-default');if(cb)cb.checked=false;form.reset();syncGoalMode();form.hidden=true;goalTeam.register(result);
       return;
     }
     if(result.workflow==='outer'){
+      creation='';frozenCreation=null;useSystemDefaultFallback=false;
       const target=new URL('/workbench',location.origin);
       if(result.ticket_id)target.searchParams.set('goal',result.ticket_id);
       else target.searchParams.set('outer_event',result.event_id);
@@ -127,7 +242,7 @@ form.onsubmit=async event=>{
       return;
     }
     selected=result.task.id;
-    history.replaceState(null,'','?task='+encodeURIComponent(selected));creation='';form.reset();
+    history.replaceState(null,'','?task='+encodeURIComponent(selected));creation='';frozenCreation=null;form.reset();
     notice(result.dispatch_error||'已登记。');await refresh();
   }catch(error){notice(error.message);}finally{busy=false;}
 };
@@ -158,13 +273,127 @@ function syncGoalMode(){
   if (!showConsent) consent.checked=false;
   byId('goal-entry-message').hidden=!marked;
   byId('create-task-submit').textContent=marked?'登记目标':'登记任务';
+  syncTeamFallbackUI();
 }
 form.elements.workflow.addEventListener('change',syncGoalMode);
 async function renewSession(){csrf=(await request('/api/session')).csrf;}
+async function renderDegradedGoalView(outer){
+  const host=byId('goal-team');
+  if(!host)return;
+  host.hidden=false;
+  host.replaceChildren();
+  const section=document.createElement('section');
+  section.id='goal-degraded-view';
+  const head=node('h2','团队工单降级视图');
+  const tip=node('p','完整团队界面脚本暂时未能加载，已切换为独立只读降级视图以保障查单与交付核对。');
+  const actions=document.createElement('p');
+  const retry=node('button','重新加载完整工作台');
+  retry.type='button';
+  retry.onclick=()=>location.reload();
+  const homeLink=node('a','返回工作台首页');
+  homeLink.href='/#tasks';
+  actions.append(retry,document.createTextNode(' '),homeLink);
+  section.append(head,tip,actions);
+  const params=new URLSearchParams(location.search);
+  const goalId=params.get('goal') || '';
+  const eventId=params.get('outer_event') || '';
+  const station=params.get('station') || '';
+  const drafts=Array.isArray(outer?.drafts) ? outer.drafts : [];
+  if(goalId){
+    let row=drafts.find(item=>item?.id===goalId) || null;
+    try{row=await request('/api/outer/get',{ticket_id:goalId});}catch{}
+    if(row){
+      const title=row.title || row.name || row.goal_contract?.goal_statement || row.summary || goalId;
+      section.append(node('h3',title),node('p','工单号：'+row.id+' · 状态：'+(row.status || '待核对')));
+      if(row.summary)section.append(node('p',row.summary));
+      if(row.journey?.reason)section.append(node('p','当前进展：'+row.journey.reason));
+      if(row.journey?.next)section.append(node('p','下一步：'+row.journey.next));
+      const candidates=[
+        ...(row.execution?.goal_execution?.artifact_reviews || []),
+        ...(row.prior_deliveries || []),
+      ];
+      for(const cand of candidates){
+        const seq=cand?.sequence!=null ? ('交付 v'+cand.sequence) : '交付候选';
+        const fileEntries=Object.entries(cand?.files || {});
+        if(fileEntries.length){
+          for(const [fpath,sha] of fileEntries){
+            section.append(node('p',seq+' 文件：'+fpath+(typeof sha==='string'?'（摘要 '+sha.slice(0,16)+'）':'')));
+          }
+        }else if(cand?.artifact_sha256){
+          section.append(node('p',seq+' 归档摘要：'+String(cand.artifact_sha256).slice(0,16)));
+        }
+      }
+    }else{
+      section.append(node('p','未找到指定团队工单：'+goalId));
+    }
+    const ledgerLink=node('a','查看全部团队工单');
+    ledgerLink.href='/workbench';
+    section.append(ledgerLink);
+  }else if(eventId){
+    let receipt=null;
+    try{receipt=await request('/api/outer/event',{event_id:eventId});}catch{}
+    if(receipt){
+      section.append(node('h3','收件回执 '+eventId),node('p','状态：'+(receipt.state || '处理中')));
+      if(receipt.ticket_id){
+        const openLink=node('a','打开已关联工单 '+receipt.ticket_id);
+        openLink.href='?goal='+encodeURIComponent(receipt.ticket_id);
+        section.append(openLink);
+      }
+    }else{
+      section.append(node('p','暂无法读取收件回执：'+eventId));
+    }
+  }else{
+    const listTitle=node('h3',station ? ('团队工单（筛选：'+station+'）') : '团队工单列表');
+    section.append(listTitle);
+    const filtered=station ? drafts.filter(item=>(item?.journey?.station || '')===station) : drafts;
+    if(!filtered.length){
+      section.append(node('p','当前没有可展示的团队工单。'));
+    }else{
+      const ul=document.createElement('ul');
+      for(const item of filtered){
+        const li=document.createElement('li');
+        const link=node('a',(item.title || item.name || item.summary || item.id)+' · '+(item.status || ''));
+        link.href='?goal='+encodeURIComponent(item.id);
+        li.append(link);
+        ul.append(li);
+      }
+      section.append(ul);
+    }
+  }
+  host.append(section);
+  const workflowEl=form?.elements?.workflow;
+  if(workflowEl){workflowEl.checked=false;workflowEl.disabled=true;}
+  const optIn=byId('outer-opt-in');if(optIn)optIn.hidden=true;
+  const consentField=byId('router-consent-field');if(consentField)consentField.hidden=true;
+  const consent=byId('router-consent');if(consent){consent.checked=false;consent.disabled=true;consent.required=false;}
+  const goalMsg=byId('goal-entry-message');if(goalMsg)goalMsg.hidden=true;
+  const fallbackBox=byId('router-team-fallback');if(fallbackBox)fallbackBox.hidden=true;
+  const submitBtn=byId('create-task-submit');if(submitBtn)submitBtn.textContent='登记任务';
+  const executionBox=byId('execution');if(executionBox){executionBox.hidden=false;executionBox.open=true;}
+  const launch=byId('launch');
+  if(launch){
+    launch.hidden=false;
+    launch.textContent='＋ 新建普通工单';
+    launch.onclick=()=>{form.hidden=false;form.elements?.goal?.focus?.();};
+  }
+  form.hidden=Boolean(goalId || eventId);
+  if(!form.hidden && params.has('new'))form.elements?.goal?.focus?.();
+  notice('完整团队脚本暂不可用，已以独立降级视图展示团队工单；普通工单仍可正常新建与查看。');
+}
 async function start(){try{await renewSession();
   const outer=outerMounted ? null : await request('/api/outer');
   if(outer?.enabled && (outer.goal_team_enabled || outer.drafts?.some(row=>row.approval_terms?.execution_profile))){
-    const [{mountGoalTeam,mountTeamReviewControl,mountTeamProfileControl,teamUsesAntigravity,teamRecipient},{callHistory}]=await Promise.all([import('./goal_team.js'),import('./outer.js')]);
+    let goalTeamMod, outerMod;
+    try{
+      [goalTeamMod,outerMod]=await Promise.all([import('./goal_team.js'),import('./outer.js')]);
+    }catch{
+      routerEnabled=false;
+      await renderDegradedGoalView(outer);
+      await refresh();
+      return;
+    }
+    const {mountGoalTeam,mountTeamReviewControl,mountTeamProfileControl,teamUsesAntigravity,teamRecipient}=goalTeamMod;
+    const {callHistory}=outerMod;
     const sheet=node('link','');sheet.rel='stylesheet';sheet.href=new URL('goal_team.css',scriptURL);document.head.append(sheet);
     goalTeam=mountGoalTeam(byId('goal-team'),{
       request,renewSession,initial:outer,callHistory,
@@ -182,10 +411,41 @@ async function start(){try{await renewSession();
     byId('outer-opt-in-label').textContent=routerEnabled?'由 Router 分派独立团队':'目标模式';
     if(routerEnabled) {
       syncTeamReview=mountTeamReviewControl(byId('outer-opt-in'));
-      teamProfile=mountTeamProfileControl(byId('team-review-field'),()=>request('/api/outer/team-options'));
+      teamProfile=mountTeamProfileControl(byId('team-review-field'),()=>request('/api/outer/team-options').then(opts=>{
+        teamDefaultsError=false;
+        return opts;
+      }).catch(err=>{
+        if (!teamDefaultsLoaded) teamDefaultsError=true;
+        syncTeamFallbackUI();
+        throw err;
+      }),{
+        onLoaded:(opts)=>{
+          teamDefaultsLoaded=Boolean(opts);
+          if (opts) {
+            teamDefaultsError=false;
+            if (!frozenCreation) {
+              const wasFallback=useSystemDefaultFallback;
+              useSystemDefaultFallback=false;
+              const cb=byId('router-use-system-default');
+              if (cb) cb.checked=false;
+              if (wasFallback && byId('router-consent')) byId('router-consent').checked=false;
+            }
+          }
+          if (opts && (opts.saved_defaults_configured === true || opts.saved_defaults != null))
+            savedDefaults=opts.saved_defaults ?? null;
+          syncConsentRecipient?.();
+          syncTeamFallbackUI();
+        },
+      });
       syncConsentRecipient=()=>{
         let google=false;
-        try { google=teamUsesAntigravity(teamProfile.choices()); } catch {}
+        if (frozenCreation) {
+          google=teamUsesAntigravity(frozenCreation.team_roles);
+        } else if (useSystemDefaultFallback && !teamProfile?.isDirty()) {
+          google=false;
+        } else {
+          try { google=teamUsesAntigravity(teamProfile.choices()); } catch {}
+        }
         const label=byId('router-consent-label');
         const title='允许把本单填写的名称、目标和完成标准发送给 '+teamRecipient(google);
         if (label && label.textContent!==title) {
@@ -193,15 +453,23 @@ async function start(){try{await renewSession();
           label.textContent=title;
         }
       };
+      teamProfile.load({force:true});
     }
     syncGoalMode();
     if(new URLSearchParams(location.search).has('new'))launch.click();
     outerMounted=true;
   }else if(outer?.enabled){
-    const {mountOuter}=await import('./outer.js');
-    form.hidden=!outer.workbench_entry;
-    byId('outer-opt-in').hidden=!outer.workbench_entry;
-    mountOuter(request,notice,async id=>{selected=id;byId('execution').open=true;await refresh();detail.scrollIntoView();});outerMounted=true;
+    try{
+      const {mountOuter}=await import('./outer.js');
+      form.hidden=!outer.workbench_entry;
+      byId('outer-opt-in').hidden=!outer.workbench_entry;
+      mountOuter(request,notice,async id=>{selected=id;byId('execution').open=true;await refresh();detail.scrollIntoView();});outerMounted=true;
+    }catch{
+      routerEnabled=false;
+      await renderDegradedGoalView(outer);
+      await refresh();
+      return;
+    }
   }
   if(!outerMounted&&new URLSearchParams(location.search).has("new")){form.elements.goal.focus();}
   await refresh();}catch(error){notice(error.message);}}

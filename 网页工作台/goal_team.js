@@ -54,7 +54,7 @@ const innerRepairStates = {
   waiting_review:'新版已保存，等待负责人复验',
 };
 const teamReviewModes = {
-  adaptive_review: {label:'简单直接做，复杂再比较', scope:'负责人和执行者默认使用 Sol，只读顾问默认使用 Astra。复杂工单才比较方案，只有重要取舍需要你决定。'},
+  adaptive_review: {label:'简单直接做，复杂再比较', scope:'简单工单直接实施，复杂工单先比较方案，只有重要取舍需要你决定。'},
   review: {label:'主动比较双方案并审稿', scope:'负责人和顾问分别提出方案，确定做法后，由顾问查看初稿并提出修改意见。'},
   review_and_decide: {label:'分步交付，第 2 步请我定方向', scope:'适合至少两步能分别验收的工单。第 2 步初稿完成后请你定方向。'},
 };
@@ -66,6 +66,8 @@ const requiredItems = items => (items || []).filter(item=>item?.acceptance_role!
 const phases = {plan:'规划',replan:'重新规划',execute:'实施',repair:'修复',review:'独立核验',coordinate:'协调',package:'工作包'};
 const stepStates = {completed:'已完成',done:'已完成',running:'正在进行',in_progress:'正在进行',executing:'正在进行',pending:'待开始',failed:'未通过'};
 const assignmentStates = {pending:'待投递',queued:'已排队',dispatched:'已派发',settled:'已结算',cancelled:'已取消',unknown:'待核对'};
+const roleLabels = {lead:'负责人',advisor:'只读顾问',design_advisor:'复杂设计顾问',implementer:'执行者',reviewer:'复核者'};
+const effortLabels = {low:'低',medium:'中等',high:'高',xhigh:'超高',max:'最高',auto:'自动'};
 
 export function projectGoalRow(row,{allowFreeText=true}={}) {
   const view = row.journey || {};
@@ -190,8 +192,14 @@ function workflowSteps(row, model) {
     ['接单与批准','派工与推进','独立核验','签收与交付'];
   stages.setAttribute('aria-label','工单所在环节');
   for (const [index,label] of labels.entries()) {
-    const item=el('li',label);
-    if (index===current) { item.setAttribute('aria-current','step'); item.append(el('small','当前')); }
+    const done = index < current;
+    const active = index === current;
+    const item = el('li', null, done ? 'is-done' : active ? 'is-current' : 'is-pending');
+    const stepDot = el('span', done ? '✓' : String(index + 1), 'goal-workflow-dot');
+    stepDot.setAttribute('aria-hidden', 'true');
+    const title = el('span', label, 'goal-workflow-label');
+    item.append(stepDot, title);
+    if (active) { item.setAttribute('aria-current','step'); item.append(el('small','当前')); }
     stages.append(item);
   }
   return stages;
@@ -245,9 +253,44 @@ export const teamUsesAntigravity = choices => Object.values(choices || {}).some(
 export const teamRecipient = google => google ? 'Codex 和 Google Antigravity' : 'Codex';
 const agentLabel = runtime => ({'codex-app-server':'Codex','antigravity-cli':'Google Antigravity'})[runtime] || runtime;
 
-export function mountTeamProfileControl(anchor, loadOptions, {initial=null, onSave=null}={}) {
+export function summarizeTeamChoices(choices, catalogue=null) {
+  const entries = choices && typeof choices === 'object' ? Object.entries(choices) : [];
+  if (!entries.length) {
+    return {
+      customized: false,
+      usesGoogle: false,
+      label: '默认小队（Sol / Astra）',
+      detail: '负责人、执行者、复核者用 GPT‑6.2 Sol，顾问用 GPT‑6.2 Astra',
+    };
+  }
+  const agents = catalogue?.agents || {};
+  const names = catalogue?.roles || roleLabels;
+  const efforts = catalogue?.efforts || effortLabels;
+  const describe = ([role, choice]) => {
+    const roleName = names[role] || role;
+    const agent = agents[choice.runtime];
+    const modelName = agent?.models?.[choice.model] || choice.model;
+    const runtimePrefix = choice.runtime === ANTIGRAVITY_RUNTIME ? 'Antigravity · ' : '';
+    const effortText = choice.effort && efforts[choice.effort] ? '（' + efforts[choice.effort] + '）' : '';
+    return roleName + '：' + runtimePrefix + modelName + effortText;
+  };
+  const items = entries.map(describe);
+  const head = items.slice(0, 2).join('；');
+  const suffix = items.length > 2 ? ' 等 ' + items.length + ' 项' : '';
+  return {
+    customized: true,
+    usesGoogle: teamUsesAntigravity(choices),
+    label: '已自定义小队（' + entries.length + ' 项）',
+    detail: head + suffix,
+  };
+}
+
+export function mountTeamProfileControl(anchor, loadOptions, {initial=null, onSave=null, onLoaded=null}={}) {
   const panel=el('details',null,'team-profile-options');
   const summary=el('summary');
+  const summaryTitle=el('span',null,'team-profile-title');
+  const summaryBadge=el('span',null,'team-profile-badge');
+  summary.append(summaryTitle,summaryBadge);
   const status=el('p',null,'goal-muted');
   status.setAttribute('role','status');
   const reset=el('button',onSave?'恢复默认':'使用系统默认','team-profile-reset');
@@ -256,7 +299,7 @@ export function mountTeamProfileControl(anchor, loadOptions, {initial=null, onSa
   const save=el('button','保存默认小队','team-profile-save');
   save.type='button';
   save.hidden=true;
-  const feedback=el('p',null,'goal-muted');
+  const feedback=el('p',null,'goal-muted team-profile-feedback');
   feedback.setAttribute('role','status');
   const rows=el('div',null,'team-profile-rows');
   const actions=el('div',null,'team-profile-actions');
@@ -266,7 +309,7 @@ export function mountTeamProfileControl(anchor, loadOptions, {initial=null, onSa
   anchor.after(panel);
   const fields=new Map();
   const unavailableMessage='部分选项当前不可用。请为相应角色重新选择。';
-  let loading=false, pending=initial;
+  let loadPromise=null, saving=false, pending=initial, loadedOptions=null, userEdited=false, localUnsynced=false, editVersion=0, loadState='idle';
   const unresolved=new Set();
 
   const choices=()=>{
@@ -282,9 +325,30 @@ export function mountTeamProfileControl(anchor, loadOptions, {initial=null, onSa
   const refresh=()=>{
     const selection=choices();
     const label=onSave ? '默认小队' : '小队配置';
-    summary.textContent=label+(!onSave && !selection ? '（选填）' : '');
+    summaryTitle.textContent=label+(!onSave && !selection ? '（选填）' : '');
+    if (onSave) {
+      if (saving) summaryBadge.textContent='保存中…';
+      else if (loadState==='loading' || (loadState==='idle' && !fields.size)) summaryBadge.textContent='正在读取本机配置…';
+      else if (loadState==='error' && !fields.size) summaryBadge.textContent='暂未同步 · 请重试';
+      else if (userEdited) summaryBadge.textContent='有未保存修改';
+      else if (localUnsynced) summaryBadge.textContent='仅本机旧配置 · 点保存同步到服务端';
+      else summaryBadge.textContent='本机已同步 · 跨浏览器通用';
+      summaryBadge.hidden=false;
+    } else if (selection) {
+      summaryBadge.textContent='已自定义 ' + Object.keys(selection).length + ' 项';
+      summaryBadge.hidden=false;
+    } else {
+      summaryBadge.textContent='默认 Sol / Astra';
+      summaryBadge.hidden=false;
+    }
     status.textContent=fields.size && invalid() ? unavailableMessage : '';
-    save.disabled=Boolean(invalid());
+    for (const field of fields.values()) {
+      field.runtime.disabled=Boolean(saving);
+      field.model.disabled=Boolean(saving);
+      field.effort.disabled=Boolean(saving || !field.model.value);
+    }
+    save.disabled=Boolean(invalid() || saving);
+    reset.disabled=Boolean(saving);
   };
   const labelSelect=(label,select)=>{
     const control=el('label');
@@ -293,84 +357,146 @@ export function mountTeamProfileControl(anchor, loadOptions, {initial=null, onSa
     return control;
   };
   const fill=(select,options)=>select.replaceChildren(...options.map(([value,name])=>new Option(name,value)));
-  const load=async()=>{
-    if (fields.size || loading || !panel.open) return;
-    loading=true;
-    status.textContent='正在读取小队选项…';
-    try {
-      const {roles,defaults,efforts,agents}=await loadOptions();
-      for (const [role,name] of Object.entries(roles)) {
-        const runtime=el('select'), model=el('select'), effort=el('select');
-        const defaultModel=defaults.roles[role];
-        const defaultRuntime=defaults.role_runtimes?.[role] || defaults.runtime;
-        const row=el('section',null,'team-profile-role');
-        row.dataset.teamRole=role;
-        row.setAttribute('role','group');
-        row.setAttribute('aria-label',name);
-        row.append(el('h3',name));
-        const roleAgents=Object.entries(agents).filter(([,agent])=>agent.roles.includes(role));
-        fill(runtime,roleAgents.map(([id,agent])=>[id,agent.label]));
-        const updateEffort=(selected)=>{
-          const agent=agents[runtime.value];
-          const available=agent.model_efforts?.[model.value] || (model.value ? agent.efforts : []);
-          const inherit=runtime.value===defaultRuntime;
-          const defaultEffort=role==='lead' ? '按任务选择' : efforts[defaults.efforts[role]];
-          fill(effort,[
-            ...(inherit ? [['',defaultEffort+'（默认）']] : []),
-            ...available.map(value=>[value,efforts[value]]),
-          ]);
-          effort.disabled=!model.value;
-          if (selected !== undefined && [...effort.options].some(option=>option.value===selected)) effort.value=selected;
-        };
-        const updateAgent=(selected,selectedEffort)=>{
-          const agent=agents[runtime.value];
-          const models=Object.entries(agent.models);
-          const available=selected===undefined || Object.hasOwn(agent.models,selected);
-          fill(model,[
-            ...(!models.length || !available ? [['',models.length?'请选择模型':'当前无可用模型']] : []),
-            ...models,
-          ]);
-          const locked=Object.entries(agent.unavailable_models || {});
-          if (locked.length) {
-            const group=el('optgroup');
-            group.label='Ultra 目录 · 当前账号不可用';
-            group.disabled=true;
-            for (const [value,label] of locked) group.append(new Option(label,value));
-            model.append(group);
-          }
-          if (selected!==undefined && available) model.value=selected;
-          else if (runtime.value===defaultRuntime && available) model.value=defaultModel;
-          updateEffort(selectedEffort);
-          return available && (selectedEffort===undefined || effort.value===selectedEffort);
-        };
-        runtime.addEventListener('input',()=>{
-          updateAgent();
-          unresolved.delete(role);
-          refresh();
-        });
-        model.addEventListener('input',()=>{
-          updateEffort();
-          unresolved.delete(role);
-          refresh();
-        });
-        effort.addEventListener('input',()=>{
-          unresolved.delete(role);
-          refresh();
-        });
-        row.append(labelSelect('Agent',runtime),labelSelect('模型',model),labelSelect('推理强度',effort));
-        rows.append(row);
-        fields.set(role,{runtime,model,effort,defaults:{runtime:defaultRuntime,model:defaultModel},updateAgent});
-      }
-      apply(pending);
-      reset.hidden=false;
-      save.hidden=!onSave;
-    } catch {
-      rows.replaceChildren();
-      fields.clear();
-      status.textContent='暂时无法读取小队选项。重新展开可重试。';
-    } finally {
-      loading=false;
+  const buildFields=options=>{
+    rows.replaceChildren();
+    fields.clear();
+    const {roles,role_descriptions:descriptions={},defaults,efforts,agents}=options;
+    for (const [role,name] of Object.entries(roles)) {
+      const runtime=el('select'), model=el('select'), effort=el('select');
+      const defaultModel=defaults.roles[role];
+      const defaultRuntime=defaults.role_runtimes?.[role] || defaults.runtime;
+      const row=el('section',null,'team-profile-role');
+      row.dataset.teamRole=role;
+      row.setAttribute('role','group');
+      row.setAttribute('aria-label',name);
+      const roleHead=el('div',null,'team-profile-role-head');
+      roleHead.append(el('h3',name));
+      if (descriptions[role]) roleHead.append(el('small',descriptions[role],'goal-muted'));
+      row.append(roleHead);
+      const roleAgents=Object.entries(agents).filter(([,agent])=>agent.roles.includes(role));
+      fill(runtime,roleAgents.map(([id,agent])=>[id,agent.label]));
+      const updateEffort=(selected)=>{
+        const agent=agents[runtime.value];
+        const available=agent.model_efforts?.[model.value] || (model.value ? agent.efforts : []);
+        const inherit=runtime.value===defaultRuntime;
+        const defaultEffort=role==='lead' ? '按任务选择' : efforts[defaults.efforts[role]];
+        fill(effort,[
+          ...(inherit ? [['',defaultEffort+'（默认）']] : []),
+          ...available.map(value=>[value,efforts[value]]),
+        ]);
+        effort.disabled=Boolean(saving || !model.value);
+        if (selected !== undefined && [...effort.options].some(option=>option.value===selected)) effort.value=selected;
+      };
+      const updateAgent=(selected,selectedEffort)=>{
+        const agent=agents[runtime.value];
+        const models=Object.entries(agent.models);
+        const available=selected===undefined || Object.hasOwn(agent.models,selected);
+        fill(model,[
+          ...(!models.length || !available ? [['',models.length?'请选择模型':'当前无可用模型']] : []),
+          ...models,
+        ]);
+        const locked=Object.entries(agent.unavailable_models || {});
+        if (locked.length) {
+          const group=el('optgroup');
+          group.label='Ultra 目录 · 当前账号不可用';
+          group.disabled=true;
+          for (const [value,label] of locked) group.append(new Option(label,value));
+          model.append(group);
+        }
+        if (selected!==undefined && available) model.value=selected;
+        else if (runtime.value===defaultRuntime && available) model.value=defaultModel;
+        updateEffort(selectedEffort);
+        return available && (selectedEffort===undefined || effort.value===selectedEffort);
+      };
+      runtime.addEventListener('input',()=>{
+        userEdited=true;
+        editVersion+=1;
+        updateAgent();
+        unresolved.delete(role);
+        refresh();
+      });
+      model.addEventListener('input',()=>{
+        userEdited=true;
+        editVersion+=1;
+        updateEffort();
+        unresolved.delete(role);
+        refresh();
+      });
+      effort.addEventListener('input',()=>{
+        userEdited=true;
+        editVersion+=1;
+        unresolved.delete(role);
+        refresh();
+      });
+      row.append(labelSelect('Agent',runtime),labelSelect('模型',model),labelSelect('推理强度',effort));
+      rows.append(row);
+      fields.set(role,{runtime,model,effort,defaults:{runtime:defaultRuntime,model:defaultModel},updateAgent});
     }
+  };
+  const load=async({force=false}={})=>{
+    if (fields.size) return loadedOptions;
+    if (loadPromise) return loadPromise;
+    if (!force && !panel.open) return loadedOptions;
+    loadState='loading';
+    refresh();
+    status.textContent='正在读取小队选项…';
+    loadPromise=(async()=>{
+      try {
+        const options=await loadOptions();
+        loadedOptions=options;
+        loadState='loaded';
+        const serverAuthoritative = options.saved_defaults_configured === true || options.saved_defaults != null;
+        if (!userEdited && serverAuthoritative) {
+          pending=options.saved_defaults ?? null;
+          localUnsynced=false;
+        } else if (!serverAuthoritative) {
+          localUnsynced=Boolean(pending);
+        }
+        buildFields(options);
+        apply(pending);
+        reset.hidden=false;
+        save.hidden=!onSave;
+        onLoaded?.(options, choices());
+        return options;
+      } catch {
+        loadState='error';
+        rows.replaceChildren();
+        fields.clear();
+        refresh();
+        status.textContent='暂时无法读取小队选项。重新展开可重试。';
+        return null;
+      } finally {
+        loadPromise=null;
+      }
+    })();
+    return loadPromise;
+  };
+  const reload=async()=>{
+    if (!fields.size) return load({force:true});
+    if (loadPromise) return loadPromise;
+    loadPromise=(async()=>{
+      try {
+        const options=await loadOptions();
+        loadedOptions=options;
+        loadState='loaded';
+        const preserved=userEdited ? choices() : pending;
+        const serverAuthoritative = options.saved_defaults_configured === true || options.saved_defaults != null;
+        const nextSelection = userEdited ? preserved : (serverAuthoritative ? (options.saved_defaults ?? null) : preserved);
+        if (serverAuthoritative) localUnsynced=false;
+        else if (!userEdited) localUnsynced=Boolean(nextSelection);
+        buildFields(options);
+        apply(nextSelection);
+        reset.hidden=false;
+        save.hidden=!onSave;
+        onLoaded?.(options, choices());
+        return options;
+      } catch {
+        return null;
+      } finally {
+        loadPromise=null;
+      }
+    })();
+    return loadPromise;
   };
   const apply=selection=>{
     pending=selection;
@@ -387,26 +513,62 @@ export function mountTeamProfileControl(anchor, loadOptions, {initial=null, onSa
     refresh();
   };
   reset.addEventListener('click',()=>{
+    if (saving) return;
+    userEdited=true;
+    editVersion+=1;
     apply(null);
     feedback.textContent='';
     panel.dispatchEvent(new Event('input',{bubbles:true}));
   });
-  save.addEventListener('click',()=>{
-    feedback.textContent=invalid() ? unavailableMessage : onSave(choices());
+  save.addEventListener('click',async()=>{
+    if (saving) return;
+    if (invalid()) { feedback.textContent=unavailableMessage; return; }
+    const saveVersion=editVersion;
+    const snapshot=choices();
+    saving=true;
+    refresh();
+    feedback.textContent='正在保存到本机工作台…';
+    try {
+      const outcome = await onSave(snapshot);
+      const synced = !(outcome && typeof outcome === 'object' && outcome.synced === false);
+      const message = typeof outcome === 'string' ? outcome : outcome?.message;
+      if (editVersion === saveVersion) {
+        if (synced) {
+          userEdited=false;
+          localUnsynced=false;
+          loadState='loaded';
+        }
+        feedback.textContent = message || '已保存。';
+      } else {
+        feedback.textContent = '已保存上一份配置，但当前仍有未保存的新修改，请再次点击保存。';
+      }
+    } catch (error) {
+      feedback.textContent = error?.message || '保存失败，请稍后重试。';
+    } finally {
+      saving=false;
+      refresh();
+    }
   });
   panel.addEventListener('input',()=>{feedback.textContent='';});
-  panel.addEventListener('toggle',load);
+  panel.addEventListener('toggle',()=>{if(panel.open)load();});
   refresh();
   return {
     choices() {
       if (invalid()) throw Error(unavailableMessage);
       return choices();
     },
-    apply,
+    apply(selection) {
+      userEdited=false;
+      apply(selection);
+    },
+    isDirty:()=>userEdited,
+    load,
+    reload,
+    options:()=>loadedOptions,
     show(enabled) {
       panel.hidden=!enabled;
       if (!enabled) panel.open=false;
-      else if (onSave) panel.open=true;
+      else if (onSave) { panel.open=true; load(); }
     },
   };
 }
@@ -449,8 +611,8 @@ function button(label, action, kind='') {
   node.type = 'button'; node.onclick = action;
   return node;
 }
-function details(title, id, open=false) {
-  const box = el('details');
+function details(title, id, open=false, cls='') {
+  const box = el('details', null, cls);
   box.open = open; box.dataset.disclosure = id;
   box.append(el('summary',title));
   return box;
@@ -749,7 +911,7 @@ function showDirection(parent, direction) {
 }
 
 export function mountGoalTeam(root, {request, renewSession, initial, regularOpen, regularVisibility, viewChanged, callHistory,
-  formalModelInputConsent=false} = {}) {
+  formalModelInputConsent=false, inlineShell=false, onReturnHome=null, onNewTicket=null, onDraftsChange=null} = {}) {
   const call = (command, data) => request('/api/outer/'+command,data);
   const supportsExperiments = !formalModelInputConsent;
   const requiresModelConsent = row => formalModelInputConsent || Boolean(row.ticket_team);
@@ -769,7 +931,45 @@ export function mountGoalTeam(root, {request, renewSession, initial, regularOpen
   let data = initial, regular = [], regularFresh = true, focused = '', eventId = '', activeRegular = '';
   let filter = '', panel = 'progress', section = '', selectedSnapshot, connected = Boolean(initial), checkedAt = '', commandInFlight = false;
   let loadVersion = 0, listKey = '', detailKey = '', focusNext = false, returnFocus = '', confirmation = null;
-  let openDirection = null, sessionExpired = false;
+  let openDirection = null, sessionExpired = false, activeRefreshVersion = 0, refreshAbort = null;
+  const REFRESH_TIMEOUT_MS = 30000;
+  function cancelActiveRefresh() {
+    if (refreshAbort) {
+      refreshAbort();
+      refreshAbort = null;
+    }
+    activeRefreshVersion = 0;
+  }
+  function resetConfirm() {
+    confirmation = null;
+    if (confirmBox.open) confirmBox.close();
+  }
+  function raceWithCancelAndTimeout(promise, pass) {
+    let timer = null;
+    let settled = false;
+    return new Promise((resolve, reject) => {
+      const finish = (fn, value) => {
+        if (settled) return;
+        settled = true;
+        if (timer !== null) { clearTimeout(timer); timer = null; }
+        fn(value);
+      };
+      refreshAbort = () => {
+        finish(reject, Object.assign(Error('请求已取消'), {aborted: true}));
+      };
+      if (typeof setTimeout === 'function') {
+        timer = setTimeout(() => {
+          finish(reject, Error('请求超时，等待下次自动重试'));
+        }, REFRESH_TIMEOUT_MS);
+        timer?.unref?.();
+      }
+      Promise.resolve(promise).then(
+        val => finish(resolve, val),
+        err => finish(reject, err),
+      );
+      if (pass !== loadVersion) finish(reject, Object.assign(Error('请求已失效'), {aborted: true}));
+    });
+  }
   const rejectedDrafts = new Map();
   const tokens = new Map();
   const known = new Set((initial?.drafts || []).map(row=>row.id));
@@ -806,18 +1006,22 @@ export function mountGoalTeam(root, {request, renewSession, initial, regularOpen
       regular: query.get('task') || '',
       event: query.get('outer_event') || '',
       filter: query.get('station') || '',
+      ledger: query.get('ledger') === '1',
       section: query.get('goal_panel') || (Object.hasOwn(anchors,hash) ? hash : ''),
     };
   }
-  function writeRoute({id='',event='',anchor='',regularId='',replace=false}={}) {
+  function writeRoute({id='',event='',anchor='',regularId='',ledger=false,clearLedger=false,replace=false}={}) {
     const url = new URL(location.href);
-    for (const key of ['goal','outer_event','goal_panel','task','new','station','panel','mode','round','node','source','revision','native','ci','cite'])
+    for (const key of ['goal','outer_event','goal_panel','task','new','station','ledger','panel','mode','round','node','source','revision','native','ci','cite'])
       url.searchParams.delete(key);
     if (id) url.searchParams.set('goal',id);
     if (event) url.searchParams.set('outer_event',event);
     if (anchor) url.searchParams.set('goal_panel',anchor);
     if (regularId) url.searchParams.set('task',regularId);
-    if (formalModelInputConsent && filter) url.searchParams.set('station',filter);
+    if (!clearLedger) {
+      if (formalModelInputConsent && filter) url.searchParams.set('station',filter);
+      if (inlineShell && ledger && !id && !event && !regularId) url.searchParams.set('ledger','1');
+    }
     url.hash = 'tasks';
     history[replace?'replaceState':'pushState'](history.state,'',url);
   }
@@ -832,13 +1036,15 @@ export function mountGoalTeam(root, {request, renewSession, initial, regularOpen
     for (const [key,label] of options) {
       const btn = button(label,()=>{
         filter=key; syncFilter(); drawList();
-        if (formalModelInputConsent) writeRoute({id:focused,event:eventId,anchor:focused?section:'',regularId:activeRegular,replace:true});
+        if (formalModelInputConsent) writeRoute({id:focused,event:eventId,anchor:focused?section:'',regularId:activeRegular,ledger:inlineShell && !focused && !eventId,replace:true});
       });
       btn.dataset.filter=key; filterBar.append(btn);
     }
   }
-  function syncRoute() {
+  function syncRoute({fromPopstate=false}={}) {
     const from = route();
+    resetConfirm();
+    cancelActiveRefresh();
     ++loadVersion;
     eventId = from.event;
     focused = from.id || (known.has(from.regular) ? from.regular : '');
@@ -849,11 +1055,28 @@ export function mountGoalTeam(root, {request, renewSession, initial, regularOpen
     focusNext=Boolean(focused && from.section);
     syncFilter();
     regularVisibility?.(Boolean(activeRegular));
+    if (inlineShell) {
+      const onTasksHash = !location.hash || location.hash === '#tasks';
+      const onTicketAnchorHash = Boolean((focused || eventId) && Object.hasOwn(anchors, location.hash.slice(1)));
+      if (!onTasksHash && !onTicketAnchorHash) {
+        drawList(); drawDetail();
+        return;
+      }
+      const stageActive = Boolean(focused || eventId || filter || from.ledger);
+      if (!stageActive) {
+        drawList(); drawDetail();
+        if (fromPopstate) onReturnHome?.({fromRoute:true});
+        return;
+      }
+      if (fromPopstate) viewChanged?.();
+    }
     drawList(); drawDetail(cache.get(focused));
     refresh();
   }
   function open(id, anchor, isRegular=false) {
     returnFocus = (isRegular ? 'goal-regular-' : 'goal-open-')+id;
+    resetConfirm();
+    cancelActiveRefresh();
     ++loadVersion;
     focused = isRegular ? '' : id; activeRegular = isRegular ? id : ''; eventId = '';
     section = anchor || 'progress'; panel = anchors[section] || 'progress';
@@ -865,11 +1088,39 @@ export function mountGoalTeam(root, {request, renewSession, initial, regularOpen
   }
   function back() {
     const previous = returnFocus || (focused?'goal-open-'+focused:'goal-regular-'+activeRegular);
+    resetConfirm();
+    cancelActiveRefresh();
     ++loadVersion;
     focused = ''; eventId = ''; activeRegular = ''; selectedSnapshot = undefined; focusNext = false;
-    writeRoute(); regularVisibility?.(false);
+    writeRoute({ledger:inlineShell}); regularVisibility?.(false);
     drawList(); drawDetail();
     requestAnimationFrame(()=>document.getElementById(previous)?.focus());
+  }
+  function deactivate() {
+    resetConfirm();
+    cancelActiveRefresh();
+    ++loadVersion;
+    focused = ''; eventId = ''; activeRegular = ''; selectedSnapshot = undefined; detailKey = ''; openDirection = null; focusNext = false;
+    regularVisibility?.(false);
+  }
+  function closeToHome() {
+    deactivate();
+    filter = '';
+    syncFilter();
+    writeRoute({clearLedger:true});
+    drawList(); drawDetail();
+    onReturnHome?.({fromRoute:false});
+  }
+  function openLedger(stationFilter='') {
+    resetConfirm();
+    cancelActiveRefresh();
+    ++loadVersion;
+    focused = ''; eventId = ''; activeRegular = ''; selectedSnapshot = undefined; focusNext = false;
+    filter = Object.hasOwn(queues, stationFilter) ? stationFilter : '';
+    syncFilter();
+    writeRoute({ledger:true}); regularVisibility?.(false); viewChanged?.();
+    drawList(); drawDetail(); refresh();
+    requestAnimationFrame(()=>search.focus({preventScroll:true}));
   }
   function drawList() {
     if (data) for (const row of data.drafts || []) known.add(row.id);
@@ -964,26 +1215,31 @@ export function mountGoalTeam(root, {request, renewSession, initial, regularOpen
     if (!requestId) requestId = crypto.randomUUID();
     tokens.set(fingerprint,requestId);
     draft?.save({requests:{...draft.data.requests,[fingerprint]:requestId}});
-    commandInFlight = true; ++loadVersion;
+    commandInFlight = true;
+    const actionVersion = ++loadVersion;
     root.querySelectorAll('[data-goal-write]').forEach(node=>{node.disabled=true;});
     feedback.textContent = '正在提交…';
     try {
       const result = await call(command,{...payload,request_id:requestId});
       tokens.delete(fingerprint); draft?.clear();
-      if (row.id===focused && result.event_id && command==='submit') {
-        eventId = result.event_id;
-        writeRoute({id:row.id,event:eventId,anchor:section,replace:true});
+      if (actionVersion===loadVersion && row.id===focused && !root.closest('[hidden]')) {
+        if (result.event_id && command==='submit') {
+          eventId = result.event_id;
+          writeRoute({id:row.id,event:eventId,anchor:section,replace:true});
+        }
+        if (nextAnchor) {
+          section=nextAnchor; panel=anchors[section]; focusNext=true;
+          writeRoute({id:row.id,anchor:section,replace:true});
+        }
+        notice.textContent = success;
+        feedback.textContent = success;
       }
-      if (row.id===focused && nextAnchor) {
-        section=nextAnchor; panel=anchors[section]; focusNext=true;
-        writeRoute({id:row.id,anchor:section,replace:true});
-      }
-      notice.textContent = success;
-      feedback.textContent = success;
     } catch (error) {
-      notice.textContent = command==='stop' ? '取消未完成。'+error.message :
-        error.message+'。已保留填写内容，正在核对原单状态。';
-      feedback.textContent = notice.textContent;
+      if (actionVersion===loadVersion && !root.closest('[hidden]')) {
+        notice.textContent = command==='stop' ? '取消未完成。'+error.message :
+          error.message+'。已保留填写内容，正在核对原单状态。';
+        feedback.textContent = notice.textContent;
+      }
     } finally {
       commandInFlight = false;
       root.querySelectorAll('[data-goal-write]').forEach(node=>{node.disabled=!connected || node.dataset.requiresSelection==='true';});
@@ -1034,14 +1290,12 @@ export function mountGoalTeam(root, {request, renewSession, initial, regularOpen
     if (review) copy(budget,'团队审稿',[review.label,review.scope].join('\n'));
     const config=mandate.execution_profile;
     if(config?.roles){
-      const roleNames={lead:'负责人',advisor:'只读顾问',design_advisor:'复杂设计顾问',implementer:'执行者',reviewer:'复核者'};
-      const efforts={medium:'中等',high:'高'};
       textList(budget,'小队配置',Object.entries(config.roles).map(([role,model])=>{
         const runtime=config.role_runtimes?.[role] || config.runtime;
         const strength=role==='lead' && config.efforts && config.comparison_lead_effort!==config.efforts.lead
-          ? '常规'+efforts[config.efforts.lead]+'，比选'+efforts[config.comparison_lead_effort]
-          : efforts[config.efforts?.[role]];
-        return [roleNames[role] || role,agentLabel(runtime),model,strength].filter(Boolean).join(' · ');
+          ? '常规'+(effortLabels[config.efforts.lead] || config.efforts.lead)+'，比选'+(effortLabels[config.comparison_lead_effort] || config.comparison_lead_effort)
+          : (effortLabels[config.efforts?.[role]] || config.efforts?.[role]);
+        return [roleLabels[role] || role,agentLabel(runtime),model,strength].filter(Boolean).join(' · ');
       }));
       if(config.max_roles_per_assignment)copy(budget,'每次派工角色轮次上限',String(config.max_roles_per_assignment));
       if(config.max_roles_per_ticket)copy(budget,'整单角色轮次上限',String(mandate.team_role_limit ?? config.max_roles_per_ticket));
@@ -1296,7 +1550,7 @@ export function mountGoalTeam(root, {request, renewSession, initial, regularOpen
       const names={lead:'负责人',implementer:'执行者',advisor:'只读顾问',design_advisor:'只读顾问',reviewer:'独立验收者'};
       const used=[...new Set((execution?.team_activity || []).filter(call=>call.status==='completed' && names[call.role] && call.model)
         .map(call=>[names[call.role],call.runtime===ANTIGRAVITY_RUNTIME ? agentLabel(call.runtime) : '',
-          call.model,{medium:'中等',high:'高'}[call.effort]].filter(Boolean).join(' ')))];
+          call.model,effortLabels[call.effort] || call.effort].filter(Boolean).join(' ')))];
       if (used.length) parent.append(el('p','已完成的角色调用 · '+used.join(' · '),'goal-muted'));
     }
     if (!steps.length) parent.append(el('p','尚无已登记的执行步骤。','goal-muted'));
@@ -1323,7 +1577,7 @@ export function mountGoalTeam(root, {request, renewSession, initial, regularOpen
     }
     displayTeamHandoffs(row,parent);
     if (row.ticket_team) {
-      const box=details('Router 回执','router-dispatch');
+      const box=details('Router 回执','router-dispatch',false,'goal-secondary-box');
       box.append(el('p','Router 已接单，本单有独立团队。'));
       const receipts=(flow.decisions || []).filter(item=>['run_bound','delivered'].includes(item.kind));
       for (const receipt of [...receipts].reverse()) {
@@ -1335,7 +1589,7 @@ export function mountGoalTeam(root, {request, renewSession, initial, regularOpen
     displayInnerRepairs(row,parent);
     const assignments=flow.assignments || [];
     if (assignments.length) {
-      const box=details('派工与执行凭据','dispatches');
+      const box=details('派工与执行凭据','dispatches',false,'goal-secondary-box');
       textList(box,null,assignments.map(a=>[phases[a.phase]||a.phase,assignmentStates[a.state]||a.state,
         a.run==null?'': 'Run '+a.run,a.receipt_source==='recovery'?'已核对封存回执并恢复':'',
         '派工 '+a.id].filter(Boolean).join(' · ')));
@@ -1429,25 +1683,33 @@ export function mountGoalTeam(root, {request, renewSession, initial, regularOpen
       c.verification_type!=='HUMAN_REVIEW' && !['HUMAN_REQUIRED','HUMAN_PENDING'].includes(c.status));
     if (!actual.length) { parent.append(el('p','尚无逐项机器验收结果。','goal-muted')); return; }
     const passed=actual.filter(c=>c.status==='PASS' || c.passed===true).length;
-    const box=details('机器验收 '+passed+'/'+actual.length,id);
+    const anyFailed=actual.some(c=>c.status==='FAIL' || c.passed===false);
+    const box=details('机器验收 '+passed+'/'+actual.length,id,false,
+      'goal-checks-box '+(passed===actual.length ? 'is-pass' : anyFailed ? 'is-fail' : 'is-pending'));
     if(id==='machine')box.id='goal-section-checks';
     for (const check of actual) {
-      const state=check.status==='PASS' || check.passed===true ? '通过' :
-        check.status==='FAIL' || check.passed===false ? '未通过' : '待核对';
+      const pass=check.status==='PASS' || check.passed===true;
+      const fail=check.status==='FAIL' || check.passed===false;
+      const state=pass ? '通过' : fail ? '未通过' : '待核对';
       const result=check.actual_result ?? check.actual ?? check.detail;
       const expected=check.expected_result ?? check.expected;
       const verifier=[check.verifier_id,check.verifier_version].filter(Boolean).join(' · ');
-      copy(box,state+' · '+(check.description || check.id || check.criterion_id),[
+      const item=el('div',null,'goal-check-row '+(pass?'is-pass':fail?'is-fail':'is-pending'));
+      const heading=el('h4');
+      heading.append(el('span',state,'goal-check-badge '+(pass?'is-pass':fail?'is-fail':'is-pending')),
+        el('span',' '+(check.description || check.id || check.criterion_id)));
+      item.append(heading,el('p',[
         expected!=null?'预期 '+renderValue(expected):'',result!=null?'实际 '+renderValue(result):'',
         verifier,check.run==null?'':'Run '+check.run,
-      ].filter(Boolean).join('\n') || '已登记'+state);
+      ].filter(Boolean).join('\n') || '已登记'+state,'goal-copy-block'));
+      box.append(item);
     }
     parent.append(box);
   }
   function displayFiles(row, candidate, parent, label, downloadable=true) {
     const files=Object.entries(candidate.files || {});
     const meta=(candidate.artifact_sha256 || (formalModelInputConsent && files.some(([,sha])=>typeof sha==='string'))) ?
-      details('归档摘要 SHA-256','summary-'+candidate.assignment) : null;
+      details('归档摘要 SHA-256','summary-'+candidate.assignment,false,'goal-secondary-box') : null;
     if (candidate.artifact_sha256) meta.append(el('code',candidate.artifact_sha256));
     if (meta && !formalModelInputConsent) parent.append(meta);
     for (const [path,sha] of files) {
@@ -1826,12 +2088,12 @@ export function mountGoalTeam(root, {request, renewSession, initial, regularOpen
     parent.append(history);
     if (protectedBallot || !canReadInnerRepairs(row)) return;
     if (supportsExperiments) displayBlindHistory(row,parent);
-    const diagnostics=details('角色、工具与派工记录','outer-history',section==='outer-history');
+    const diagnostics=details('角色、工具与派工记录','outer-history',section==='outer-history','goal-secondary-box');
     diagnostics.id='goal-section-outer-history';
     for (const item of execution?.team_activity || []) {
       const roleLabel={lead:'负责人',advisor:'只读顾问',design_advisor:'设计顾问',implementer:'执行者',reviewer:'独立复核者'}[item.role] || item.role;
       const google=item.runtime===ANTIGRAVITY_RUNTIME;
-      const activity=details([roleLabel,google?agentLabel(item.runtime):'',item.model,item.effort].filter(Boolean).join(' · '),
+      const activity=details([roleLabel,google?agentLabel(item.runtime):'',item.model,effortLabels[item.effort] || item.effort].filter(Boolean).join(' · '),
         'activity-'+(item.turn || item.assignment));
       copy(activity,'回执',item.summary);
       const tokens=item.usage?.total_tokens;
@@ -1856,7 +2118,7 @@ export function mountGoalTeam(root, {request, renewSession, initial, regularOpen
       diagnostics.ontoggle=load; load();
     }
     if (decisions.length) {
-      const ledger=details('程序已登记的决定','engine-decisions');
+      const ledger=details('程序已登记的决定','engine-decisions',false,'goal-secondary-box');
       textList(ledger,null,decisions); diagnostics.append(ledger);
     }
     if (!canSendText(row) || canContinue(row) || row.journey?.modify===false || ['PAUSED','STOPPED'].includes(row.status) || row.journey?.artifact_review || preferenceOf(row) || currentClarification(row)) return;
@@ -1923,7 +2185,7 @@ export function mountGoalTeam(root, {request, renewSession, initial, regularOpen
     const nav=el('nav',null,'goal-tabs'); nav.setAttribute('aria-label','工单内容分区');
     for (const [name,label] of Object.entries(tabs)) {
       const tab=button(label,()=>{
-        panel=name; section=name; writeRoute({id:row.id,anchor:name}); drawDetail(row);
+        ++loadVersion; panel=name; section=name; writeRoute({id:row.id,anchor:name}); drawDetail(row);
         document.getElementById('goal-tab-'+name)?.focus({preventScroll:true});
       });
       tab.id='goal-tab-'+name; if (name===panel) tab.setAttribute('aria-current','page');
@@ -1953,7 +2215,15 @@ export function mountGoalTeam(root, {request, renewSession, initial, regularOpen
     nav.append(backButton);
     if (formalModelInputConsent) {
       const home=el('a','返回工单工作台','goal-button quiet');
-      home.id='goal-home-return'; home.href='/#tasks'; nav.append(home);
+      home.id='goal-home-return'; home.href='/#tasks';
+      if (inlineShell && onReturnHome) {
+        home.addEventListener('click',event=>{
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+          event.preventDefault();
+          closeToHome();
+        });
+      }
+      nav.append(home);
     }
     return nav;
   }
@@ -1988,16 +2258,24 @@ export function mountGoalTeam(root, {request, renewSession, initial, regularOpen
         for (const item of [...(receipt.choices || []),{id:null,summary:'新建工单'}]) {
           const choice=button(item.summary || item.id,async()=>{
             if (commandInFlight || !connected) return;
-            commandInFlight=true; choice.disabled=true;
+            const originVersion=loadVersion;
             const original=eventId, fingerprint=JSON.stringify(['select',original,item.id]);
+            commandInFlight=true; choice.disabled=true;
             const request_id=tokens.get(fingerprint) || crypto.randomUUID();
             tokens.set(fingerprint,request_id);
             try {
               const result=await call('select',{event_id:original,ticket_id:item.id,request_id});
-              focused=result.ticket_id || ''; eventId=result.event_id || ''; focusNext=true;
-              writeRoute({id:focused,event:eventId,replace:true});
-            } catch (error) { notice.textContent=error.message; }
-            finally { commandInFlight=false; choice.disabled=false; await refresh(); }
+              tokens.delete(fingerprint);
+              if (originVersion===loadVersion && !root.closest('[hidden]') && eventId===original) {
+                focused=result.ticket_id || ''; eventId=result.event_id || ''; focusNext=true;
+                writeRoute({id:focused,event:eventId,replace:true});
+              }
+            } catch (error) {
+              if (originVersion===loadVersion && !root.closest('[hidden]')) notice.textContent=error.message;
+            } finally {
+              commandInFlight=false; choice.disabled=false;
+              if (originVersion===loadVersion && !root.closest('[hidden]')) await refresh();
+            }
           });
           choices.append(choice);
         }
@@ -2007,7 +2285,7 @@ export function mountGoalTeam(root, {request, renewSession, initial, regularOpen
     }
     const model=project(row), header=el('header',null,'goal-detail-head'), view=row.journey || {};
     main.dataset.station=model.station;
-    const heading=el(formalModelInputConsent?'h1':'h2',model.title); heading.id='goal-ticket-title'; heading.tabIndex=-1;
+    const heading=el(formalModelInputConsent && !inlineShell ? 'h1' : 'h2',model.title); heading.id='goal-ticket-title'; heading.tabIndex=-1;
     const identity=el('div',null,'goal-actions');
     identity.append(el('span',model.label,'goal-chip'),el('small',time(model.at),'goal-muted'));
     const copyId=button('工单 '+row.id.slice(-8),async()=>{
@@ -2018,13 +2296,13 @@ export function mountGoalTeam(root, {request, renewSession, initial, regularOpen
     identity.append(copyId); header.append(heading,identity);
     if (canContinue(row) && canSendText(row)) {
       const resume=button('继续修改或追问',()=>{
-        panel='artifacts'; section='continue'; focusNext=true;
+        ++loadVersion; panel='artifacts'; section='continue'; focusNext=true;
         writeRoute({id:row.id,anchor:section}); drawDetail(row);
       });
       resume.id='goal-open-continuation'; identity.append(resume);
     } else if (row.ticket_team && row.status!=='STOPPED' && canSendText(row)) {
       identity.append(button('补充到原单',()=>{
-        panel='decisions'; section='feedback'; focusNext=true;
+        ++loadVersion; panel='decisions'; section='feedback'; focusNext=true;
         writeRoute({id:row.id,anchor:section}); drawDetail(row);
       },'quiet'));
     }
@@ -2079,10 +2357,10 @@ export function mountGoalTeam(root, {request, renewSession, initial, regularOpen
       else if (row.execution && canExtendBudget(row)) budgetDecision(row,now);
       else if (view.artifact_review && panel!=='artifacts') now.append(button(
         model.anchor==='blind-review'?'查看匿名材料':'查看当前候选',()=>{
-        panel='artifacts'; section=model.anchor; focusNext=true; writeRoute({id:row.id,anchor:section}); drawDetail(row);
+        ++loadVersion; panel='artifacts'; section=model.anchor; focusNext=true; writeRoute({id:row.id,anchor:section}); drawDetail(row);
       },'primary'));
       else if (panel!=='decisions' && model.anchor==='revisions' && canSendText(row) && canReviseAtDecision(row)) now.append(button('补充条件',()=>{
-        panel='decisions'; section='revisions'; focusNext=true; writeRoute({id:row.id,anchor:section}); drawDetail(row);
+        ++loadVersion; panel='decisions'; section='revisions'; focusNext=true; writeRoute({id:row.id,anchor:section}); drawDetail(row);
       },'primary'));
     }
     const oldControls=keepDirection ? now.querySelector('details[data-disclosure="controls"]') : null;
@@ -2117,18 +2395,22 @@ export function mountGoalTeam(root, {request, renewSession, initial, regularOpen
     }
     restorePosition(main,saved); focusSection();
   }
-  async function refresh() {
-    if (commandInFlight || confirmBox.open || root.closest('[hidden]')) return;
+  async function refresh({background=false}={}) {
+    const isInactive = () => Boolean(root.closest('[hidden]'));
+    if (commandInFlight || confirmBox.open || isInactive() || (background && activeRefreshVersion === loadVersion && activeRefreshVersion > 0)) return;
+    cancelActiveRefresh();
     const pass=++loadVersion;
+    activeRefreshVersion=pass;
     try {
       if (sessionExpired) {
-        await renewSession?.();
-        if (pass!==loadVersion) return;
+        await raceWithCancelAndTimeout(renewSession?.(), pass);
+        if (pass!==loadVersion || isInactive()) return;
         sessionExpired=false;
       }
-      const result=await request('/api/outer');
-      if (pass!==loadVersion) return;
+      const result=await raceWithCancelAndTimeout(request('/api/outer'), pass);
+      if (pass!==loadVersion || isInactive()) return;
       data=result; connected=true;
+      onDraftsChange?.(result);
       checkedAt=new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'});
       for (const row of data.drafts || []) known.add(row.id);
       const urlState=route();
@@ -2136,8 +2418,9 @@ export function mountGoalTeam(root, {request, renewSession, initial, regularOpen
         focused=urlState.regular; activeRegular=''; focusNext=true; regularVisibility?.(false);
       }
       if (eventId) {
-        const receipt=await call('event',{event_id:eventId});
-        if (pass!==loadVersion) return;
+        const polledEventId = eventId;
+        const receipt=await raceWithCancelAndTimeout(call('event',{event_id:polledEventId}), pass);
+        if (pass!==loadVersion || isInactive() || eventId!==polledEventId) return;
         if (receipt.ticket_id) { focusNext ||= !focused; focused=receipt.ticket_id; }
         const selecting=pendingTicketSelection(receipt);
         if (['DONE','REJECTED','NEEDS_ATTENTION','CANCELLED'].includes(receipt.state) && !selecting) {
@@ -2147,46 +2430,81 @@ export function mountGoalTeam(root, {request, renewSession, initial, regularOpen
         if (!focused || selecting) { drawList(); drawDetail(undefined,receipt); return; }
       }
       drawList();
-      const row=focused ? await call('get',{ticket_id:focused}) : undefined;
-      if (pass!==loadVersion) return;
+      const row=focused ? await raceWithCancelAndTimeout(call('get',{ticket_id:focused}), pass) : undefined;
+      if (pass!==loadVersion || isInactive()) return;
       if (row?.id===focused) cache.set(row.id,row);
       drawDetail(row);
     } catch (error) {
-      if (pass!==loadVersion) return;
+      if (error?.aborted || pass!==loadVersion || isInactive()) return;
       connected=false; drawList(); drawDetail(cache.get(focused));
       if (!data || (focused && !cache.has(focused))) notice.textContent=error.message;
+    } finally {
+      if (activeRefreshVersion === pass) {
+        activeRefreshVersion=0;
+        refreshAbort=null;
+      }
     }
   }
   showFilters();
   search.oninput=drawList;
   if (formalModelInputConsent) {
     const banner=el('header',null,'goal-book-title');
-    banner.append(el('h1','团队工单簿')); sidebar.append(banner);
+    banner.append(el(inlineShell?'h2':'h1','团队工单簿'));
+    const bookActions=el('div',null,'goal-book-actions');
+    if (inlineShell && onReturnHome) {
+      const backHome=button('← 工作台首页',closeToHome,'quiet');
+      backHome.id='goal-ledger-home';
+      bookActions.append(backHome);
+    }
+    if (onNewTicket) {
+      const createBtn=button('＋ 新建工单',()=>onNewTicket(),'primary');
+      createBtn.id='goal-ledger-new';
+      bookActions.append(createBtn);
+    } else if (!inlineShell) {
+      const createLink=el('a','＋ 新建工单','goal-button primary');
+      createLink.id='goal-ledger-new';
+      createLink.href='/?new=1#tasks';
+      bookActions.append(createLink);
+    }
+    if (bookActions.childElementCount) banner.append(bookActions);
+    sidebar.append(banner);
     filterBar.setAttribute('role','group'); filterBar.setAttribute('aria-label','按工单状态筛选');
   }
   queueHead.append(search,filterBar,connection);
   sidebar.append(queueHead,queueBox);
   root.classList.add('goal-team');
   if (formalModelInputConsent) root.classList.add('goal-formal');
+  if (inlineShell) root.classList.add('goal-inline');
   root.replaceChildren(notice,sidebar,main,confirmBox);
-  root.hidden=false;
-  window.addEventListener('popstate',syncRoute);
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
+  if (!inlineShell) root.hidden=false;
+  window.addEventListener('popstate',()=>syncRoute({fromPopstate:true}));
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh({background:true});});
   const timer=setInterval(()=>{
     if (!root.isConnected) { clearInterval(timer); return; }
-    if (!document.hidden) refresh();
+    if (!document.hidden) refresh({background:true});
   },3500);
-  syncRoute();
+  syncRoute({fromPopstate:false});
   return {
     refresh,
     hasTicket:id=>known.has(id),
     open,
+    openLedger,
+    deactivate,
+    closeToHome,
+    applyInitialData: draftsResult=>{
+      if (!draftsResult || !Array.isArray(draftsResult.drafts)) return;
+      data=draftsResult; connected=true;
+      for (const row of data.drafts) known.add(row.id);
+      drawList();
+    },
     showRegular:id=>{
       if(activeRegular===id)return;
+      resetConfirm(); cancelActiveRefresh();
       ++loadVersion; activeRegular=id; focused=''; eventId=''; focusNext=false;
       regularVisibility?.(true); drawList(); drawDetail();
     },
     register: result=>{
+      resetConfirm(); cancelActiveRefresh();
       ++loadVersion;
       focused=result.ticket_id || ''; eventId=result.event_id || ''; activeRegular=''; panel='progress'; section='progress'; focusNext=true;
       writeRoute({id:focused,event:eventId,anchor:section});
