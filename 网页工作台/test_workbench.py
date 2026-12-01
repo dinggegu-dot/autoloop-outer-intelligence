@@ -149,6 +149,137 @@ class WorkbenchTest(unittest.TestCase):
         self.assertEqual(self.store.get(self.id)['status'], 'rejected')
         invoke.assert_not_called()
 
+    def test_workbench_settings_persist_across_store_reconnect_and_clear(self):
+        self.assertEqual(self.store.get_setting_entry('team_profile_defaults'), (False, None))
+        self.assertIsNone(self.store.get_setting('team_profile_defaults'))
+        saved = {'implementer': {'runtime': 'codex-app-server', 'model': 'gpt-6.2-astra', 'effort': 'high'}}
+        self.store.set_setting('team_profile_defaults', saved)
+        reopened = Store(Path(self.temp.name).resolve())
+        self.assertEqual(reopened.get_setting_entry('team_profile_defaults'), (True, saved))
+        self.assertEqual(reopened.get_setting('team_profile_defaults'), saved)
+        reopened.set_setting('team_profile_defaults', None)
+        self.assertEqual(reopened.get_setting_entry('team_profile_defaults'), (True, None))
+        self.assertIsNone(self.store.get_setting('team_profile_defaults'))
+        with reopened.connect() as db:
+            db.execute("UPDATE workbench_settings SET value=? WHERE key='team_profile_defaults'", ('{corrupt',))
+        self.assertEqual(reopened.get_setting_entry('team_profile_defaults'), (False, None))
+        self.assertIsNone(reopened.get_setting('team_profile_defaults'))
+
+    def test_team_options_endpoint_survives_corrupt_setting_and_reports_configured_state(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from server import Handler
+
+        self.workbench.outer_workbench_entry = True
+        self.workbench.outer_goal_team = True
+        responses = []
+        handler = Handler.__new__(Handler)
+        handler.path = '/api/outer/team-options'
+        handler.local = lambda: True
+        handler.session = lambda: True
+        handler.json_response = lambda body, status=200: responses.append((status, body))
+        handler.server = SimpleNamespace(workbench=self.workbench)
+
+        with patch('superagent.team_profiles.team_options', return_value={'roles': {}, 'defaults': {}, 'efforts': {}, 'agents': {}}):
+            Handler.do_GET(handler)
+            status, body = responses[-1]
+            self.assertEqual(status, 200)
+            self.assertFalse(body['saved_defaults_configured'])
+            self.assertIsNone(body['saved_defaults'])
+
+            self.store.set_setting('team_profile_defaults', None)
+            Handler.do_GET(handler)
+            status, body = responses[-1]
+            self.assertEqual(status, 200)
+            self.assertTrue(body['saved_defaults_configured'])
+            self.assertIsNone(body['saved_defaults'])
+
+            with self.store.connect() as db:
+                db.execute("UPDATE workbench_settings SET value=? WHERE key='team_profile_defaults'", ('"not-a-dict"',))
+            Handler.do_GET(handler)
+            status, body = responses[-1]
+            self.assertEqual(status, 200)
+            self.assertFalse(body['saved_defaults_configured'])
+            self.assertIsNone(body['saved_defaults'])
+
+            with patch.object(self.store, 'get_setting_state', side_effect=sqlite3.OperationalError('locked')):
+                Handler.do_GET(handler)
+            status, body = responses[-1]
+            self.assertEqual(status, 503)
+            self.assertIn('error', body)
+
+    def test_save_team_defaults_optimistic_version_conflict_detection(self):
+        from email.message import Message
+        import io
+        import json
+        import threading
+        from types import SimpleNamespace
+        from server import Handler
+
+        self.workbench.outer_workbench_entry = True
+        self.workbench.outer_goal_team = True
+        self.assertEqual(self.store.get_setting_state('team_profile_defaults'), (False, None, 0))
+
+        def post_save(payload):
+            raw = json.dumps(payload).encode('utf-8')
+            responses = []
+            handler = Handler.__new__(Handler)
+            handler.path = '/api/outer/save_team_defaults'
+            headers = Message()
+            headers['Host'] = '127.0.0.1:8765'
+            headers['Origin'] = 'http://127.0.0.1:8765'
+            headers['X-Odyssey-CSRF'] = 'tok'
+            headers['Content-Length'] = str(len(raw))
+            headers['Content-Type'] = 'application/json'
+            handler.headers = headers
+            handler.rfile = io.BytesIO(raw)
+            handler.local = lambda: True
+            handler.session = lambda: True
+            handler.json_response = lambda body, status=200: responses.append((status, body))
+            handler.server = SimpleNamespace(
+                workbench=self.workbench,
+                csrf='tok',
+                task_actions=threading.Lock(),
+            )
+            Handler.do_POST(handler)
+            return responses[-1]
+
+        roles_a = {'implementer': {'runtime': 'codex-app-server', 'model': 'gpt-6.2-astra', 'effort': 'high'}}
+        roles_b = {'reviewer': {'runtime': 'codex-app-server', 'model': 'gpt-6.2-astra', 'effort': 'high'}}
+
+        # 浏览器 A 基于版本 0 保存成功，版本升至 1
+        st1, body1 = post_save({'team_roles': roles_a, 'expected_version': 0})
+        self.assertEqual(st1, 200)
+        self.assertEqual(body1['saved_defaults_version'], 1)
+        self.assertEqual(body1['saved_defaults'], roles_a)
+
+        # 浏览器 B 仍持旧版本 0 保存不同角色时，必须 409 拒绝覆盖并返回服务端最新分工与版本
+        st2, body2 = post_save({'team_roles': roles_b, 'expected_version': 0})
+        self.assertEqual(st2, 409)
+        self.assertTrue(body2['conflict'])
+        self.assertEqual(body2['saved_defaults_version'], 1)
+        self.assertEqual(body2['saved_defaults'], roles_a)
+        self.assertEqual(self.store.get_setting('team_profile_defaults'), roles_a)
+
+        # 缺少 expected_version 的请求同样被拒绝
+        st3, _ = post_save({'team_roles': roles_b})
+        self.assertEqual(st3, 400)
+
+    def test_concurrent_legacy_settings_schema_migration_succeeds(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        legacy_dir = Path(self.temp.name).resolve() / 'legacy-db'
+        legacy_dir.mkdir()
+        legacy_db = legacy_dir / 'tasks.sqlite3'
+        with sqlite3.connect(str(legacy_db)) as db:
+            db.execute('CREATE TABLE workbench_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at TEXT NOT NULL)')
+            db.execute(
+                "INSERT INTO workbench_settings(key,value,updated_at) VALUES('team_profile_defaults','null','2026-11-30T00:00:00Z')"
+            )
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            stores = list(pool.map(lambda _: Store(legacy_dir), range(8)))
+        self.assertEqual(stores[0].get_setting_state('team_profile_defaults'), (True, None, 1))
+
 
 if __name__ == '__main__':
     unittest.main()

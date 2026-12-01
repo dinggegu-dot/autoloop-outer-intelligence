@@ -35,13 +35,15 @@ export function projectFormalOrdinaryDecisions(tasks, queueFor, canAnswerApprova
   });
 }
 
-function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary) {
+function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary, options = {}) {
   const approvals = document.getElementById('formal-goal-approvals');
   if (!decisions || !root || !approvals) return;
 
+  const {stageRoot, openNewTicket, canaryRequest, onSearchChange, clearOrdinaryFocus} = options;
   const decisionHeading = decisions.querySelector('h2');
   const ordinaryStatus = document.getElementById('formal-home-ordinary-status');
   const codexStatus = document.getElementById('formal-home-codex-status');
+  const teamReceipt = document.getElementById('formal-home-team-receipt');
   const decisionCount = decisions.querySelector('.goal-count');
   const decisionList = decisions.querySelector('ul');
   const extraDecisions = decisions.querySelector('.desk-more-decisions');
@@ -59,30 +61,389 @@ function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary) {
   const listSwitch = document.getElementById('desk-order-switch');
   const listButtons = [...listSwitch.querySelectorAll('[data-desk-list]')];
   const ledgerLink = listSwitch.querySelector('a');
+  const homeSearch = document.getElementById('desk-home-search');
+  const summaryStrip = document.getElementById('desk-summary-strip');
+  const statDecision = document.getElementById('desk-stat-decision');
+  const statFlight = document.getElementById('desk-stat-flight');
+  const statDelivery = document.getElementById('desk-stat-delivery');
+  const navLedger = document.getElementById('nav-team-ledger');
+  const navTeamCount = document.getElementById('nav-team-count');
+  const navTasks = document.querySelector('.nav-item[data-view="tasks"]');
+  const breadcrumb = document.getElementById('breadcrumb-current');
+
   let selectedList = 'team';
+  let searchQuery = '';
+  let lastDraftsData = null;
+  let lastGroups = null;
+  let canaryConfirmedEnabled = false;
+  let lastOtherCounts = {};
+  let projection = null;
+  let importAttempt = 0;
+  let goalTeamModulePromise = null;
+  let outerModuleCache = null;
+  let outerImportAttempt = 0;
+  let stagePromise = null;
+  let stageApi = null;
+  let stageReturnFocus = null;
+  let stageNavToken = 0;
+  let stageBooting = false;
+
+  const cancelPendingNavigation = () => { ++stageNavToken; };
+  const isPlainClick = event => !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && event.button === 0;
+  const inStage = () => Boolean(stageRoot && taskView.dataset.deskMode === 'stage');
+  const buildStationFallbackUrl = (station = '') => {
+    const target = new URL('/workbench', location.origin);
+    if (station) target.searchParams.set('station', station);
+    return target.href;
+  };
+  async function loadGoalTeamModule() {
+    if (projection) return projection;
+    if (!goalTeamModulePromise) {
+      const moduleUrl = new URL('/outer-canary/goal_team.js', location.origin);
+      if (importAttempt) moduleUrl.searchParams.set('retry', String(importAttempt));
+      importAttempt++;
+      goalTeamModulePromise = import(moduleUrl.href).then(mod => {
+        projection = mod;
+        return mod;
+      }).catch(error => {
+        goalTeamModulePromise = null;
+        throw error;
+      });
+    }
+    return goalTeamModulePromise;
+  }
+  let outerModulePromise = null;
+  async function loadOuterModule() {
+    if (outerModuleCache) return outerModuleCache;
+    if (!outerModulePromise) {
+      const moduleUrl = new URL('/outer-canary/outer.js', location.origin);
+      if (outerImportAttempt) moduleUrl.searchParams.set('retry', String(outerImportAttempt));
+      outerImportAttempt++;
+      outerModulePromise = import(moduleUrl.href).then(mod => {
+        if (typeof mod?.callHistory !== 'function') throw Error('outer module missing callHistory');
+        outerModuleCache = mod;
+        return mod;
+      }).catch(error => {
+        outerModulePromise = null;
+        throw error;
+      });
+    }
+    return outerModulePromise;
+  }
+  function createLazyCallHistory(placeholder, call) {
+    let realPanel = null;
+    let fallbackBox = null;
+    let activeId = '';
+    let activeCurrent = () => false;
+    let loading = false;
+    const clearFallback = () => {
+      if (fallbackBox) { fallbackBox.remove(); fallbackBox = null; }
+    };
+    const showRetry = () => {
+      if (!activeCurrent() || !placeholder.isConnected) return;
+      clearFallback();
+      const box = document.createElement('div');
+      box.className = 'goal-call-history-retry';
+      const msg = document.createElement('p');
+      msg.textContent = '外层调用记录脚本暂时未能加载。';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = '重试加载调用记录';
+      btn.onclick = () => { btn.disabled = true; loadAndRefresh(activeId, activeCurrent); };
+      box.append(msg, btn);
+      placeholder.after(box);
+      fallbackBox = box;
+    };
+    const loadAndRefresh = async (id, current) => {
+      activeId = id;
+      activeCurrent = typeof current === 'function' ? current : () => true;
+      if (realPanel) return realPanel.refresh(activeId, activeCurrent);
+      if (loading) return;
+      loading = true;
+      try {
+        const mod = await loadOuterModule();
+        if (!activeCurrent() || !placeholder.isConnected) return;
+        clearFallback();
+        if (!realPanel) realPanel = mod.callHistory(placeholder, call);
+        return realPanel.refresh(activeId, activeCurrent);
+      } catch {
+        showRetry();
+      } finally {
+        loading = false;
+      }
+    };
+    return {
+      select(id) { activeId = id; realPanel?.select?.(id); },
+      refresh(id, current) { return loadAndRefresh(id, current); },
+    };
+  }
+  const clearStageParams = () => {
+    const url = new URL(location.href);
+    let changed = false;
+    for (const key of ['goal','outer_event','goal_panel','station','ledger']) {
+      if (url.searchParams.has(key)) { url.searchParams.delete(key); changed = true; }
+    }
+    if (changed) history.replaceState(history.state, '', url);
+  };
+
+  function syncNavState(stageActive, label='团队工单簿') {
+    if (!navLedger) return;
+    if (stageActive && !taskView.hidden) {
+      navTasks?.classList.remove('active');
+      navTasks?.removeAttribute('aria-current');
+      navLedger.classList.add('active');
+      navLedger.setAttribute('aria-current','page');
+      if (breadcrumb) breadcrumb.textContent = label;
+    } else if (!taskView.hidden) {
+      navLedger.classList.remove('active');
+      navLedger.removeAttribute('aria-current');
+      navTasks?.classList.add('active');
+      navTasks?.setAttribute('aria-current','page');
+      if (breadcrumb) breadcrumb.textContent = '工单工作台';
+    } else {
+      navLedger.classList.remove('active');
+      navLedger.removeAttribute('aria-current');
+    }
+  }
+
+  function enterStage(label='团队工单簿') {
+    if (!stageRoot) return;
+    stageReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    clearOrdinaryFocus?.();
+    if (taskView.hidden) navigate('tasks');
+    taskView.dataset.deskMode = 'stage';
+    stageRoot.hidden = false;
+    syncNavState(true, label);
+    window.scrollTo({top:0, behavior:'instant'});
+  }
+
+  function leaveStage({fromRoute=false}={}) {
+    cancelPendingNavigation();
+    if (!stageRoot) return;
+    stageApi?.deactivate?.();
+    delete taskView.dataset.deskMode;
+    stageRoot.hidden = true;
+    syncNavState(false);
+    const returnTarget = stageReturnFocus;
+    stageReturnFocus = null;
+    if (!fromRoute && returnTarget?.isConnected && !returnTarget.closest('[hidden]')) {
+      requestAnimationFrame(()=>returnTarget.focus({preventScroll:true}));
+    }
+    refresh();
+  }
+
+  async function ensureStage() {
+    if (!stageRoot || !canaryRequest) return null;
+    if (stageApi) return stageApi;
+    if (!stagePromise) {
+      stagePromise = loadGoalTeamModule().then(teamMod=>{
+        stageBooting = true;
+        try {
+          stageApi = teamMod.mountGoalTeam(stageRoot, {
+            request: canaryRequest,
+            renewSession,
+            initial: lastDraftsData || {enabled:true, drafts:[]},
+            callHistory: createLazyCallHistory,
+            formalModelInputConsent: true,
+            inlineShell: true,
+            onReturnHome: ({fromRoute}={}) => leaveStage({fromRoute}),
+            onNewTicket: openNewTicket,
+            viewChanged: () => {
+              if (!stageBooting && !inStage()) enterStage('团队工单簿');
+            },
+            onDraftsChange: data => {
+              applyDraftsPayload(data);
+            },
+          });
+        } finally {
+          stageBooting = false;
+        }
+        return stageApi;
+      }).catch(error=>{
+        stagePromise = null;
+        throw error;
+      });
+    }
+    const api = await stagePromise;
+    if (lastDraftsData) api.applyInitialData(lastDraftsData);
+    return api;
+  }
+
+  async function openTeamTicket(id, anchor='progress') {
+    const token = ++stageNavToken;
+    try {
+      const api = await ensureStage();
+      if (token !== stageNavToken) return 'cancelled';
+      if (!api) return 'failed';
+      enterStage('团队工单');
+      api.open(id, anchor);
+      return 'opened';
+    } catch {
+      return token !== stageNavToken ? 'cancelled' : 'failed';
+    }
+  }
+
+  async function openTeamLedger(station='') {
+    const token = ++stageNavToken;
+    try {
+      const api = await ensureStage();
+      if (token !== stageNavToken) return 'cancelled';
+      if (!api) return 'failed';
+      enterStage('团队工单簿');
+      api.openLedger(station);
+      return 'opened';
+    } catch {
+      return token !== stageNavToken ? 'cancelled' : 'failed';
+    }
+  }
+
+  function buildResultTarget(result) {
+    const target = new URL('/workbench', location.origin);
+    if (result.ticket_id) target.searchParams.set('goal', result.ticket_id);
+    else target.searchParams.set('outer_event', result.event_id);
+    return target;
+  }
+
+  function showDeferredResultLink(result) {
+    if (!teamReceipt) return;
+    const target = buildResultTarget(result);
+    const ref = result.ticket_id || result.event_id || '';
+    const link = create('a', '查看上一张已登记工单（' + ref + '）', 'goal-button');
+    link.href = target.href;
+    teamReceipt.replaceChildren(document.createTextNode('上一张工单已登记，当前视图和草稿已保留。'), link);
+  }
+
+  async function openTeamResult(result, {shouldAbort, expectedToken} = {}) {
+    if (expectedToken !== undefined && expectedToken !== stageNavToken) {
+      showDeferredResultLink(result);
+      return 'cancelled';
+    }
+    const token = ++stageNavToken;
+    const isAborted = () => token !== stageNavToken
+      || Boolean(document.getElementById('task-dialog')?.open)
+      || Boolean(shouldAbort?.());
+    try {
+      const api = await ensureStage();
+      if (isAborted()) { showDeferredResultLink(result); return 'cancelled'; }
+      if (!api) return 'failed';
+      enterStage('团队工单');
+      api.register(result);
+      return 'opened';
+    } catch {
+      if (isAborted()) { showDeferredResultLink(result); return 'cancelled'; }
+      location.assign(buildResultTarget(result));
+      return 'failed';
+    }
+  }
+
   function showList(name) {
     selectedList = name;
     taskView.dataset.deskList = name;
     for (const button of listButtons) button.setAttribute('aria-pressed',String(button.dataset.deskList === name));
-    ledgerLink.hidden = name !== 'team';
+    if (ledgerLink) ledgerLink.hidden = name !== 'team';
   }
-  for (const button of listButtons) button.addEventListener('click',()=>showList(button.dataset.deskList));
+  for (const button of listButtons) button.addEventListener('click',()=>{
+    cancelPendingNavigation();
+    showList(button.dataset.deskList);
+  });
+
+  if (homeSearch) {
+    homeSearch.addEventListener('input',()=>{
+      searchQuery = homeSearch.value.trim().toLowerCase();
+      if (lastGroups !== null) renderGroups(lastGroups);
+      drawDecisions();
+      onSearchChange?.();
+    });
+  }
+
+  if (ledgerLink) {
+    ledgerLink.addEventListener('click', event=>{
+      if (!isPlainClick(event)) return;
+      event.preventDefault();
+      openTeamLedger('').then(status=>{ if (status === 'failed') location.assign(ledgerLink.href); });
+    });
+  }
+  if (approvalLink) {
+    approvalLink.addEventListener('click', event=>{
+      if (!isPlainClick(event)) return;
+      event.preventDefault();
+      openTeamLedger('decision').then(status=>{ if (status === 'failed') location.assign(approvalLink.href); });
+    });
+  }
+  for (const {link} of otherLinks) {
+    link.addEventListener('click', event=>{
+      if (!isPlainClick(event)) return;
+      event.preventDefault();
+      openTeamLedger(link.dataset.station || '').then(status=>{ if (status === 'failed') location.assign(link.href); });
+    });
+  }
+  if (navLedger) {
+    navLedger.addEventListener('click', ()=>{
+      openTeamLedger('').then(status=>{ if (status === 'failed') location.assign(buildStationFallbackUrl('')); });
+    });
+  }
+  if (navTasks) {
+    navTasks.addEventListener('click', ()=>{
+      ++stageNavToken;
+      if (inStage()) {
+        if (stageApi) stageApi.closeToHome();
+        else leaveStage();
+      }
+    });
+  }
+  document.addEventListener('click', event=>{
+    const otherNav = event.target.closest('.nav-item[data-view]');
+    if (otherNav && otherNav.dataset.view !== 'tasks') {
+      cancelPendingNavigation();
+      stageApi?.deactivate?.();
+      if (inStage()) {
+        delete taskView.dataset.deskMode;
+        stageRoot.hidden = true;
+        syncNavState(false);
+      }
+      clearStageParams();
+      return;
+    }
+    if (event.target.closest('[data-wb-select], [data-close-ordinary]')) {
+      cancelPendingNavigation();
+    }
+  });
+  if (summaryStrip) {
+    summaryStrip.addEventListener('click', event=>{
+      const pill = event.target.closest('[data-summary-action]');
+      if (!pill) return;
+      const action = pill.dataset.summaryAction;
+      if (action === 'decision') {
+        if (ordinaryRows.length + codexRows.length > 0 && !decisions.hidden) {
+          decisions.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth', block:'start'});
+          decisionHeading.focus({preventScroll:true});
+        } else {
+          openTeamLedger('decision').then(status=>{ if (status === 'failed') location.assign(buildStationFallbackUrl('decision')); });
+        }
+      } else {
+        openTeamLedger(action).then(status=>{ if (status === 'failed') location.assign(buildStationFallbackUrl(action)); });
+      }
+    });
+  }
+
   const approvalView = approvals.closest('.view-panel');
   const stations = [
     ['flight', '正在推进', '当前没有正在推进的团队工单。'],
     ['delivery', '已交付', '交付成果会显示在这里。'],
   ];
-  const previewLimit = 3;
+  const previewLimit = 4;
   const create = (tag, text, className) => {
     const element = document.createElement(tag);
     if (text) element.textContent = text;
     if (className) element.className = className;
     return element;
   };
-  const setText = (element, text) => {if (element.textContent !== text) element.textContent = text;};
+  const setText = (element, text) => {if (element && element.textContent !== text) element.textContent = text;};
   const read = () => fetch('/api/outer-canary/drafts', {cache:'no-store', credentials:'same-origin'});
-  let inFlight = false, queueKey, decisionKey, projection, importAttempt = 0;
+  let inFlight = false, queueKey, decisionKey, sessionPrimed = false;
   let ordinaryRows = [], codexRows = [], codexError = '';
+
+  const matchesSearch = row => !searchQuery || (String(row.title || row.name || '')+' '+String(row.id || '')).toLowerCase().includes(searchQuery);
 
   function card(row, repeatedTitle) {
     const item = create('li', '', 'goal-card');
@@ -95,9 +456,17 @@ function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary) {
     const action = create(ordinary ? 'button' : 'a', isDecision ? row.action : '', isDecision ? 'goal-button' : 'desk-ticket-link');
     if (ordinary) {
       action.type = 'button';
-      action.addEventListener('click', ()=>openOrdinary(row.id,row.panel,row.anchor));
+      action.addEventListener('click', ()=>{
+        cancelPendingNavigation();
+        openOrdinary(row.id,row.panel,row.anchor);
+      });
     } else {
       action.href = '/workbench?'+new URLSearchParams({goal:row.id, goal_panel:row.anchor});
+      action.addEventListener('click', event=>{
+        if (!isPlainClick(event)) return;
+        event.preventDefault();
+        openTeamTicket(row.id, row.anchor).then(status=>{ if (status === 'failed') location.assign(action.href); });
+      });
     }
     action.dataset.homeKey = row.key || 'codex:'+row.id;
     action.setAttribute('aria-label', row.action+' · '+row.title+' · '+scope+' '+ref);
@@ -135,35 +504,62 @@ function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary) {
     (replacement || fallback).focus({preventScroll:true});
   }
 
+  function updateSummaryStrip() {
+    const enabled = lastGroups !== null;
+    if (summaryStrip) summaryStrip.hidden = !enabled;
+    if (navLedger) navLedger.hidden = !(enabled || canaryConfirmedEnabled);
+    if (!enabled) {
+      if (navTeamCount) navTeamCount.hidden = true;
+      return;
+    }
+    const totalDecisions = ordinaryRows.length + codexRows.length;
+    const flightCount = lastGroups[0]?.length || 0;
+    const deliveryCount = lastGroups[1]?.length || 0;
+    const totalTeam = codexRows.length + flightCount + deliveryCount + (lastOtherCounts.dock || 0) + (lastOtherCounts.unknown || 0);
+    setText(statDecision, String(totalDecisions));
+    setText(statFlight, String(flightCount));
+    setText(statDelivery, String(deliveryCount));
+    if (navTeamCount) {
+      navTeamCount.hidden = false;
+      setText(navTeamCount, String(totalTeam));
+    }
+    const decisionPill = summaryStrip?.querySelector('.is-decision');
+    decisionPill?.classList.toggle('has-items', totalDecisions > 0);
+  }
+
   function drawDecisions() {
     const active = document.activeElement;
     const preserve = decisions.contains(active);
-    const rows = [...ordinaryRows,...codexRows].map(row=>({...row,reason:summaryText(row.reason || row.next)}));
-    const key = JSON.stringify(rows.map(row=>[row.key,row.id,row.routerTeam,row.title,row.label,row.reason,row.panel,row.anchor,row.action]));
+    const allRows = [...ordinaryRows,...codexRows].map(row=>({...row,reason:summaryText(row.reason || row.next)}));
+    const rows = searchQuery ? allRows.filter(matchesSearch) : allRows;
+    const key = JSON.stringify([searchQuery, rows.map(row=>[row.key,row.id,row.routerTeam,row.title,row.label,row.reason,row.panel,row.anchor,row.action])]);
     if (key !== decisionKey) {
       decisionKey = key;
       const cards = makeCards(rows);
-      decisionList.replaceChildren(...cards.slice(0,2));
-      extraList.replaceChildren(...cards.slice(2));
-      extraDecisions.hidden = cards.length <= 2;
+      decisionList.replaceChildren(...cards.slice(0,3));
+      extraList.replaceChildren(...cards.slice(3));
+      extraDecisions.hidden = cards.length <= 3;
       if (extraDecisions.hidden) extraDecisions.open = false;
-      setText(extraLabel,'其余 '+Math.max(0,cards.length-2)+' 张待办');
+      setText(extraLabel,'其余 '+Math.max(0,cards.length-3)+' 张待办');
     }
     retry.hidden = !codexError;
     decisionList.hidden = !rows.length;
-    decisionCount.hidden = !rows.length;
-    setText(decisionCount,rows.length+' 张');
+    decisionCount.hidden = !allRows.length;
+    setText(decisionCount,allRows.length+' 张');
+    setText(decisionEmpty, searchQuery && allRows.length ? '当前筛选下没有匹配的待办工单。' : '当前没有需要你决定的工单。');
     decisionEmpty.hidden = Boolean(rows.length || ordinaryStatus.textContent || codexStatus.textContent);
+    updateSummaryStrip();
     if (preserve) restoreFocus(active,decisions,decisionHeading);
   }
 
-  function draw(groups, projected = [], otherCounts = {}, message = '') {
+  function renderGroups(groups) {
     const active = document.activeElement;
     const preserve = content.contains(active) || other.contains(active);
-    const key = JSON.stringify(groups?.map(rows=>rows.map(row=>[row.id,row.routerTeam,row.title,row.anchor,row.label,row.action])));
+    const filteredGroups = (groups || []).map(rows => searchQuery ? rows.filter(matchesSearch) : rows);
+    const key = JSON.stringify([searchQuery, filteredGroups.map(rows=>rows.map(row=>[row.id,row.routerTeam,row.title,row.anchor,row.label,row.action]))]);
     if (key !== queueKey) {
       queueKey = key;
-      content.replaceChildren(...(groups || []).map((rows, index) => {
+      content.replaceChildren(...filteredGroups.map((rows, index) => {
         const [station, label, empty] = stations[index];
         const group = create('section', '', 'goal-queue goal-'+station);
         const title = create('h3', label);
@@ -178,14 +574,39 @@ function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary) {
           list.append(...makeCards(rows,rows.slice(0,previewLimit)));
           group.append(list);
           if (rows.length > previewLimit) {
-            const more = create('a', '查看全部'+rows.length+'张'+label+'工单', 'goal-button');
+            const more = create('a', '查看全部 '+rows.length+' 张'+label+'工单', 'goal-button');
             more.href = '/workbench?station='+station;
             more.dataset.homeKey = 'station:'+station;
+            more.addEventListener('click', event=>{
+              if (!isPlainClick(event)) return;
+              event.preventDefault();
+              openTeamLedger(station).then(status=>{ if (status === 'failed') location.assign(more.href); });
+            });
             group.append(more);
           }
-        } else group.append(create('p', empty, 'goal-empty'));
+        } else group.append(create('p', searchQuery ? '没有匹配的'+label+'工单。' : empty, 'goal-empty'));
         return group;
       }));
+    }
+    if (preserve) restoreFocus(active,content,heading);
+  }
+
+  function draw(groups, projected = [], otherCounts = {}, message = '') {
+    const active = document.activeElement;
+    const preserve = content.contains(active) || other.contains(active);
+    lastGroups = groups;
+    lastOtherCounts = otherCounts;
+    if (groups !== null) renderGroups(groups);
+    else {
+      queueKey = '';
+      if (canaryConfirmedEnabled && message) {
+        const fallbackNote = create('p', '团队界面脚本暂未加载，仍可直接打开独立团队工单簿处理工单。', 'goal-empty');
+        const fallbackLink = create('a', '打开独立团队工单簿', 'goal-button');
+        fallbackLink.href = '/workbench';
+        content.replaceChildren(fallbackNote, fallbackLink);
+      } else {
+        content.replaceChildren();
+      }
     }
     codexRows = projected;
     codexError = message;
@@ -193,10 +614,17 @@ function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary) {
     setText(approvalStatus,message ? '暂时无法核对待决定的团队工单。连接恢复后会自动更新。' : '');
     const approvalLabel = codexRows.length ? '查看 '+codexRows.length+' 张待我决定的团队工单' : '查看待决定的团队工单';
     setText(approvalLink,approvalLabel);
-    root.hidden = groups === null;
+    const hadSearch = Boolean(searchQuery || homeSearch?.value);
+    root.hidden = groups === null && !(canaryConfirmedEnabled && Boolean(message));
     listSwitch.hidden = groups === null;
     if (groups !== null) showList(selectedList);
-    else delete taskView.dataset.deskList;
+    else {
+      delete taskView.dataset.deskList;
+      if (hadSearch) {
+        searchQuery = '';
+        if (homeSearch) homeSearch.value = '';
+      }
+    }
     approvals.hidden = groups === null && !message;
     for (const {link,label} of otherLinks) {
       const count = otherCounts[link.dataset.station] || 0;
@@ -205,41 +633,53 @@ function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary) {
     }
     other.hidden = otherLinks.every(({link})=>link.hidden);
     drawDecisions();
+    if (groups === null && hadSearch) onSearchChange?.();
     if ((root.hidden && (preserve || root.contains(active))) || (approvals.hidden && approvals.contains(active))) {
       document.getElementById('refresh')?.focus({preventScroll:true});
-    } else if (preserve) {
-      restoreFocus(active,content,heading);
     }
   }
 
+  function applyDraftsPayload(data) {
+    if (!data || data.enabled === false) { canaryConfirmedEnabled = false; lastDraftsData = null; return draw(null); }
+    if (data.enabled !== true || !Array.isArray(data.drafts)) return;
+    if (!data.drafts.length && data.goal_team_enabled !== true) { canaryConfirmedEnabled = false; lastDraftsData = null; return draw(null); }
+    canaryConfirmedEnabled = true;
+    lastDraftsData = data;
+    if (!projection) return;
+    const {projectGoalRow, sortQueue} = projection;
+    const rows = data.drafts.filter(row=>/^wb-[a-f0-9]{32}$/.test(row?.id))
+      .map(row=>projectGoalRow(row,{allowFreeText:row.allow_model_input===true}));
+    const queue = station=>rows.filter(row=>row.station===station);
+    draw(stations.map(([station])=>sortQueue(queue(station),station)), sortQueue(queue('decision'),'decision'),
+      {dock:queue('dock').length, unknown:queue('unknown').length});
+  }
+
   async function refresh() {
-    if (inFlight || document.hidden || (taskView.hidden && approvalView.hidden)) return;
+    if (inFlight || document.hidden || (taskView.hidden && approvalView.hidden) || inStage()) return;
     inFlight = true;
     retry.setAttribute('aria-disabled', 'true');
     try {
+      if (!sessionPrimed) {
+        await renewSession();
+        sessionPrimed = true;
+      }
       let response = await read();
       if (response.status === 403) {
         await renewSession();
         response = await read();
       }
-      if (response.status === 404) return draw(null);
+      if (response.status === 404) { canaryConfirmedEnabled = false; lastDraftsData = null; return draw(null); }
       if (!response.ok) throw Error('无法读取团队工单');
       const data = await response.json();
-      if (data.enabled === false) return draw(null);
+      if (data.enabled === false) { canaryConfirmedEnabled = false; lastDraftsData = null; return draw(null); }
       if (data.enabled !== true || !Array.isArray(data.drafts)) throw Error('团队工单记录不可用');
-      if (!data.drafts.length && data.goal_team_enabled !== true) return draw(null);
+      if (!data.drafts.length && data.goal_team_enabled !== true) { canaryConfirmedEnabled = false; lastDraftsData = null; return draw(null); }
+      canaryConfirmedEnabled = true;
+      lastDraftsData = data;
       if (!projection) {
-        const module = new URL('/outer-canary/goal_team.js',location.origin);
-        if (importAttempt) module.searchParams.set('retry',String(importAttempt));
-        importAttempt++;
-        projection = await import(module.href);
+        await loadGoalTeamModule();
       }
-      const {projectGoalRow, sortQueue} = projection;
-      const rows = data.drafts.filter(row=>/^wb-[a-f0-9]{32}$/.test(row?.id))
-        .map(row=>projectGoalRow(row,{allowFreeText:row.allow_model_input===true}));
-      const queue = station=>rows.filter(row=>row.station===station);
-      draw(stations.map(([station])=>sortQueue(queue(station),station)), sortQueue(queue('decision'),'decision'),
-        {dock:queue('dock').length, unknown:queue('unknown').length});
+      applyDraftsPayload(data);
     } catch {
       draw(null, [], {}, '团队工单待办暂无法核对。连接恢复后会自动更新，也可以重试。');
     } finally {
@@ -248,22 +688,108 @@ function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary) {
     }
   }
 
-  const observer = new MutationObserver(refresh);
+  const observer = new MutationObserver(()=>{
+    if (taskView.hidden) {
+      cancelPendingNavigation();
+      stageApi?.deactivate?.();
+      if (inStage()) {
+        delete taskView.dataset.deskMode;
+        stageRoot.hidden = true;
+        syncNavState(false);
+      }
+    }
+    refresh();
+  });
   for (const view of [taskView, approvalView]) observer.observe(view,{attributeFilter:['hidden']});
+  window.addEventListener('hashchange', ()=>{
+    if (location.hash && location.hash !== '#tasks' && !ticketAnchorHashes.has(location.hash.slice(1))) {
+      cancelPendingNavigation();
+      stageApi?.deactivate?.();
+    }
+  });
   retry.addEventListener('click',refresh);
-  document.getElementById('refresh')?.addEventListener('click',refresh);
+  document.getElementById('refresh')?.addEventListener('click',()=>{
+    if (inStage()) stageApi?.refresh();
+    else refresh();
+  });
   document.addEventListener('visibilitychange',refresh);
   window.addEventListener('pageshow',refresh);
   window.addEventListener('online',refresh);
   setInterval(refresh,10000);
   document.querySelector('.nav-item[data-view="tasks"] .nav-count')?.setAttribute('hidden','');
   decisions.hidden = false;
-  refresh();
+
+  function buildWorkbenchFallbackUrl(query) {
+    const target = new URL('/workbench', location.origin);
+    for (const key of ['goal', 'outer_event', 'goal_panel', 'station']) {
+      if (query.has(key)) target.searchParams.set(key, query.get(key));
+    }
+    if (location.hash && location.hash !== '#tasks') target.hash = location.hash;
+    return target.href;
+  }
+
+  const ticketAnchorHashes = new Set([
+    'mission','decision','scope','criteria','budget','progress',
+    'checks','artifacts','blind-review','continue','versions',
+    'feedback','revisions','outer-history','timeline','decisions',
+  ]);
+
+  // 支持直达链接（/?goal=...、/?outer_event=...、/?station=...、/?ledger=1）在同页展开；内嵌模块加载失败时回退独立 /workbench 保留目标编号与锚点。
+  function initRoute() {
+    const initialQuery = new URLSearchParams(location.search);
+    const onTasksHash = !location.hash || location.hash === '#tasks';
+    const isDirectTicket = initialQuery.has('goal') || initialQuery.has('outer_event');
+    const onTicketAnchorHash = isDirectTicket && ticketAnchorHashes.has(location.hash.slice(1));
+    const isDirectLedger = initialQuery.has('station') || initialQuery.get('ledger') === '1';
+    if (isDirectTicket && (onTasksHash || onTicketAnchorHash)) {
+      const token = ++stageNavToken;
+      const fallbackUrl = buildWorkbenchFallbackUrl(initialQuery);
+      enterStage('团队工单');
+      ensureStage().then(api=>{
+        if (token !== stageNavToken) return;
+        if (!api) location.assign(fallbackUrl);
+      }).catch(()=>{
+        if (token === stageNavToken) location.assign(fallbackUrl);
+      });
+    } else if (onTasksHash && isDirectLedger) {
+      const token = ++stageNavToken;
+      const fallbackUrl = buildWorkbenchFallbackUrl(initialQuery);
+      enterStage('团队工单簿');
+      ensureStage().then(api=>{
+        if (token !== stageNavToken) return;
+        if (!api) location.assign(fallbackUrl);
+      }).catch(()=>{
+        if (token === stageNavToken) location.assign(fallbackUrl);
+      });
+    } else {
+      refresh();
+    }
+  }
+
   return {
+    initRoute,
     setOrdinary(rows) {
       ordinaryRows = rows || [];
       setText(ordinaryStatus,rows ? '' : '普通工单待办暂无法核对。连接恢复后会自动更新。');
       drawDecisions();
-    }
+    },
+    filterOrdinary(tasks) {
+      return searchQuery ? tasks.filter(matchesSearch) : tasks;
+    },
+    hasSearch() {
+      return Boolean(searchQuery);
+    },
+    openTeamTicket,
+    openTeamLedger,
+    openTeamResult,
+    navToken: () => stageNavToken,
+    notifyDeferredResult: showDeferredResultLink,
+    cancelPendingNavigation,
+    closeStage() {
+      cancelPendingNavigation();
+      if (!inStage()) return;
+      if (stageApi) stageApi.closeToHome();
+      else leaveStage();
+    },
   };
 }

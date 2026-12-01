@@ -80,6 +80,39 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith('/api/outer/'):
                 from outer_channels import dispatch
                 cmd = path.removeprefix('/api/outer/')
+                if cmd == 'save_team_defaults':
+                    if not (getattr(workbench, 'outer_workbench_entry', False) and getattr(workbench, 'outer_goal_team', False)):
+                        raise Problem('当前入口未启用小队配置', 404)
+                    if set(body) != {'team_roles', 'expected_version'}:
+                        raise Problem('请提交带版本号的小队默认配置')
+                    expected_version = body['expected_version']
+                    if type(expected_version) is not int or not 0 <= expected_version <= 2**53 - 1:
+                        raise Problem('小队默认配置版本号无效')
+                    from superagent.team_profiles import validate_default_selections
+                    try:
+                        saved = validate_default_selections(body['team_roles'])
+                    except ValueError as error:
+                        raise Problem(str(error)) from None
+                    with self.server.task_actions:
+                        updated, configured, current_saved, current_version = workbench.store.compare_and_set_setting(
+                            'team_profile_defaults', saved, expected_version,
+                        )
+                    if not updated:
+                        if current_saved is not None and not isinstance(current_saved, dict):
+                            configured, current_saved = False, None
+                        return self.json_response({
+                            'error': '默认小队已在其他窗口更新，已刷新最新配置并保留您的未保存修改，请核对后再保存。',
+                            'conflict': True,
+                            'saved_defaults': current_saved,
+                            'saved_defaults_configured': configured,
+                            'saved_defaults_version': current_version,
+                        }, 409)
+                    return self.json_response({
+                        'ok': True,
+                        'saved_defaults': current_saved,
+                        'saved_defaults_configured': True,
+                        'saved_defaults_version': current_version,
+                    })
                 if cmd not in ('submit','authorize_model_input','select','get','calls','call','event','approve','pause','resume','stop','accept_artifact','return_artifact','answer_preference','extend_team_budget','lock_blind_ballot'):
                     raise Problem('接口不存在',404)
                 if not workbench.outer_enabled:
@@ -149,7 +182,18 @@ class Handler(BaseHTTPRequestHandler):
             if not (getattr(wb, 'outer_workbench_entry', False) and getattr(wb, 'outer_goal_team', False)):
                 return self.json_response({'error':'当前入口未启用小队配置'}, 404)
             from superagent.team_profiles import team_options
-            return self.json_response(team_options())
+            try:
+                configured, saved, version = wb.store.get_setting_state('team_profile_defaults')
+                if saved is not None and not isinstance(saved, dict):
+                    configured, saved = False, None
+                return self.json_response({
+                    **team_options(),
+                    'saved_defaults': saved,
+                    'saved_defaults_configured': configured,
+                    'saved_defaults_version': version,
+                })
+            except (Problem, sqlite3.Error, ValueError, OSError):
+                return self.json_response({'error':'小队配置暂不可用，请刷新核对'}, 503)
         if route == '/api/outer':
             if not self.session():
                 return self.json_response({'error':'会话已过期，请刷新'},403)

@@ -178,11 +178,46 @@
   #view-library .library-head { padding: 14px 16px; min-height: 112px; }
   #view-library .library-head > div { width: 68%; }
 }
-/* 底栏每项等宽，手机用短标签避免侵入相邻入口。 */
-.sidebar .nav-approvals-compact { display:none; }
+/* 侧栏主次分组与导航图标一致性。 */
+.sidebar .nav-item .nav-icon,
+.sidebar .nav-item:nth-child(4) .nav-icon {
+  border: 0;
+  border-radius: 0;
+  font-size: 17px;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+.sidebar .nav-approvals-compact,
+.sidebar .nav-ledger-compact { display:none; }
+@media (min-width:601px) {
+  .sidebar nav { display:flex; flex-direction:column; gap:2px; }
+  .sidebar .nav-item[data-view="tasks"] { order:1; }
+  .sidebar #nav-team-ledger { order:2; }
+  .sidebar .nav-item[data-view="agents"] { order:3; }
+  .sidebar .nav-item[data-view="approvals"] { order:4; }
+  .sidebar .nav-item[data-view="library"] { order:5; margin-top:16px; position:relative; color:#7c8c99; }
+  .sidebar .nav-item[data-view="library"]::before {
+    content:""; position:absolute; left:10px; right:10px; top:-9px; height:1px; background:#e7edf1; pointer-events:none;
+  }
+  .sidebar .nav-item[data-view="activity"] { order:6; color:#7c8c99; }
+  .sidebar .nav-item[data-view="overview"] { order:7; color:#7c8c99; }
+  .sidebar .nav-item[data-view="overview"] kbd { opacity:.7; }
+  body:has(#formal-home-decisions) .sidebar :is(.sidebar-caption, .project-link, .side-divider) { display:none; }
+}
 @media (max-width:600px) {
-  .sidebar .nav-approvals-full { display:none; }
-  .sidebar .nav-approvals-compact { display:block; }
+  .sidebar .nav-approvals-full,
+  .sidebar .nav-ledger-full { display:none; }
+  .sidebar .nav-approvals-compact,
+  .sidebar .nav-ledger-compact { display:block; }
+  .sidebar .nav-item[data-view="tasks"] { order:1; }
+  .sidebar #nav-team-ledger { order:2; }
+  .sidebar .nav-item[data-view="agents"] { order:3; }
+  .sidebar .nav-item[data-view="approvals"] { order:4; }
+  .sidebar .nav-item[data-view="library"] { order:5; }
+  .sidebar .nav-item[data-view="overview"],
+  .sidebar .nav-item[data-view="activity"] { display:none; }
+  .sidebar .nav-item { font-size:10px; padding:6px 4px; }
 }
 
 /* 次级页面把空间留给审批、角色和记录；新建入口始终可用。 */

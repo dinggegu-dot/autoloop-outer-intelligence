@@ -17,7 +17,7 @@ from .coordination_tools import DESCRIPTIONS, SERVER, _LIMIT as _TOOL_EVIDENCE_B
 from .outer_verification import ROUTER_TEAM, SCOPED_COORDINATOR, acceptance_requirements
 
 
-PROMPT_VERSION = 10
+PROMPT_VERSION = 11
 SCOPED_PROMPT_VERSION = 8
 TXT = {'type': 'string'}
 INT = {'type': 'integer'}
@@ -79,7 +79,7 @@ PROMPTS = {
         '本人必须判断的主观条目逐项列为 HUMAN_REVIEW，required 和 human_review_required 为 true，'
         'verifier_id 为 human-review，verifier_version 为 1，test_spec_json 为 "{}"，expected_result_json 为 "null"，'
         '每项关联必要需求并描述本人要判断的条件。human_review_requirements 如有内容则填上述条目 ID 或其描述。'
-        'verification_gaps 每项用短句表达实际未覆盖的需求。enforced_constraint_controls 列出的需求已由引擎授权与写入边界覆盖，不再为这些已覆盖的条目填 verification_gaps。其余限制不能冒称已强制。json-artifact 预期须为非空对象或数组。不得编造证据或写入通过结果。'
+        'verification_gaps 每项用短句表达实际未覆盖的需求。只为输出架构枚举中列出的需求 ID 设计验收项或缺口；非用户明确提出的限制不要填入缺口，也不要在验收描述中提及架构枚举细节。enforced_constraint_controls 列出的需求已由引擎授权与写入边界覆盖，不再为这些已覆盖的条目填 verification_gaps。其余限制不能冒称已强制。json-artifact 预期须为非空对象或数组。不得编造证据或写入通过结果。'
         'python-json-cli 的 test_spec_json 恰为 {"script":"tool.py","args":["参数"],"files":{}}。'
         'files 是合成输入文件名到内容字符串的对象，未使用文件则为空对象。不能是数组，不能包含程序。'
         '每个明确输入输出示例独立列为一个验收项。每项的重复执行次数由系统完成。'

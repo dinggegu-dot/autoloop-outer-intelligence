@@ -50,6 +50,7 @@ TICKET = r"wb-[a-f0-9]{32}"
 ASSETS = {
     "/workbench": "index.html",
     "/outer-canary/app.js": "app.js",
+    "/outer-canary/ticket_route.js": "ticket_route.js",
     "/outer-canary/outer.js": "outer.js",
     "/outer-canary/style.css": "style.css",
     "/outer-canary/goal_team.js": "goal_team.js",
@@ -179,6 +180,11 @@ def command_uses_model_input(command, body):
 
 
 def valid_command(command, body):
+    if command == "save_team_defaults":
+        return (isinstance(body, dict) and set(body) == {"team_roles", "expected_version"}
+                and (body["team_roles"] is None or valid_team_roles(body["team_roles"]))
+                and type(body["expected_version"]) is int and 0 <= body["expected_version"] <= 2**53 - 1
+                and len(request_bytes(body)) <= MAX_REQUEST)
     fields = CONTROL_FIELDS.get(command)
     if fields is None or not isinstance(body, dict):
         return False
@@ -242,7 +248,7 @@ class OuterCanary:
         self.origin = f"http://127.0.0.1:{self.port}"
 
     def _request(self, method, route, headers, body=None):
-        timeout = 12 if route in ("/api/outer/team-options", "/api/tasks") else 5
+        timeout = 12 if route in ("/api/outer/team-options", "/api/outer/save_team_defaults", "/api/tasks") else 5
         connection = HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         ticket = client_ticket(self.secret, method, route)
         try:

@@ -24,6 +24,13 @@ CODEX = 'codex-app-server'
 ANTIGRAVITY = 'antigravity-cli'
 ROLE_LABELS = {'lead': '负责人', 'advisor': '只读顾问', 'design_advisor': '复杂设计顾问',
                'implementer': '执行者', 'reviewer': '复核者'}
+ROLE_DESCRIPTIONS = {
+    'lead': '拆解方案、比选方向与复验候选',
+    'advisor': '独立提出方案并审阅封存初稿',
+    'design_advisor': '遇到高难架构取舍时独立把关',
+    'implementer': '按清单修改文件并自测',
+    'reviewer': '按已批准条款独立核验成品',
+}
 EFFORT_LABELS = {'low': '低', 'medium': '中等', 'high': '高', 'xhigh': '超高', 'max': '最高', 'auto': '自动'}
 CODEX_EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
 V3_AGENTS = {
@@ -87,9 +94,24 @@ def selectable_agents(*, include_antigravity=True):
 
 def team_options():
     return {
-        'roles': ROLE_LABELS, 'efforts': EFFORT_LABELS, 'defaults': new_team_profile(),
+        'roles': ROLE_LABELS, 'role_descriptions': ROLE_DESCRIPTIONS,
+        'efforts': EFFORT_LABELS, 'defaults': new_team_profile(),
         'agents': selectable_agents(),
     }
+
+
+def validate_default_selections(selections):
+    if selections is None:
+        return None
+    profile = new_team_profile(selections)
+    defaults = ROUTER_TEAM
+    cleaned = {
+        role: deepcopy(choice) for role, choice in profile['selections'].items()
+        if not (choice['runtime'] == defaults['runtime']
+                and choice['model'] == defaults['roles'][role]
+                and not choice['effort'])
+    }
+    return cleaned or None
 
 
 def new_team_profile(selections=None):
