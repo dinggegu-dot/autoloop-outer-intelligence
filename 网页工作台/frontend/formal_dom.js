@@ -187,6 +187,7 @@ export function mountFormalShellDom(doc = document) {
         text: '为每个角色选择默认 Agent、模型和推理强度。保存后会同步到本机工作台，新建团队工单与跨浏览器访问都会自动沿用。',
       }),
       make(doc, 'span', { id: 'formal-default-team-anchor', hidden: true }),
+      make(doc, 'div', { id: 'formal-team-stats-anchor' }),
     ]);
     liveAgents.before(defaultPanel);
   }
@@ -206,6 +207,14 @@ export function mountFormalShellDom(doc = document) {
     if (dialogDesc) dialogDesc.textContent = '只要写下想得到的结果。需要取舍时，团队会带着方案回来。';
     const goalInput = doc.getElementById('task-goal');
     if (goalInput) goalInput.placeholder = '例如，帮我做一份适合第一次来访的旅行计划。';
+
+    if (!doc.getElementById('outer-template-bar')) {
+      const tplAnchor = make(doc, 'div', { id: 'outer-template-bar' });
+      const firstLabel = form.querySelector('label');
+      if (firstLabel) firstLabel.before(tplAnchor);
+      else if (form.firstChild) form.firstChild.before(tplAnchor);
+      else form.append(tplAnchor);
+    }
 
     const createOptions = form.querySelector('.create-options');
     if (createOptions && !doc.getElementById('outer-team-summary-bar')) {
@@ -251,10 +260,12 @@ export function mountFormalShellDom(doc = document) {
       (goalTeamCheck.closest('label') || goalTeamCheck).after(teamOptions);
     }
 
-    // 发送许可、状态提示与放弃未确认请求按钮
+    // 发送许可、本机只读参考投放、状态提示与放弃未确认请求按钮
     const taskFormStatus = doc.getElementById('task-form-status');
     if (taskFormStatus && !doc.getElementById('outer-team-settings')) {
+      const localRefsAnchor = make(doc, 'div', { id: 'outer-local-refs-anchor' });
       const settings = make(doc, 'div', { id: 'outer-team-settings', hidden: true }, [
+        localRefsAnchor,
         make(doc, 'label', { className: 'outer-team-check' }, [
           make(doc, 'input', { type: 'checkbox', id: 'outer-team-consent' }),
           make(doc, 'span', { id: 'outer-team-consent-label', text: '允许把本单填写的名称、目标和完成标准发送给 Codex' }),

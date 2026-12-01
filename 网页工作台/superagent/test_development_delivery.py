@@ -75,6 +75,7 @@ class DevelopmentDeliveryTests(TestCase):
             projection = read_release(self.store,self.ticket)
             self.assertEqual(projection['receipt']['source'], 'agent-autoloop-delivery')
             self.assertEqual(projection['status'], phase)
+            self.assertEqual(projection.get('ci_status'), 'running' if phase == 'checking' else None)
             for key,value in evidence.items():
                 self.assertEqual(projection['receipt'][key], value)
         with self.assertRaises(Problem):

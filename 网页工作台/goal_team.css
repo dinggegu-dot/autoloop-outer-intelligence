@@ -754,3 +754,306 @@ body:has(.goal-formal) > .mast nav a[href="/workbench"] { background: #edf3f8; }
     align-items: center;
   }
 }
+
+/* 实时进度流横幅 */
+.goal-live-banner {
+  margin: 10px 0 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--goal-line, #d7e2e8);
+  background: #f5f9fc;
+}
+.goal-live-banner.is-running {
+  border-color: #8bb8d4;
+  background: #eef6fb;
+}
+.goal-live-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.goal-live-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #2f8f66;
+  flex: none;
+}
+.goal-live-banner.is-running .goal-live-dot {
+  background: #c43d33;
+  box-shadow: 0 0 0 3px rgba(196, 61, 51, 0.22);
+}
+.goal-live-headline { font-size: .92rem; }
+.goal-live-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+  font-size: .8rem;
+}
+.goal-live-pill {
+  padding: 1px 8px;
+  border-radius: 99px;
+  background: #e1f2eb;
+  color: #195f44;
+  font-weight: 650;
+}
+.goal-live-timer {
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  color: #2c4a5c;
+}
+.goal-live-check {
+  margin: 8px 0 0;
+  font-size: .84rem;
+  color: #395566;
+}
+
+/* 多版本成果 Diff 视图与原文级引用批注 */
+.goal-diff-box {
+  margin-block: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--goal-line, #d7e2e8);
+  border-radius: 10px;
+  background: #fbfdfe;
+}
+.goal-diff-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 10px 0 8px;
+  font-size: .84rem;
+}
+.goal-diff-controls select {
+  margin-inline-start: 4px;
+  max-width: 240px;
+}
+.goal-diff-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+.goal-diff-stats {
+  margin-inline-start: auto;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #2d4e61;
+}
+.goal-diff-lines, .goal-quote-reader {
+  border: 1px solid #dde6ec;
+  border-radius: 8px;
+  background: #fff;
+  max-height: 380px;
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .8rem;
+  line-height: 1.45;
+}
+.goal-diff-line, .goal-quote-line {
+  display: grid;
+  grid-template-columns: 3.1em 3.1em 1.2em minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px;
+  padding: 1px 8px;
+  border-bottom: 1px solid #f2f5f7;
+}
+.goal-quote-line { grid-template-columns: 3.1em minmax(0, 1fr) auto; }
+.goal-diff-line.is-add { background: #eaf7ef; color: #164f33; }
+.goal-diff-line.is-del { background: #fdeeee; color: #7c2222; }
+.goal-diff-ln {
+  color: #7c909e;
+  text-align: right;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+.goal-diff-mark { font-weight: 700; user-select: none; text-align: center; }
+.goal-diff-code { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; }
+.goal-diff-quote {
+  font-size: .72rem;
+  padding: 1px 7px;
+  border-radius: 6px;
+  border: 1px solid #c9d8e2;
+  background: #fff;
+  color: #294c60;
+  cursor: pointer;
+  opacity: .75;
+}
+.goal-diff-line:hover .goal-diff-quote,
+.goal-quote-line:hover .goal-diff-quote,
+.goal-diff-quote:focus-visible { opacity: 1; background: #eef5fa; }
+
+/* 结构化澄清点选卡 */
+.goal-clarify-cards { border: 0; padding: 0; margin: 10px 0; }
+.goal-clarify-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--goal-line, #d7e2e8);
+  border-radius: 9px;
+  background: #fff;
+}
+.goal-clarify-card.is-recommended {
+  border-color: #7fb59d;
+  background: #f5fbf8;
+}
+.goal-clarify-label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex: 1;
+  cursor: pointer;
+}
+.goal-clarify-copy { display: grid; gap: 3px; }
+.goal-clarify-title-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.goal-clarify-quick { flex: none; }
+
+/* 快捷模板栏 & 本机只读参考投放 */
+.goal-template-bar {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid #dbe5ec;
+  border-radius: 10px;
+  background: #f8fbfd;
+}
+.goal-template-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.goal-template-label { font-size: .82rem; font-weight: 700; color: #365264; }
+.goal-template-save {
+  font-size: .78rem;
+  padding: 3px 9px;
+  border-radius: 7px;
+  border: 1px solid #c6d6e2;
+  background: #fff;
+  cursor: pointer;
+}
+.goal-template-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.goal-template-chip {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid #d0dde6;
+  border-radius: 99px;
+  background: #fff;
+  overflow: hidden;
+}
+.goal-template-chip.is-custom { border-color: #9ec0d8; background: #f2f8fc; }
+.goal-template-pick {
+  border: 0;
+  background: transparent;
+  padding: 4px 10px;
+  font-size: .8rem;
+  cursor: pointer;
+  color: #243b4a;
+}
+.goal-template-pick:hover { background: #e9f2f8; }
+.goal-template-del {
+  border: 0;
+  border-left: 1px solid #d0dde6;
+  background: transparent;
+  padding: 4px 7px;
+  font-size: .82rem;
+  cursor: pointer;
+  color: #6b7f8c;
+}
+.goal-template-del:hover { background: #fdecec; color: #a62b2b; }
+.goal-template-status { margin: 6px 0 0; font-size: .78rem; color: #4a6577; }
+
+.goal-local-refs {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px dashed #c2d4e0;
+  border-radius: 10px;
+  background: #fafcfd;
+}
+.goal-local-refs-head { margin-bottom: 6px; }
+.goal-local-refs-title { font-size: .82rem; font-weight: 700; color: #2f4b5c; }
+.goal-local-refs-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.goal-local-refs-path { display: flex; gap: 6px; margin-bottom: 6px; }
+.goal-local-refs-path input { flex: 1; min-width: 0; }
+.goal-local-refs-status { margin: 4px 0; font-size: .8rem; color: #3d5a6c; }
+.goal-local-refs-list { display: grid; gap: 4px; margin-top: 6px; }
+.goal-local-ref-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #fff;
+  border: 1px solid #e3ecf2;
+  font-size: .8rem;
+}
+.goal-local-ref-name { flex: 1; overflow-wrap: anywhere; }
+
+/* 开发工单 GitHub PR 与 Codex 集中审计卡片 */
+.goal-dev-pr-row, .goal-dev-sha-row, .goal-dev-audit-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-block: 8px;
+}
+.goal-dev-branch {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #edf4f8;
+  color: #214559;
+  font-size: .8rem;
+}
+
+/* Agent 小队近 30 天本机效果复盘统计看板 */
+.goal-team-stats {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--team-line, #dbe5ec);
+}
+.goal-team-stats-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.goal-team-stats-head h3 { margin: 0 0 4px; font-size: 1rem; }
+.goal-stats-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+.goal-stats-kpi {
+  padding: 10px 12px;
+  border: 1px solid #dde7ee;
+  border-radius: 10px;
+  background: #fafcfd;
+  display: grid;
+  gap: 3px;
+}
+.goal-stats-kpi-label { font-size: .78rem; color: #546d7d; }
+.goal-stats-kpi-val { font-size: 1.2rem; color: #1d394a; font-variant-numeric: tabular-nums; }
+.goal-stats-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .84rem;
+  margin-block: 10px;
+}
+.goal-stats-table th, .goal-stats-table td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid #e6eef3;
+}
+.goal-stats-table th {
+  color: #4d6778;
+  font-weight: 650;
+  background: #f5f9fc;
+}

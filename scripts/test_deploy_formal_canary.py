@@ -101,10 +101,25 @@ class CanaryUpgradeTests(unittest.TestCase):
         self.assertEqual(self.probes[-1], (False, "/outer-canary/task_presentation.js"))
 
     def test_new_asset_failure_automatically_restores_old_bundle(self):
-        self.unavailable = "/outer-canary/frontend/config.js"
+        self.unavailable = "/outer-canary/frontend/team_stats_panel.js"
         with self.assertRaisesRegex(HTTPError, "503"):
             deploy.upgrade(self.original, "a" * 40)
         self.assertEqual(deploy.code_state(self.live), self.old_state)
         self.assertIn((True, self.unavailable), self.probes)
         self.assertNotIn((False, self.unavailable), self.probes)
         self.assertEqual(self.probes[-1], (False, "/outer-canary/task_presentation.js"))
+
+    def test_previous_modular_bundle_uses_its_core_assets_before_and_after_upgrade(self):
+        ui = self.live['front'] / 'outer-canary'
+        (ui / 'index.html').write_text('<script type="module" src="/outer-canary/app.js"></script>')
+        for name in deploy.MODULAR_TEAM_CORE:
+            path = ui / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'prior module')
+        prior_state = deploy.code_state(self.live)
+        deploy.upgrade(self.original, 'a' * 40)
+        self.assertEqual(deploy.code_state(self.live), self.new_state)
+        (backup,) = self.recovery.glob('outer-canary-upgrade-*')
+        deploy.rollback_upgrade(backup)
+        self.assertEqual(deploy.code_state(self.live), prior_state)
+        self.assertEqual(self.probes.count((True, '/outer-canary/frontend/team_stats_panel.js')), 1)

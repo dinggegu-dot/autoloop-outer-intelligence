@@ -130,9 +130,16 @@ class BlindLedgerTest(unittest.TestCase):
         for token in ('"mapping":', 'private:', 'prompt_sha256', self.private['salt'], self.private['seed']):
             self.assertNotIn(token, blind.canonical_bytes(result).decode())
         self.gate()
+        from superagent.team_stats import compute_team_stats
+        self.assertEqual(compute_team_stats(self.store, actor='owner')['summary']['total_tickets'], 0)
         self.intake.decide_artifact(ticket_id, 'accept', result['ticket_revision'], self.candidate,
                                     self.checkpoint['digest'], '', 'signoff', actor_id='owner', source='web')
         self.assertEqual(self.ledger.get(ticket_id, actor_id='owner')['status'], 'locked')
+        self.assertEqual(compute_team_stats(self.store, actor='owner')['summary']['total_tickets'], 1)
+        self.assertEqual(compute_team_stats(self.store, actor='other')['summary']['total_tickets'], 0)
+        with self.store.connect() as db:
+            db.execute("UPDATE outer_events SET result='{}' WHERE id=?", (result['event_id'],))
+        self.assertEqual(compute_team_stats(self.store, actor='owner')['summary']['total_tickets'], 0)
 
     def test_mismatched_package_archive_and_origin_are_rejected(self):
         with self.assertRaisesRegex(Problem, '两条生成路线'):

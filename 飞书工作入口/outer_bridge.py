@@ -149,6 +149,17 @@ def respond(bridge,event,card):
         call(bridge,command,ticket_id=ticket,revision=binding['revision'],candidate=binding['candidate'],
              artifact_sha256=binding['artifact_sha256'],reason=reason,request_id=event['message_id'],thread=thread)
         return queue_card(bridge,event,call(bridge,'card',ticket_id=ticket))
+    if action and action in dict(card['actions']) and action.startswith('outer_clarify_'):
+        choices = binding.get('clarification_options') or []
+        qid = binding.get('question_id')
+        try:
+            idx = int(action.rsplit('_', 1)[1])
+        except ValueError:
+            return '澄清选项已失效。'
+        if not qid or not 0 <= idx < len(choices):
+            return '澄清选项已失效。'
+        return submit(bridge, event, choices[idx], ticket_id=ticket, revision=binding['revision'],
+                      question_id=qid, thread=thread)
     if action == 'outer_edit' and action in dict(card['actions']):
         choices=binding.get('requirements') or []
         return queue_card(bridge,event,{'title':'修改当前工单','body':'回复这张卡可补充要求。要替换某项已有要求，请先选择它，再回复新的内容。','binding':binding,

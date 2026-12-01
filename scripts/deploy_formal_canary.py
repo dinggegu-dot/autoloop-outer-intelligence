@@ -23,6 +23,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPCookieProcessor, ProxyHandler, build_opener
 
+from formal_outer_canary import FRONTEND_MODULES
 from prepare_formal_canary import FRONT_FILES, prepare
 
 
@@ -43,13 +44,14 @@ UPGRADE_MANIFEST = "upgrade.json"
 TEAM_BUTTON = b'id="outer-team-canary-submit"'
 AUTHORIZED_GOAL = b'id="outer-goal-team"'
 LEGACY_TEAM_ASSETS = ("goal_team.js", "goal_team.css", "task_presentation.js")
-TEAM_ASSETS = (
+MODULAR_TEAM_CORE = (
     *LEGACY_TEAM_ASSETS,
     "frontend/config.js",
     "frontend/entry_config.js",
     "frontend/api.js",
     "frontend/formal_bridge.js",
 )
+TEAM_ASSETS = (*LEGACY_TEAM_ASSETS, *(f"frontend/{name}" for name in FRONTEND_MODULES))
 
 
 def require(condition, message):
@@ -410,8 +412,8 @@ def deployment_lock():
 
 
 def team_assets_for(workbench):
-    # 旧工作台入口使用普通脚本，模块版入口才会加载拆分后的资源。
-    return TEAM_ASSETS if b'<script type="module" src="/outer-canary/app.js"' in workbench else LEGACY_TEAM_ASSETS
+    # 现役及恢复包使用该入口世代的基础资源。新构建另核对当前白名单的全部模块。
+    return MODULAR_TEAM_CORE if b'<script type="module" src="/outer-canary/app.js"' in workbench else LEGACY_TEAM_ASSETS
 
 
 def read_canary(*, team=None, assets=None):

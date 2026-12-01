@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS development_release_authorizations (
     mode TEXT NOT NULL, approval_event TEXT NOT NULL, actor TEXT NOT NULL, authorized_at TEXT NOT NULL
 )'''
 _MATCHES = '''CREATE TABLE IF NOT EXISTS development_release_matches (authorization INTEGER PRIMARY KEY, body TEXT NOT NULL)'''
+_BRANCHES = '''CREATE TABLE IF NOT EXISTS development_release_branches (authorization INTEGER PRIMARY KEY, branch TEXT NOT NULL)'''
 _REPORTS = '''
 CREATE TABLE IF NOT EXISTS development_release_reports (
     authorization INTEGER NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL,
@@ -73,11 +74,13 @@ def register_release(store, ticket):
         return release_view(db, task)
 
 
-def authorize_release(store, ticket, *, mandate, digest, repo, number, head, mode, artifact_match=None):
+def authorize_release(store, ticket, *, mandate, digest, repo, number, head, mode, artifact_match=None, branch=None):
     """由可信本机操作者另签，绑定工单已验版本与指定 PR 提交。"""
     key = _key(repo, number, head)
     if not isinstance(mode, str) or mode not in MODES or type(mandate) is not int:
         raise Problem('请选择只审查或允许发布的确切授权')
+    if branch is not None and (not isinstance(branch, str) or not 1 <= len(branch) <= 180):
+        raise Problem('开发分支名称无效')
     with store.connect() as db:
         db.execute('BEGIN IMMEDIATE')
         candidate = _approved_candidate(_ticket(db, ticket))
@@ -87,6 +90,7 @@ def authorize_release(store, ticket, *, mandate, digest, repo, number, head, mod
         db.execute(_BINDINGS)
         db.execute(_REPORTS)
         db.execute(_MATCHES)
+        db.execute(_BRANCHES)
         db.execute('INSERT OR IGNORE INTO development_release_intents VALUES (?)', (ticket,))
         previous = _latest_authorization(db, ticket, candidate)
         if db.execute(
@@ -103,10 +107,13 @@ def authorize_release(store, ticket, *, mandate, digest, repo, number, head, mod
                 (ticket,mandate,digest,repo,number,head,mode,approval_event,actor,authorized_at)
                 VALUES (?,?,?,?,?,?,?,?,?,?)''',
                 (ticket, mandate, digest, *key, mode, *candidate[2:], _timestamp(now())))
+        bound = _latest_authorization(db, ticket, candidate)
         if artifact_match is not None:
-            bound = _latest_authorization(db, ticket, candidate)
             db.execute('INSERT OR IGNORE INTO development_release_matches VALUES (?,?)',
                        (bound['id'],match_payload))
+        if branch is not None and bound is not None:
+            db.execute('INSERT OR REPLACE INTO development_release_branches VALUES (?,?)',
+                       (bound['id'], branch))
     return read_release(store, ticket)
 
 
@@ -203,10 +210,31 @@ def release_view(db, task):
         match = db.execute('SELECT body FROM development_release_matches WHERE authorization=?',(binding['id'],)).fetchone()
         if match:
             authorization['artifact_match'] = json.loads(match[0])
+    branch = None
+    if _exists(db, 'development_release_branches'):
+        row_branch = db.execute('SELECT branch FROM development_release_branches WHERE authorization=?',(binding['id'],)).fetchone()
+        if row_branch:
+            branch = row_branch[0]
+    pr_url = f"https://github.com/{binding['repo']}/pull/{binding['number']}"
     if not rows:
-        return {'status':'awaiting_report','authorization':authorization}
+        view = {'status':'awaiting_report','authorization':authorization,'pr_url':pr_url}
+        if branch:
+            view['branch'] = branch
+        return view
     history = [json.loads(row[0]) for row in rows]
-    return {'status':history[0]['status'],'authorization':authorization,'receipt':history[0],'history':history}
+    current_status = history[0]['status']
+    view = {
+        'status': current_status,
+        'authorization': authorization,
+        'receipt': history[0],
+        'history': history,
+        'pr_url': pr_url,
+    }
+    if current_status == 'checking':
+        view['ci_status'] = 'running'
+    if branch:
+        view['branch'] = branch
+    return view
 
 
 def read_release(store, ticket):

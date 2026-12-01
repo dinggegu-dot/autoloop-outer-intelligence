@@ -1,11 +1,14 @@
 """8765 工作台的回环网关，校验工单版本与自由文字的发送授权。"""
+import hashlib
 import hmac
 from http.client import HTTPConnection, HTTPException
 from http.cookies import SimpleCookie
 import json
 import os
 import re
-from urllib.parse import urlsplit
+import threading
+import time
+from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 from formal_outer_canary_wire import client_ticket, response_proof
@@ -64,6 +67,11 @@ FRONTEND_MODULES = (
     "formal_dom.js",
     "formal_intake.js",
     "formal_bridge.js",
+    "sse_client.js",
+    "artifact_diff.js",
+    "ticket_templates.js",
+    "local_refs.js",
+    "team_stats_panel.js",
 )
 ASSETS = {
     "/workbench": "index.html",
@@ -97,6 +105,8 @@ CONTROL_FIELDS = {
 }
 MAX_REQUEST = 48000
 MAX_RESPONSE = 16 * 1024 * 1024
+OUTER_STREAM_SLOTS = threading.BoundedSemaphore(8)
+OUTER_ELAPSED_FIELDS = re.compile(rb'("(?:role|total)_elapsed_seconds":)[0-9]+')
 ORDER_TEXT_LIMITS = {"name": 80, "goal": 6000, "acceptance": 4000}
 
 
@@ -123,6 +133,24 @@ def valid_text(value, limit, *, blank=False):
 
 def request_bytes(body):
     return json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+
+def bounded_body(body):
+    try:
+        return len(request_bytes(body)) <= MAX_REQUEST
+    except (ValueError, TypeError, RecursionError):
+        return False
+
+
+def query_value(query, field):
+    if not query:
+        return None
+    if len(query) > 128:
+        raise ValueError("查询参数过长")
+    params = parse_qs(query, keep_blank_values=True, strict_parsing=True, max_num_fields=1, errors="strict")
+    if set(params) != {field} or not params[field][0]:
+        raise ValueError("查询参数无效")
+    return params[field][0]
 
 
 def valid_team_roles(value):
@@ -204,6 +232,16 @@ def valid_command(command, body):
                 and (body["team_roles"] is None or valid_team_roles(body["team_roles"]))
                 and type(body["expected_version"]) is int and 0 <= body["expected_version"] <= 2**53 - 1
                 and len(request_bytes(body)) <= MAX_REQUEST)
+    if command == "save_templates":
+        return (isinstance(body, dict) and set(body) == {"templates", "expected_version"}
+                and isinstance(body["templates"], list) and len(body["templates"]) <= 24
+                and type(body["expected_version"]) is int and 0 <= body["expected_version"] <= 2**53 - 1
+                and bounded_body(body))
+    if command == "inspect_local_refs":
+        return (isinstance(body, dict) and {"path"} <= body.keys() <= {"path", "max_files"}
+                and valid_text(body.get("path"), 1000)
+                and ("max_files" not in body or (type(body["max_files"]) is int and 1 <= body["max_files"] <= 12))
+                and bounded_body(body))
     fields = CONTROL_FIELDS.get(command)
     if fields is None or not isinstance(body, dict):
         return False
@@ -309,6 +347,116 @@ class OuterCanary:
         result = [("Content-Disposition", disposition)] if allowed == "application/octet-stream" and disposition else []
         return handler.respond(payload, result_headers["Content-Type"], status, result)
 
+    def _side_session(self):
+        status, session_headers, response = self._request("GET", "/api/session", {})
+        if status != 200:
+            raise ValueError("灰度会话不可用")
+        name = f"odyssey_session_{self.port}"
+        cookie = SimpleCookie(session_headers["Set-Cookie"])[name].value
+        csrf = json.loads(response)["csrf"]
+        return {
+            "Cookie": f"{name}={cookie}",
+            "Content-Type": "application/json",
+            "X-Odyssey-CSRF": csrf,
+            "Origin": self.origin,
+        }
+
+    def stream(self, handler, ticket_id=None, *, max_ticks=180, poll_interval=1.0):
+        """以 SSE 推送团队工单实时快照；每次回环读取均校验 HMAC 身份证明。"""
+        if not OUTER_STREAM_SLOTS.acquire(blocking=False):
+            return handler.json_response({"error": "实时工单连接已满，请稍后重试"}, 503)
+        try:
+            return self._stream(handler, ticket_id, max_ticks, poll_interval)
+        except (OSError, HTTPException):
+            # 对端断开或发送超时后，HTTP 请求线程和并发名额一并释放。
+            return None
+        finally:
+            OUTER_STREAM_SLOTS.release()
+
+    def _stream(self, handler, ticket_id, max_ticks, poll_interval):
+        expires = time.monotonic() + 180
+        try:
+            headers = self._side_session()
+            status, _hdrs, first_drafts = self._request("GET", "/api/outer", {"Cookie": headers["Cookie"]})
+            if status != 200:
+                raise ValueError("灰度列表暂不可用")
+        except (OSError, HTTPException, ValueError, KeyError, TypeError):
+            return handler.json_response({"error": "智能工单实时进度暂不可用，请稍后重试"}, 503)
+
+        handler.close_connection = True
+        if getattr(handler, "connection", None) is not None:
+            handler.connection.settimeout(10)
+        handler.send_response(200)
+        handler.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        handler.send_header("Cache-Control", "no-store")
+        handler.send_header("X-Content-Type-Options", "nosniff")
+        handler.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        handler.send_header("X-Accel-Buffering", "no")
+        handler.send_header("Connection", "close")
+        handler.end_headers()
+
+        last_digest = None
+        idle_ticks = 0
+        sequence = 0
+        cached_first = first_drafts
+        try:
+            for _ in range(max_ticks):
+                if time.monotonic() >= expires:
+                    break
+                if cached_first is not None:
+                    drafts_bytes = cached_first
+                    cached_first = None
+                else:
+                    status, _hdrs, drafts_bytes = self._request("GET", "/api/outer", {"Cookie": headers["Cookie"]})
+                    if status == 403:
+                        headers = self._side_session()
+                        status, _hdrs, drafts_bytes = self._request("GET", "/api/outer", {"Cookie": headers["Cookie"]})
+                    if status != 200:
+                        break
+                payload = json.loads(drafts_bytes)
+                if not isinstance(payload, dict) or (
+                        payload.get("enabled") is True and not isinstance(payload.get("drafts"), list)):
+                    break
+                if ticket_id:
+                    body = request_bytes({"ticket_id": ticket_id})
+                    t_status, _th, t_bytes = self._request("POST", "/api/outer/get", headers, body)
+                    if t_status == 403:
+                        headers = self._side_session()
+                        t_status, _th, t_bytes = self._request("POST", "/api/outer/get", headers, body)
+                    if t_status == 200:
+                        ticket = json.loads(t_bytes)
+                        if not isinstance(ticket, dict) or ticket.get("id") != ticket_id:
+                            break
+                        payload["ticket"] = ticket
+                    elif t_status in (400, 404, 409, 422):
+                        error = json.loads(t_bytes)
+                        payload["ticket_error"] = error.get("error", "工单暂不可读") if isinstance(error, dict) else "工单暂不可读"
+                    else:
+                        break
+                encoded = request_bytes(payload)
+                if len(encoded) > MAX_RESPONSE:
+                    break
+                digest = hashlib.sha256(OUTER_ELAPSED_FIELDS.sub(rb'\g<1>0', encoded)).digest()
+                if digest != last_digest:
+                    # 签名侧读的完整快照只用于判断变化，浏览器收到重读通知。
+                    sequence += 1
+                    hint = {"enabled": payload.get("enabled") is True, "drafts": [], "change": sequence}
+                    if ticket_id and "ticket" in payload:
+                        hint["ticket"] = {"id": ticket_id}
+                    handler.wfile.write(b"event: snapshot\ndata: " + request_bytes(hint) + b"\n\n")
+                    handler.wfile.flush()
+                    last_digest = digest
+                    idle_ticks = 0
+                else:
+                    idle_ticks += 1
+                    if idle_ticks >= 15:
+                        handler.wfile.write(b": keepalive\n\n")
+                        handler.wfile.flush()
+                        idle_ticks = 0
+                time.sleep(poll_interval)
+        except (OSError, HTTPException, ValueError, KeyError, TypeError):
+            pass
+
     def post(self, handler, route, body):
         if not isinstance(body, dict):
             return handler.json_response({"error": "工单请求格式无效"}, 400)
@@ -343,6 +491,26 @@ class OuterCanary:
         endpoint = route.removeprefix(PREFIX)
         if endpoint == "team-options":
             return self.forward(handler, "/api/outer/team-options")
+        if endpoint == "team-stats":
+            try:
+                days = query_value(query, "days")
+                if days is not None and (not matches(r"[0-9]{1,3}", days) or not 1 <= int(days) <= 365):
+                    raise ValueError
+            except ValueError:
+                return handler.json_response({"error": "统计天数须在 1 至 365 之间"}, 400)
+            return self.forward(handler, "/api/outer/team-stats" + (f"?days={days}" if days is not None else ""))
+        if endpoint == "templates":
+            if query:
+                return handler.json_response({"error": "工单模板查询不接受额外参数"}, 400)
+            return self.forward(handler, "/api/outer/templates")
+        if endpoint == "stream":
+            try:
+                ticket_id = query_value(query, "ticket_id")
+            except ValueError:
+                return handler.json_response({"error": "工单实时进度查询参数无效"}, 400)
+            if ticket_id is not None and not matches(TICKET, ticket_id):
+                return handler.json_response({"error": "工单编号无效"}, 400)
+            return self.stream(handler, ticket_id)
         if endpoint == "drafts":
             return self.forward(handler, "/api/outer")
         if endpoint == "tasks" or re.fullmatch(f"tasks/{TICKET}/(?:artifact|draft-preview)", endpoint):

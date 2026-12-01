@@ -1661,7 +1661,7 @@ class GoalEngine:
             raise Problem('该角色未获权执行所请求操作')
         record = dict(sequence=sequence, id=f"{assignment['id']}:{sequence}", role=role,
                       requested_model=model, effort=effort, writable=writable, status='reserved',
-                      runtime=role_runtime(expected, role))
+                      runtime=role_runtime(expected, role), reserved_at=now())
         def apply(task):
             stored = current(task, assignment['id'])
             state = flow(task)
@@ -1684,7 +1684,8 @@ class GoalEngine:
                   'permission_profile','permission_digest','approval_policy','cli_version',
                   'started_ns','ended_ns','usage','usage_source','tools','rerouted_model','error_code',
                   'app_server_error','app_server_retry','auth_recovery','prompt_sha256','candidate_sha256',
-                  'repair_scope','handoff_scope','verification','observations','options','material_refs')
+                  'repair_scope','handoff_scope','verification','observations','options','material_refs',
+                  'sandbox_verifications','sandbox_verify_enabled')
         def apply(task):
             stored = current(task, assignment['id'])
             if not stored or stored['run'] != assignment['run']:
@@ -1718,7 +1719,9 @@ class GoalEngine:
                  evidence_refs=[row['evidence_ref'] for row in rows],
                  correlation_id=state['outer']['correlation_id'])
         if not passed:
-            if profile(state) and self._retry_first_team_review(task, assignment, rows, contract):
+            mandate = (state.get('outer') or {}).get('mandate') or {}
+            if (profile(state) or mandate.get('local_fast_repair') is True) and self._try_local_fast_repair(
+                    task, assignment, rows, contract):
                 return
             self._request_outer_coordination(task,assignment,'已批准的必要验收项尚未全部通过')
             return
@@ -1772,37 +1775,53 @@ class GoalEngine:
                  outcome=state['outcome'],correlation_id=state['outer']['correlation_id'])
 
     @staticmethod
-    def _retry_first_team_review(task, assignment, rows, contract):
+    def _try_local_fast_repair(task, assignment, rows, contract):
+        from superagent.goal_team_repair import classify_local_fast_repair
+
         state = flow(task)
-        criteria = {row['criterion_id']:row for row in contract['criteria']}
-        failed = [row for row in rows if row['status'] != 'PASS' and criteria[row['id']]['required']
-                  and criteria[row['id']]['verification_type'] != 'HUMAN_REVIEW']
-        local = set(task['plan']['steps'][task['step']]['acceptance'])
-        if not failed or any(row['id'] not in local for row in failed):
+        slots = task.get('max_calls')
+        pending = state.get('team_pending_repair')
+        minimum = MIN_REPAIR_ASSIGNMENT_SECONDS if pending else MIN_TEAM_ASSIGNMENT_SECONDS
+        role_ready = not profile(state) or GoalEngine._team_role_slots(state) >= (
+            (1 if 'review_only' in pending else 2) if pending else (5 if team_review_mode(task, 'repair') else 1))
+        verdict = classify_local_fast_repair(
+            task, assignment, rows, contract, repair_limit=REPAIR_LIMIT,
+            review_seconds=GoalEngine._minimum_review_seconds(task), repair_seconds=minimum if profile(state) else 10,
+            dispatch_calls=slots - task.get('calls', 0) if slots is not None else None, role_ready=role_ready,
+        )
+        if not verdict['eligible']:
+            decision(task, 'local_fast_repair_escalated', assignment=assignment['id'],
+                     reason=verdict['reason'], failed=verdict['failed_ids'],
+                     attempt=verdict['attempt'], max_attempts=verdict['max_attempts'])
             return False
-        kinds = {row['status'] for row in failed}
-        phase = {'FAIL':'repair', 'ERROR':'review'}.get(next(iter(kinds))) if len(kinds) == 1 else None
-        if not phase:
-            return False
+        phase = verdict['phase']
         key = f"{assignment['version']}:{assignment['step']}:{phase}"
-        attempts = state.setdefault('team_review_retries', {})
-        if attempts.get(key):
-            return False
-        attempts[key] = True
+        records = state.setdefault('local_fast_repairs', {})
+        entry = records.get(key)
+        if not isinstance(entry, dict):
+            entry = {'count': 1 if (state.get('team_review_retries') or {}).get(key) else 0, 'signatures': []}
+        entry['count'] = verdict['attempt']
+        if verdict['signature'] and verdict['signature'] not in entry['signatures']:
+            entry['signatures'].append(verdict['signature'])
+        records[key] = entry
+        state.setdefault('team_review_retries', {})[key] = True
         if phase == 'repair':
-            failed_paths = {criteria[row['id']]['test_spec'].get('path',
-                            criteria[row['id']]['test_spec'].get('script')) for row in failed}
-            passed_paths = {criteria[row['id']]['test_spec'].get('path',
-                            criteria[row['id']]['test_spec'].get('script')) for row in rows if row['passed']}
-            state['coordination_retention'] = [
-                {'path':path,'sha256':value} for path,value in state['checkpoint']['files'].items()
-                if path in passed_paths - failed_paths
-            ]
+            state['coordination_retention'] = verdict['retained']
+            state['repairs'] += 1
+        else:
+            state['rechecks'] = state.get('rechecks', 0) + 1
         state['stage'] = phase
         task['phase'] = phase
-        decision(task, 'local_review_retry', assignment=assignment['id'], next_phase=phase,
-                 failed=[row['id'] for row in failed], retained=state.get('coordination_retention', []))
+        decision(task, 'local_fast_repair', assignment=assignment['id'], next_phase=phase,
+                 failed=verdict['failed_ids'], failed_paths=verdict['failed_paths'],
+                 attempt=verdict['attempt'], max_attempts=verdict['max_attempts'],
+                 reason=verdict['reason'], signature=verdict['signature'],
+                 retained=verdict['retained'])
         return True
+
+    @staticmethod
+    def _retry_first_team_review(task, assignment, rows, contract):
+        return GoalEngine._try_local_fast_repair(task, assignment, rows, contract)
 
     def _request_outer_coordination(self, task, assignment, reason):
         state = flow(task)

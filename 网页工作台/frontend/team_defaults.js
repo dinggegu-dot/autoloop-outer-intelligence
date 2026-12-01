@@ -363,8 +363,8 @@ export function mountTeamProfileControl(anchor, loadOptions, { initial = null, o
       if (invalid()) throw Error(unavailableMessage);
       return choices();
     },
-    apply(selection) {
-      userEdited = false;
+    apply(selection, { edited = false } = {}) {
+      userEdited = edited;
       apply(selection);
     },
     isDirty: () => Boolean(userEdited || saving || (onSave && localUnsynced)),

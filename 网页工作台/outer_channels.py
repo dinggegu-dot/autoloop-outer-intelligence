@@ -128,6 +128,34 @@ def dispatch(service, source, command, body):
         return service.control(ticket, command, body['revision'], body['request_id'], actor_id=OWNER, source=source,source_thread_id=body.get('thread'))
     raise Problem('未知操作',404)
 
+def clarification_option_cards(question):
+    """将澄清选项规范为结构化卡片（兼容纯字符串与结构化对象），供网页和飞书共用。"""
+    raw = (question or {}).get('options') or []
+    cards = []
+    for index, item in enumerate(raw[:6]):
+        if isinstance(item, dict):
+            label = str(item.get('label') or item.get('title') or item.get('value') or '').strip()
+            desc = str(item.get('description') or item.get('text') or '').strip()
+            recommended = bool(item.get('recommended'))
+            value = str(item.get('value') or label).strip()
+            oid = str(item.get('id') or f'opt-{index + 1}')
+        else:
+            raw_text = str(item or '').strip()
+            if not raw_text:
+                continue
+            recommended = bool(re.search(r'[（(]\s*推荐\s*[）)]|^\s*推荐[：:]', raw_text))
+            cleaned = re.sub(r'[（(]\s*推荐\s*[）)]', '', raw_text).strip()
+            cleaned = re.sub(r'^推荐[：:]\s*', '', cleaned)
+            parts = re.split(r'\s*(?:[：:]|\s-\s|\s—\s)\s*', cleaned, maxsplit=1)
+            label = parts[0].strip() if parts else cleaned
+            desc = parts[1].strip() if len(parts) > 1 else ''
+            value = raw_text
+            oid = f'opt-{index + 1}'
+        if label:
+            cards.append({'id': oid, 'label': label, 'description': desc, 'recommended': recommended, 'value': value})
+    return cards
+
+
 def display(value):
     if value is None or value == [] or value == {}:
         return '无'
@@ -324,7 +352,27 @@ def card(draft):
                 actions.extend((('outer_approve','批准 · 机器验收'), ('outer_approve_signoff','批准 · 人工签收')))
     elif status == 'AWAITING_CLARIFICATION':
         question = draft.get('question') or {}
-        lines.extend([question.get('question_text',''),display(question.get('options') or []),'直接回复这张卡。'])
+        if question.get('question_text'):
+            lines.append(question['question_text'])
+        if question.get('reason'):
+            lines.append('原因：' + str(question['reason']))
+        option_cards = clarification_option_cards(question)
+        needs_web_consent = bool(draft.get('ticket_team'))
+        if option_cards:
+            for index, opt in enumerate(option_cards):
+                badge = '（推荐）' if opt['recommended'] else ''
+                detail = f" — {opt['description']}" if opt['description'] else ''
+                lines.append(f"{index + 1}. {opt['label']}{badge}{detail}")
+                if not needs_web_consent:
+                    btn_label = ('★ ' if opt['recommended'] else '') + opt['label'][:36]
+                    actions.append((f'outer_clarify_{index}', btn_label))
+        if needs_web_consent:
+            lines.append('请在工作台打开原单，选择或填写澄清，并确认模型接收方后提交。')
+        elif option_cards:
+            binding['clarification_options'] = [opt['value'] for opt in option_cards]
+            lines.append('可直接点选上方选项，或直接回复这张卡补充说明。')
+        else:
+            lines.append('直接回复这张卡。')
         binding['question_id'] = question.get('question_id')
     else:
         goal = draft.get('goal_contract') or {}

@@ -180,6 +180,29 @@ def _current(ticket, task, row):
     return current == {**binding, 'ticket_revision': row['locked_revision'] or row['ticket_revision']}
 
 
+def has_locked_delivery(db, task):
+    """汇总统计前核对已签收作品及其锁票回执属于同一工单和版本。"""
+    delivery = task.get('goal_delivery') or {}
+    if (task.get('status') != 'completed' or not _format(delivery.get('assignment'), _CANDIDATE)
+            or not _format(delivery.get('artifact_sha256'), _SHA256)):
+        return False
+    ticket_id = task.get('id')
+    row = db.execute("""SELECT r.*,t.body FROM goal_blind_reviews r JOIN outer_tickets t ON t.id=r.ticket
+                        WHERE r.ticket=? AND r.candidate=? AND r.artifact_sha256=? AND r.locked_event IS NOT NULL
+                        ORDER BY r.rowid DESC LIMIT 1""",
+                     (ticket_id, delivery['assignment'], delivery['artifact_sha256'])).fetchone()
+    if not row:
+        return False
+    try:
+        ticket = json.loads(row['body'])
+        if not _current(ticket, task, row):
+            return False
+        _verify_locked_event(db, ticket, row, json.loads(row['public']))
+    except (Problem, ValueError, TypeError, KeyError, AttributeError):
+        return False
+    return True
+
+
 class BlindReviewLedger:
     """受信服务的入口。路由须传入已认证的本人身份。"""
     def __init__(self, workbench):

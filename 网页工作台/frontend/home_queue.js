@@ -1,6 +1,7 @@
 // 正式工作台首页队列、摘要条、筛选与同壳团队工单舞台控制器。
 
 import { ENTRY_CONFIG } from './entry_config.js';
+import { createOuterStreamClient, outerSnapshotKey } from './sse_client.js';
 import { ordinaryHomeList, projectFormalOrdinaryDecisions } from './ticket_projection.js';
 
 export { ordinaryHomeList, projectFormalOrdinaryDecisions };
@@ -71,6 +72,7 @@ export function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary
   const {
     stageRoot,
     openNewTicket,
+    onCloneTicket = null,
     canaryRequest,
     onSearchChange,
     clearOrdinaryFocus,
@@ -212,6 +214,7 @@ export function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary
     if (taskView.hidden) navigateView('tasks');
     taskView.dataset.deskMode = 'stage';
     stageRoot.hidden = false;
+    syncHomeStream();
     syncNavState(true, label);
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
@@ -222,6 +225,7 @@ export function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary
     stageApi?.deactivate?.();
     delete taskView.dataset.deskMode;
     stageRoot.hidden = true;
+    syncHomeStream();
     syncNavState(false);
     const returnTarget = stageReturnFocus;
     stageReturnFocus = null;
@@ -248,6 +252,7 @@ export function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary
             inlineShell: true,
             onReturnHome: ({ fromRoute } = {}) => leaveStage({ fromRoute }),
             onNewTicket: openNewTicket,
+            onCloneTicket,
             viewChanged: () => {
               if (!stageBooting && !inStage()) enterStage('团队工单簿');
             },
@@ -441,8 +446,8 @@ export function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary
     return element;
   };
   const setText = (element, text) => { if (element && element.textContent !== text) element.textContent = text; };
-  const read = () => fetchImpl(draftsEndpoint, { cache: 'no-store', credentials: 'same-origin' });
-  let inFlight = false, queueKey, decisionKey, sessionPrimed = false;
+  const read = signal => fetchImpl(draftsEndpoint, { cache: 'no-store', credentials: 'same-origin', signal });
+  let homeRead = null, queueKey, decisionKey, sessionPrimed = false;
   let ordinaryRows = [], codexRows = [], codexError = '';
 
   const matchesSearch = row => !searchQuery || (String(row.title || row.name || '') + ' ' + String(row.id || '')).toLowerCase().includes(searchQuery);
@@ -660,36 +665,52 @@ export function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary
   }
 
   async function refresh() {
-    if (inFlight || document.hidden || (taskView.hidden && approvalView.hidden) || inStage()) return;
-    inFlight = true;
+    if (homeRead || !homeVisible()) return;
+    const controller = new AbortController();
+    const current = () => homeRead === controller && homeVisible();
+    homeRead = controller;
+    homeStreamPending = false;
     retry.setAttribute('aria-disabled', 'true');
     try {
       if (!sessionPrimed) {
         await renewSession();
+        if (!current()) return;
         sessionPrimed = true;
       }
-      let response = await read();
+      let response = await read(controller.signal);
+      if (!current()) return;
       if (response.status === 403) {
         await renewSession();
-        response = await read();
+        if (!current()) return;
+        response = await read(controller.signal);
+        if (!current()) return;
       }
-      if (response.status === 404) { canaryConfirmedEnabled = false; lastDraftsData = null; return draw(null); }
+      if (response.status === 404) { homeRefreshHealthy = true; canaryConfirmedEnabled = false; lastDraftsData = null; return draw(null); }
       if (!response.ok) throw Error('无法读取团队工单');
       const data = await response.json();
-      if (data.enabled === false) { canaryConfirmedEnabled = false; lastDraftsData = null; return draw(null); }
+      if (!current()) return;
+      if (data.enabled === false) { homeRefreshHealthy = true; canaryConfirmedEnabled = false; lastDraftsData = null; return draw(null); }
       if (data.enabled !== true || !Array.isArray(data.drafts)) throw Error('团队工单记录不可用');
-      if (!data.drafts.length && data.goal_team_enabled !== true) { canaryConfirmedEnabled = false; lastDraftsData = null; return draw(null); }
+      if (!data.drafts.length && data.goal_team_enabled !== true) { homeRefreshHealthy = true; canaryConfirmedEnabled = false; lastDraftsData = null; return draw(null); }
       canaryConfirmedEnabled = true;
-      lastDraftsData = data;
       if (!projection) {
         await loadGoalTeamModule();
       }
-      applyDraftsPayload(data);
+      if (current()) {
+        homeRefreshHealthy = true;
+        applyDraftsPayload(data);
+      }
     } catch {
-      draw(null, [], {}, '团队工单待办暂无法核对。连接恢复后会自动更新，也可以重试。');
+      if (current()) {
+        homeRefreshHealthy = false;
+        draw(null, [], {}, '团队工单待办暂无法核对。连接恢复后会自动更新，也可以重试。');
+      }
     } finally {
-      retry.removeAttribute('aria-disabled');
-      inFlight = false;
+      if (homeRead === controller) {
+        retry.removeAttribute('aria-disabled');
+        homeRead = null;
+        if (homeStreamPending) refresh();
+      }
     }
   }
 
@@ -703,24 +724,85 @@ export function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary
         syncNavState(false);
       }
     }
+    syncHomeStream();
     refresh();
   });
   for (const view of [taskView, approvalView]) observer.observe(view, { attributeFilter: ['hidden'] });
-  window.addEventListener('hashchange', () => {
+  const handleHash = () => {
     if (location.hash && location.hash !== '#tasks' && !TICKET_ANCHOR_HASHES.has(location.hash.slice(1))) {
       cancelPendingNavigation();
       stageApi?.deactivate?.();
     }
-  });
+    syncHomeStream();
+  };
+  window.addEventListener('hashchange', handleHash);
   retry.addEventListener('click', refresh);
-  document.getElementById('refresh')?.addEventListener('click', () => {
+  const pageRefresh = document.getElementById('refresh');
+  const handleRefresh = () => {
     if (inStage()) stageApi?.refresh();
     else refresh();
+  };
+  pageRefresh?.addEventListener('click', handleRefresh);
+  let homeStream = null;
+  let homeStreamActive = false;
+  let homeStreamReady = false, homeStreamKey = '', homeStreamPending = false, homeRefreshHealthy = false, pageSuspended = false;
+  function homeVisible() {
+    return root.isConnected !== false && !document.hidden && !pageSuspended &&
+      !(taskView.hidden && approvalView.hidden) && !inStage();
+  }
+  function syncHomeStream() {
+    if (homeVisible()) {
+      if (homeStreamActive) return;
+      homeStreamActive = true;
+      homeStream.start('');
+    } else {
+      homeRead?.abort();
+      homeRead = null;
+      retry.removeAttribute('aria-disabled');
+      if (!homeStreamActive) return;
+      homeStream.stop();
+      homeStreamActive = false;
+      homeStreamReady = false;
+      homeStreamKey = '';
+      homeStreamPending = false;
+    }
+  }
+  homeStream = createOuterStreamClient({
+    baseEndpoint: config.streamEndpoint || '/api/outer-canary/stream',
+    onSnapshot: data => {
+      if (!homeStreamActive || !homeVisible() || data?.enabled !== true || !Array.isArray(data.drafts)) return;
+      const key = outerSnapshotKey(data);
+      if (homeStreamReady && key === homeStreamKey) return;
+      homeStreamReady = true;
+      homeStreamKey = key;
+      homeStreamPending = true;
+      refresh();
+    },
+    onStateChange: ({ connected }) => {
+      if (!connected) homeStreamReady = false;
+    },
   });
-  document.addEventListener('visibilitychange', refresh);
-  window.addEventListener('pageshow', refresh);
-  window.addEventListener('online', refresh);
-  setInterval(refresh, 10000);
+  const handleOnline = () => { syncHomeStream(); refresh(); };
+  const handlePageShow = () => { pageSuspended = false; handleOnline(); };
+  const handlePageHide = () => { pageSuspended = true; syncHomeStream(); };
+  document.addEventListener('visibilitychange', handleOnline);
+  window.addEventListener('pageshow', handlePageShow);
+  window.addEventListener('pagehide', handlePageHide);
+  window.addEventListener('online', handleOnline);
+  const timer = setInterval(() => {
+    syncHomeStream();
+    if (root.isConnected === false) {
+      clearInterval(timer);
+      observer.disconnect?.();
+      document.removeEventListener?.('visibilitychange', handleOnline);
+      window.removeEventListener?.('pageshow', handlePageShow);
+      window.removeEventListener?.('pagehide', handlePageHide);
+      window.removeEventListener?.('online', handleOnline);
+      window.removeEventListener?.('hashchange', handleHash);
+      pageRefresh?.removeEventListener?.('click', handleRefresh);
+    } else if (!homeStreamReady || !homeRefreshHealthy || homeStreamPending) refresh();
+  }, 10000);
+  syncHomeStream();
   document.querySelector('.nav-item[data-view="tasks"] .nav-count')?.setAttribute('hidden', '');
   decisions.hidden = false;
 

@@ -55,7 +55,7 @@ class TeamProfileTest(TestCase):
                 'superagent.goal_antigravity.available_models',
                 return_value={'gemini-4-hydrogen': {'high': 'gemini-4-hydrogen-high'}}):
             frozen = profiles.new_team_profile({'advisor':choice, 'implementer':choice})
-        self.assertEqual(frozen['version'], profiles.CATALOGUE_VERSION)
+        self.assertEqual(frozen['version'], profiles.SANDBOX_VERIFICATION_VERSION)
         self.assertTrue(profiles.supported(frozen))
         self.assertTrue(profiles.uses_antigravity(frozen))
         self.assertEqual(profiles.role_runtime(frozen, 'lead'), 'codex-app-server')
@@ -67,6 +67,18 @@ class TeamProfileTest(TestCase):
             historical = profiles._selected_profile({'advisor': choice}, profiles.V4_AGENTS)
             self.assertEqual(historical['version'], profiles.MIXED_VERSION)
             self.assertTrue(profiles.supported(historical))
+
+        historical = dict(frozen, version=profiles.CATALOGUE_VERSION)
+        self.assertTrue(profiles.supported(historical))
+        adapter = Mock()
+        with patch.dict(profiles.ROLE_ADAPTERS, {profiles.ANTIGRAVITY:adapter}):
+            profiles.invoke_role(historical, 'implementer', sandbox='workspace-write')
+            self.assertFalse(adapter.call_args.kwargs['sandbox_verify'])
+            profiles.invoke_role(frozen, 'implementer', sandbox='workspace-write')
+            self.assertTrue(adapter.call_args.kwargs['sandbox_verify'])
+            for profile, role in ((historical, 'implementer'), (frozen, 'advisor')):
+                with self.subTest(role=role), self.assertRaises(ValueError):
+                    profiles.invoke_role(profile, role, sandbox='read-only', sandbox_verify=True)
 
     def test_ultra_directory_only_enables_modes_offered_to_account(self):
         from superagent.goal_antigravity import _model_aliases

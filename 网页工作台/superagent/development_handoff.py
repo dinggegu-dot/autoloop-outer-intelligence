@@ -225,7 +225,7 @@ def prepare_handoff(store, ticket, *, mandate, digest, repo, base, branch, head,
                 match_changes(artifact_match,pr_changes(prior_pr))
                 artifact_match['pr_changes_checked'] = True
             authorized = authorize_release(store,ticket,mandate=mandate,digest=digest,repo=repo,
-                                           number=previous['number'],head=head,mode=mode,artifact_match=artifact_match)
+                                           number=previous['number'],head=head,mode=mode,artifact_match=artifact_match,branch=branch)
             return {'repo':repo,'number':previous['number'],'head':head,'base':base,'mode':mode,'ticket':ticket,
                     'branch':branch,'authorization':authorized['authorization']['id']}
     if branch_head() != head:
@@ -259,6 +259,6 @@ def prepare_handoff(store, ticket, *, mandate, digest, repo, base, branch, head,
     if exact_match != artifact_match:
         raise Problem('实际 PR 的额外变更与建单前清单不一致，未派发',409)
     authorized = authorize_release(store,ticket,mandate=mandate,digest=digest,repo=repo,number=number,head=head,mode=mode,
-                                   artifact_match=artifact_match)
+                                   artifact_match=artifact_match,branch=branch)
     return {'repo':repo,'number':number,'head':head,'base':base,'mode':mode,'ticket':ticket,'branch':branch,
             'authorization':authorized['authorization']['id']}

@@ -21,6 +21,7 @@ export function mountFormalWorkbench(host, config = ENTRY_CONFIG) {
   });
   const canaryRequest = (path, body) => api.request(path, body);
 
+  let intake = null;
   const homeQueue = mountFormalGoalQueue(
     document.getElementById('formal-home-decisions'),
     document.getElementById('formal-goal-home'),
@@ -29,6 +30,7 @@ export function mountFormalWorkbench(host, config = ENTRY_CONFIG) {
     {
       stageRoot: document.getElementById('formal-goal-stage'),
       openNewTicket: () => host.showModal('#task-dialog'),
+      onCloneTicket: cfg => intake?.openWithClone?.(cfg),
       canaryRequest,
       onSearchChange: () => { if (host.hasState()) host.render(); },
       clearOrdinaryFocus: () => {
@@ -42,7 +44,7 @@ export function mountFormalWorkbench(host, config = ENTRY_CONFIG) {
     },
   );
 
-  const intake = mountFormalIntake({
+  intake = mountFormalIntake({
     form: host.form,
     canaryRequest,
     homeQueue,
