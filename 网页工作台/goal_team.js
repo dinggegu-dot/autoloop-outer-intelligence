@@ -491,11 +491,12 @@ export function mountTeamProfileControl(anchor, loadOptions, {initial=null, onSa
         const options=await loadOptions();
         loadedOptions=options;
         loadState='loaded';
+        const keepLocal = Boolean(userEdited || saving || (onSave && localUnsynced));
         const preserved=pending;
         const serverAuthoritative = options.saved_defaults_configured === true || options.saved_defaults != null;
-        const nextSelection = userEdited ? preserved : (serverAuthoritative ? (options.saved_defaults ?? null) : preserved);
-        if (serverAuthoritative) localUnsynced=false;
-        else if (!userEdited) localUnsynced=Boolean(nextSelection);
+        const nextSelection = keepLocal ? preserved : (serverAuthoritative ? (options.saved_defaults ?? null) : preserved);
+        if (serverAuthoritative && !keepLocal) localUnsynced=false;
+        else if (!serverAuthoritative && !keepLocal) localUnsynced=Boolean(nextSelection);
         buildFields(options);
         apply(nextSelection);
         reset.hidden=false;
@@ -573,7 +574,7 @@ export function mountTeamProfileControl(anchor, loadOptions, {initial=null, onSa
       userEdited=false;
       apply(selection);
     },
-    isDirty:()=>userEdited,
+    isDirty:()=>Boolean(userEdited || saving || (onSave && localUnsynced)),
     load,
     reload,
     options:()=>loadedOptions,

@@ -307,6 +307,7 @@ import research_library""")
           pendingTeamDraft = currentTeamDraft();
         }
         const postEditVersion = formEditVersion;
+        const postDialogGen = dialogOpenGen;
         const result = await canaryRequest('/api/tasks', body);
         if (mySubmitGen !== submitGeneration) return;
         const hasTicket = typeof result.ticket_id === 'string' && result.ticket_id.length > 0;
@@ -314,12 +315,26 @@ import research_library""")
         if (!hasTicket && !hasEvent) {
           throw Error('登记回执缺少工单或事件编号，已保留原草稿与请求编号，请重试或刷新核对。');
         }
+        const staleModalOrDraft = formEditVersion !== postEditVersion || dialogOpenGen !== postDialogGen;
+        const showStaleReceipt = (prefix) => {
+          const target = new URL('/workbench', location.origin);
+          if (result.ticket_id) target.searchParams.set('goal', result.ticket_id);
+          else target.searchParams.set('outer_event', result.event_id);
+          const ref = result.ticket_id || result.event_id || '';
+          const link = document.createElement('a');
+          link.href = target.href;
+          link.textContent = '查看工单（' + ref + '）';
+          intakeStatus.replaceChildren(document.createTextNode(prefix), link);
+        };
         if (synthetic) {
+          if (staleModalOrDraft) {
+            showStaleReceipt('合成试单已登记，当前弹窗与草稿已保留：');
+            return;
+          }
           if (!pendingTeamSubmit) node('#task-dialog').close();
           if (homeQueue?.openTeamResult) {
-            const navEditVersion = formEditVersion;
             await homeQueue.openTeamResult(result, {
-              shouldAbort: () => Boolean(node('#task-dialog')?.open || formEditVersion !== navEditVersion),
+              shouldAbort: () => Boolean(node('#task-dialog')?.open || formEditVersion !== postEditVersion || dialogOpenGen !== postDialogGen),
             });
           } else {
             const target = new URL('/workbench', location.origin);
@@ -334,9 +349,9 @@ import research_library""")
           pendingTeamSubmit = null;
           pendingTeamDraft = null;
         }
-        if (formEditVersion !== postEditVersion) {
+        if (staleModalOrDraft) {
           syncPendingSubmitUI();
-          intakeStatus.textContent = '上一条工单已登记（' + (result.ticket_id || result.event_id) + '），您正在编辑的新草稿已保留。';
+          showStaleReceipt('上一条工单已登记，当前弹窗与草稿已保留：');
           return;
         }
         useSystemDefaultFallback = false;
@@ -346,9 +361,8 @@ import research_library""")
         form.reset();
         syncTeamMode();
         if (homeQueue?.openTeamResult) {
-          const navEditVersion = formEditVersion;
           await homeQueue.openTeamResult(result, {
-            shouldAbort: () => Boolean(node('#task-dialog')?.open || formEditVersion !== navEditVersion),
+            shouldAbort: () => Boolean(node('#task-dialog')?.open || formEditVersion !== postEditVersion || dialogOpenGen !== postDialogGen),
           });
         } else {
           const target = new URL('/workbench', location.origin);
@@ -404,7 +418,7 @@ import research_library""")
   let savedTeamRoles=null, savedTeamVersion=null, editorTeamVersion=null, pendingConflictVersion=null, pendingConflictSummary='', teamProfile, defaultTeamControl=null, summarizeTeamFn=null, teamCatalogue=null;
   let teamDefaultsState=node('#outer-team-profile-anchor') ? 'loading' : 'ready';
   let useSystemDefaultFallback=false;
-  let ensureTeamDefaultsReady=null, formEditVersion=0, submitGeneration=0, pendingTeamSubmit=null, pendingTeamDraft=null;
+  let ensureTeamDefaultsReady=null, formEditVersion=0, dialogOpenGen=0, submitGeneration=0, pendingTeamSubmit=null, pendingTeamDraft=null;
   const syncPendingSubmitUI=()=>{
     if (newRequestBtn) newRequestBtn.hidden = !pendingTeamSubmit || working;
     for (const id of ['#outer-canary-submit', '#outer-team-canary-submit']) {
@@ -433,7 +447,13 @@ import research_library""")
     pendingTeamSubmit=null;
     pendingTeamDraft=null;
     requestId=null;
+    if (teamDefaultsState==='ready' && useSystemDefaultFallback) {
+      useSystemDefaultFallback=false;
+      if (useSystemDefaultInput) useSystemDefaultInput.checked=false;
+      if (teamConsent) teamConsent.checked=false;
+    }
     syncPendingSubmitUI();
+    syncConsentRecipient?.();
     if (clearStatus) intakeStatus.textContent='';
   };
   const clearPendingIfDraftChanged=()=>{
@@ -702,8 +722,10 @@ import research_library""")
             const nextDefaults=serverDefaults ?? null;
             savedTeamRoles=nextDefaults;
             try {
-              if (nextDefaults) localStorage.setItem(teamProfileKey,JSON.stringify(nextDefaults));
-              else localStorage.removeItem(teamProfileKey);
+              if (mode === 'save' || !defaultTeamControl?.isDirty()) {
+                if (nextDefaults) localStorage.setItem(teamProfileKey,JSON.stringify(nextDefaults));
+                else localStorage.removeItem(teamProfileKey);
+              }
             } catch {}
             if ((mode === 'save' || mode === 'conflict') && !pendingTeamSubmit && !teamProfile.isDirty()) {
               teamProfile.apply(nextDefaults);
@@ -832,6 +854,7 @@ import research_library""")
     if (dialogNode && typeof MutationObserver !== 'undefined') {
       new MutationObserver(()=>{
         if (!dialogNode.open) return;
+        dialogOpenGen+=1;
         homeQueue?.cancelPendingNavigation?.();
         syncPendingSubmitUI();
         if (pendingTeamSubmit) {

@@ -1630,3 +1630,60 @@ test('内嵌工单提交补充后在回执前返回并重开输入新草稿，�
  assert.equal(saved.text,'重新打开后输入的新补充内容');
  assert.equal(saved.requests,undefined);
 });
+
+test('默认小队迁移保存进行中收到另一窗口的新版重载时，保留待迁移本地配置与编辑态不被静默覆盖',async t=>{
+ const {mountTeamProfileControl}=await import('./goal_team.js');
+ const previous={document:globalThis.document,Option:globalThis.Option,Event:globalThis.Event};
+ t.after(()=>Object.assign(globalThis,previous));
+ const listeners=new WeakMap();
+ const origAdd=GoalElement.prototype.addEventListener;
+ t.after(()=>{GoalElement.prototype.addEventListener=origAdd;});
+ GoalElement.prototype.addEventListener=function(type,fn){
+  const list=listeners.get(this) || [];
+  list.push([type,fn]);
+  listeners.set(this,list);
+ };
+ class SelectElement extends GoalElement {
+  constructor(tag){super(tag); this.options=[];}
+  replaceChildren(...children){super.replaceChildren(...children); this.options=children.filter(c=>c.tag==='option'); if(this.options.length && !this.options.some(o=>o.value===this.value)) this.value=this.options[0].value;}
+ }
+ globalThis.document={createElement:tag=>tag==='select'?new SelectElement(tag):new GoalElement(tag)};
+ globalThis.Option=class extends GoalElement {constructor(text,value){super('option'); this.textContent=text; this.value=value;}};
+ globalThis.Event=class {constructor(type){this.type=type;}};
+ const base={
+  roles:{implementer:'执行者'},
+  role_descriptions:{implementer:'编码实现'},
+  efforts:{high:'高',max:'最高'},
+  defaults:{runtime:'codex-app-server',roles:{implementer:'gpt-6.2-sol'},efforts:{implementer:'high'}},
+  agents:{'codex-app-server':{label:'Codex',roles:['implementer'],models:{'gpt-6.2-sol':'GPT-6.2 Sol','gpt-6.2-astra':'GPT-6.2 Astra'},efforts:['high','max']}},
+ };
+ const legacyLocal={implementer:{runtime:'codex-app-server',model:'gpt-6.2-astra',effort:'max'}};
+ let serverConfigured=false;
+ let serverSaved=null;
+ let rejectSave;
+ let panelNode=null;
+ const ctrl=mountTeamProfileControl(
+  {after(node){panelNode=node;}},
+  async()=>({...base,saved_defaults:serverSaved,saved_defaults_configured:serverConfigured}),
+  {
+   initial:legacyLocal,
+   onSave:()=>new Promise((_,reject)=>{rejectSave=reject;}),
+  },
+ );
+ await ctrl.load({force:true});
+ assert.deepEqual(ctrl.choices(),legacyLocal);
+ assert.equal(ctrl.isDirty(),true,'unmigrated local config must be treated as dirty until saved');
+ const saveBtn=panelNode.querySelector('.team-profile-save');
+ const savePending=(listeners.get(saveBtn) || []).find(([type])=>type==='click')[1]();
+ // 另一窗口抢先保存了服务端默认（清空为系统默认），同时本页触发目录 reload
+ serverConfigured=true;
+ serverSaved=null;
+ await ctrl.reload();
+ assert.deepEqual(ctrl.choices(),legacyLocal,'in-flight save reload must keep migrating local config');
+ assert.equal(ctrl.isDirty(),true);
+ // 收到 409 冲突报错后仍保留待迁移配置，不回退到服务端配置
+ rejectSave(Error('409 冲突'));
+ await savePending;
+ assert.deepEqual(ctrl.choices(),legacyLocal);
+ assert.equal(panelNode.querySelector('.team-profile-badge').textContent,'仅本机旧配置 · 点保存同步到服务端');
+});

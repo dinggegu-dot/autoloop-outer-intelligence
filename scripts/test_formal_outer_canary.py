@@ -838,6 +838,13 @@ fn(v5, 5, { mode: 'conflict', authoritative: true });
 assert.equal(ctx.savedTeamVersion, 5);
 assert.deepEqual(ctx.savedTeamRoles, v5);
 assert.equal(appliedHistory.length, beforeApplyCount, 'closed modal with dirty per-ticket teamProfile must NOT be overwritten on 409 conflict');
+
+// 6) 默认小队处于待迁移或保存中（defaultTeamControl.isDirty()===true）时，GET/409 不得改写本机 localStorage 待迁移缓存
+const legacyLocal = { implementer: { runtime: 'codex-cli', model: 'gpt-6.2-astra' } };
+storage.set('autoloop.team.test', JSON.stringify(legacyLocal));
+ctx.defaultTeamControl = { isDirty: () => true };
+fn(v5, 6, { mode: 'get', authoritative: true, source: 'teamProfile' });
+assert.deepEqual(JSON.parse(storage.get('autoloop.team.test')), legacyLocal, 'in-flight/unsynced migration must preserve localStorage cache');
 console.log('DELAYED_SAVE_RACE_OK');
 """
         import subprocess
@@ -1236,7 +1243,10 @@ console.log('DEGRADED_WORKBENCH_OK');
         self.assertIn("if (navTeamCount) navTeamCount.hidden = true;", hq_src)
         self.assertIn("打开独立团队工单簿", hq_src)
         self.assertIn("查看上一张已登记工单", hq_src)
-        self.assertIn("shouldAbort: () => Boolean(node('#task-dialog')?.open || formEditVersion !== navEditVersion)", script)
+        self.assertIn("const postDialogGen = dialogOpenGen;", script)
+        self.assertIn("const staleModalOrDraft = formEditVersion !== postEditVersion || dialogOpenGen !== postDialogGen;", script)
+        self.assertIn("if (teamDefaultsState==='ready' && useSystemDefaultFallback)", script)
+        self.assertIn("shouldAbort: () => Boolean(node('#task-dialog')?.open || formEditVersion !== postEditVersion || dialogOpenGen !== postDialogGen)", script)
         # 实测：openTeamResult 等待 ensureStage 期间若用户重新打开新建弹窗并编辑新草稿，随后模块加载失败时绝不调用 location.assign，改为留在当前页并展示上一张工单链接
         otr_start = hq_src.index("  async function openTeamResult(result, {shouldAbort} = {}) {")
         otr_end = hq_src.index("  function showList(name) {", otr_start)
