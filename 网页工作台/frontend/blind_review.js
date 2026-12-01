@@ -1,41 +1,9 @@
-// 盲评保密判定与评阅面板模块：被完整团队工单视图与降级只读视图共同引用，防止锁票前泄露。
+// 完整工单使用的盲评面板。
 
 import { copy, details, el, time } from './dom_helpers.js';
+import { deliveriesOf, sameBlindCandidate } from './blind_visibility.js';
 
-export const blindOutcomes = { win: '团队胜', tie: '相当', loss: '团队负', unrated: '未评' };
-
-export const deliveriesOf = row => row?.execution?.goal_execution?.artifact_reviews || [];
-
-export const sameBlindCandidate = (review, candidate) => Boolean(
-  review && candidate &&
-  review.candidate === candidate.assignment &&
-  review.artifact_sha256 === candidate.artifact_sha256
-);
-
-export const blindRequired = (row, candidate) => sameBlindCandidate(row?.blind_review, candidate) ||
-  Boolean(row?.acceptance_contract?.criteria?.some(item => item.required && item.verifier_id === 'blind-projection'));
-
-export const degradedBlindRequired = (row, candidate) => blindRequired(row, candidate) ||
-  Boolean(row?.blind_review) || Boolean(row?.blind_status);
-
-export const currentBlindStatus = (row, candidate) => row?.execution
-  ? sameBlindCandidate(row.blind_review, candidate) && row.blind_review.current !== false && row.blind_review.status
-  : row?.blind_status;
-
-export const blindLocked = (row, candidate) => currentBlindStatus(row, candidate) === 'locked';
-
-export const canReadInnerRepairs = row => {
-  const candidate = deliveriesOf(row).at(-1);
-  return !blindRequired(row, candidate) || blindLocked(row, candidate) || row?.execution?.status === 'completed';
-};
-
-export const isProtectedBlindCandidate = (row, candidate) => {
-  if (!degradedBlindRequired(row, candidate)) return false;
-  if (row?.execution?.status === 'completed') return false;
-  return !blindLocked(row, candidate);
-};
-
-export const canReadPriorDeliveries = row => !degradedBlindRequired(row, null) || row?.execution?.status === 'completed';
+const blindOutcomes = { win: '团队胜', tie: '相当', loss: '团队负', unrated: '未评' };
 
 export function lockedBlindResult(review, parent) {
   const actor = review.lock?.operator_kind === 'acceptance_test' ? '测试操作员' : '本人';

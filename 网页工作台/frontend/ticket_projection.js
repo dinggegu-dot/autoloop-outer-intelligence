@@ -1,6 +1,6 @@
 // 团队工单与普通工单状态投影、队列排序、阶段映射与审稿记录提取。
 
-import { blindRequired, canReadInnerRepairs, currentBlindStatus, deliveriesOf } from './blind_review.js';
+import { blindRequired, canReadInnerRepairs, currentBlindStatus, deliveriesOf } from './blind_visibility.js';
 import { el } from './dom_helpers.js';
 
 export const queues = {

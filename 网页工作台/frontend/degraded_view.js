@@ -1,6 +1,6 @@
 // 团队工单独立只读降级视图：完整脚本加载失败时保障查单、收件回执与交付核对，并严格遵守盲评锁票前保密边界。
 
-import { canReadPriorDeliveries, isProtectedBlindCandidate } from './blind_review.js';
+import { canReadPriorDeliveries, isProtectedBlindCandidate } from './blind_visibility.js';
 import { outerCommandUrl } from './config.js';
 
 export async function renderDegradedGoalView(outer, {

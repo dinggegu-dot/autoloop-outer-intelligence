@@ -6,10 +6,9 @@ import {
   canReadInnerRepairs,
   currentBlindStatus,
   deliveriesOf,
-  displayBlindHistory,
-  displayBlindReview,
   sameBlindCandidate,
-} from './blind_review.js';
+} from './blind_visibility.js';
+import { displayBlindHistory, displayBlindReview } from './blind_review.js';
 import { copy, details, el, renderValue, textList, time } from './dom_helpers.js';
 import {
   downloadFile,

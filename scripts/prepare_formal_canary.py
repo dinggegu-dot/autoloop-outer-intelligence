@@ -266,31 +266,65 @@ def patch_formal_tasks(source, default_roles):
     tasks = replace_once(
         tasks,
         "  start();\n})();",
-        """  if (node('#outer-goal-team')) {
-    try {
-      const { mountFormalWorkbench } = await import('./outer-canary/frontend/formal_bridge.js');
-      formal = mountFormalWorkbench({
-        form,
-        renewSession: session,
-        getCsrf: () => csrf,
-        setCsrf: value => { csrf = value; },
-        getWorking: () => working,
-        setWorking: value => { working = value; },
-        getRequestId: () => requestId,
-        setRequestId: value => { requestId = value; },
-        hasState: () => Boolean(state),
-        render: () => render(),
-        openSection,
-        clearTaskFocus,
-        getLinkedTask: () => linkedTask,
-        showModal,
-        navigate,
-      });
-      homeQueue = formal?.homeQueue || null;
-      formal?.start();
-    } catch {}
+        """  const teamMode = node('#outer-goal-team');
+  const requestedRoute = new URL(location.href);
+  if (requestedRoute.searchParams.get('new') === 'plain') {
+    requestedRoute.searchParams.delete('new');
+    history.replaceState(history.state, '', requestedRoute);
+    if (teamMode) teamMode.checked = false;
+    showModal('#task-dialog');
   }
   start();
+  if (!teamMode) return;
+
+  try {
+    const { mountFormalWorkbench } = await import('./outer-canary/frontend/formal_bridge.js');
+    formal = mountFormalWorkbench({
+      form,
+      renewSession: session,
+      getCsrf: () => csrf,
+      setCsrf: value => { csrf = value; },
+      getWorking: () => working,
+      setWorking: value => { working = value; },
+      getRequestId: () => requestId,
+      setRequestId: value => { requestId = value; },
+      hasState: () => Boolean(state),
+      render: () => render(),
+      openSection,
+      clearTaskFocus,
+      getLinkedTask: () => linkedTask,
+      showModal,
+      navigate,
+    });
+    if (formal) {
+      homeQueue = formal.homeQueue;
+      formal.start();
+      if (state) render();
+      return;
+    }
+  } catch {
+    formal = null;
+    homeQueue = null;
+  }
+  // 桥接模块未能启动时，普通工单仍在线。已切换页面的用户留在当前页。
+  const params = requestedRoute.searchParams;
+  const deskRoute = !requestedRoute.hash || requestedRoute.hash === '#tasks';
+  const isTeamRoute = params.has('goal') || params.has('outer_event') || params.has('station') || params.get('ledger') === '1';
+  if (deskRoute && isTeamRoute && location.href === requestedRoute.href) {
+    const target = new URL('/workbench', requestedRoute);
+    for (const key of ['goal', 'outer_event', 'goal_panel', 'station', 'ledger']) {
+      if (params.has(key)) target.searchParams.set(key, params.get(key));
+    }
+    location.assign(target);
+    return;
+  }
+  const message = document.createElement('p');
+  message.setAttribute('role', 'status');
+  const ledger = document.createElement('a');
+  ledger.href = '/workbench';
+  ledger.textContent = '打开独立团队工单簿';
+  message.append('团队工单界面暂不可用。', ledger);
+  node('#live-tasks')?.before(message);
 })();""",
     )
     return tasks

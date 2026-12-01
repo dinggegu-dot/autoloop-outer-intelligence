@@ -278,7 +278,7 @@ class Handler(BaseHTTPRequestHandler):
                      'world.css','odyssey.css','kingdoms.js','globe.js','kingdom_relief.js','travel_art.js',
                      'vendor/three.module.js','vendor/three.core.js','task_presentation.js','journey.js',
                      'frontend/config.js','frontend/entry_config.js','frontend/api.js','frontend/dom_helpers.js',
-                     'frontend/blind_review.js','frontend/degraded_view.js','frontend/ticket_projection.js',
+                     'frontend/blind_review.js','frontend/blind_visibility.js','frontend/degraded_view.js','frontend/ticket_projection.js',
                      'frontend/team_defaults.js','frontend/draft_preview.js','frontend/ticket_sections.js',
                      'frontend/ticket_detail.js','frontend/home_queue.js','frontend/formal_dom.js',
                      'frontend/formal_intake.js','frontend/formal_bridge.js'):

@@ -49,7 +49,7 @@ def resolve_server(match):
                           '/outer-ui/task_presentation.js':'outer-ui/task_presentation.js',
                           '/outer-ui/goal_team.js':'outer-ui/goal_team.js',
                           '/outer-ui/goal_team.css':'outer-ui/goal_team.css'})
-            for mod in ('config.js','entry_config.js','api.js','dom_helpers.js','blind_review.js',
+            for mod in ('config.js','entry_config.js','api.js','dom_helpers.js','blind_review.js','blind_visibility.js',
                         'degraded_view.js','ticket_projection.js','team_defaults.js','draft_preview.js',
                         'ticket_sections.js','ticket_detail.js','home_queue.js','formal_dom.js',
                         'formal_intake.js','formal_bridge.js'):

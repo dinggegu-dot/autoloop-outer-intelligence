@@ -53,6 +53,7 @@ FRONTEND_MODULES = (
     "api.js",
     "dom_helpers.js",
     "blind_review.js",
+    "blind_visibility.js",
     "degraded_view.js",
     "ticket_projection.js",
     "team_defaults.js",

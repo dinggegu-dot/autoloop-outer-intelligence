@@ -389,6 +389,77 @@ class FormalOuterCanaryTests(unittest.TestCase):
                 chk = subprocess.run(["node", "--check", str(js_file)], capture_output=True, text=True, check=False)
                 self.assertEqual(chk.returncode, 0, f"{js_file}: {chk.stderr}")
 
+            probe = r"""
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+
+const generated = fs.readFileSync(process.argv[1], 'utf8');
+const marker = "  const teamMode = node('#outer-goal-team');";
+assert.notEqual(generated.indexOf(marker), -1);
+const boot = generated.slice(generated.indexOf(marker), generated.lastIndexOf('})();'))
+  .replace("import('./outer-canary/frontend/formal_bridge.js')", 'loadBridge()');
+const origin = 'http://127.0.0.1:8765';
+async function run(path, navigateDuringLoad) {
+  let started = false, runningWhenBridgeLoads, assigned, modal, fallback;
+  const team = {checked:true};
+  const location = {href:origin + path, assign(url) { assigned = url.pathname + url.search; }};
+  const history = {replaceState(_state, _title, url) { location.href = url.href; }};
+  await vm.runInNewContext('(async()=>{ let formal, homeQueue; ' + boot + '})()', {
+    URL, location, history,
+    node: selector => selector === '#outer-goal-team' ? team : {before(message) { fallback = message.children[1].href; }},
+    start: () => { started = true; },
+    showModal: id => { modal = id; },
+    document: {createElement: () => ({setAttribute() {}, append(...children) { this.children = children; }})},
+    loadBridge: async () => {
+      runningWhenBridgeLoads = started;
+      if (navigateDuringLoad) location.href = origin + '/#library';
+      throw Error('503');
+    },
+  });
+  assert.equal(runningWhenBridgeLoads, true);
+  return {assigned, modal, fallback, checked:team.checked, href:location.href};
+}
+
+assert.equal((await run('/?goal=wb-a&goal_panel=artifacts#tasks')).assigned, '/workbench?goal=wb-a&goal_panel=artifacts');
+assert.equal((await run('/?outer_event=evt-a&goal_panel=decision#tasks')).assigned, '/workbench?outer_event=evt-a&goal_panel=decision');
+assert.equal((await run('/?station=flight&ledger=1#tasks')).assigned, '/workbench?station=flight&ledger=1');
+assert.equal((await run('/?goal=wb-a#tasks', true)).assigned, undefined);
+assert.equal((await run('/?goal=wb-a#library')).fallback, '/workbench');
+const plain = await run('/?new=plain#tasks');
+assert.equal(plain.modal, '#task-dialog');
+assert.equal(plain.checked, false);
+assert.equal(plain.href, origin + '/#tasks');
+"""
+            chk = subprocess.run(["node", "--input-type=module", "-e", probe, str(front / "tasks.js")],
+                                 capture_output=True, text=True, check=False)
+            self.assertEqual(chk.returncode, 0, chk.stderr)
+
+    def test_read_only_boot_does_not_load_the_blind_panel(self):
+        probe = r"""
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+
+const modules = new Map();
+function load(filename) {
+  if (!modules.has(filename)) {
+    modules.set(filename, new vm.SourceTextModule(fs.readFileSync(filename, 'utf8'), {identifier:filename}));
+  }
+  return modules.get(filename);
+}
+const app = load(path.resolve(process.argv[1], 'app.js'));
+await app.link((specifier, parent) => {
+  assert.doesNotMatch(specifier, /\/(blind_review|dom_helpers)\.js$/);
+  return load(path.resolve(path.dirname(parent.identifier), specifier));
+});
+assert.equal(app.status, 'linked');
+"""
+        chk = subprocess.run(["node", "--experimental-vm-modules", "--input-type=module", "-e", probe, str(BOARD)],
+                             capture_output=True, text=True, check=False)
+        self.assertEqual(chk.returncode, 0, chk.stderr)
+
     def test_direct_deep_links_fallback_to_workbench_when_stage_import_fails(self):
         probe = r"""
 import fs from 'node:fs';
