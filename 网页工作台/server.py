@@ -113,6 +113,38 @@ class Handler(BaseHTTPRequestHandler):
                         'saved_defaults_configured': True,
                         'saved_defaults_version': current_version,
                     })
+                if cmd == 'save_templates':
+                    if not workbench.outer_enabled:
+                        raise Problem('当前实例未启用智能接单', 404)
+                    if set(body) != {'templates', 'expected_version'}:
+                        raise Problem('请提交带版本号的工单模板列表')
+                    expected_version = body['expected_version']
+                    if type(expected_version) is not int or not 0 <= expected_version <= 2**53 - 1:
+                        raise Problem('工单模板版本号无效')
+                    from superagent.local_references import validate_templates
+                    cleaned = validate_templates(body['templates'])
+                    with self.server.task_actions:
+                        updated, _configured, current_saved, current_version = workbench.store.compare_and_set_setting(
+                            'ticket_templates_v1', cleaned, expected_version,
+                        )
+                    if not updated:
+                        return self.json_response({
+                            'error': '工单模板已在其他窗口更新，已刷新最新列表，请核对后再保存。',
+                            'conflict': True,
+                            'templates': current_saved if isinstance(current_saved, list) else [],
+                            'version': current_version,
+                        }, 409)
+                    return self.json_response({'ok': True, 'templates': current_saved, 'version': current_version})
+                if cmd == 'inspect_local_refs':
+                    if not workbench.outer_enabled:
+                        raise Problem('当前实例未启用智能接单', 404)
+                    if not {'path'} <= body.keys() <= {'path', 'max_files'}:
+                        raise Problem('本机参考路径参数无效')
+                    from superagent.local_references import inspect_local_path
+                    extra = (ROOT.parent,) if ROOT.parent.is_dir() else ()
+                    return self.json_response(inspect_local_path(
+                        body.get('path'), max_files=body.get('max_files', 12), extra_roots=extra,
+                    ))
                 if cmd not in ('submit','authorize_model_input','select','get','calls','call','event','approve','pause','resume','stop','accept_artifact','return_artifact','answer_preference','extend_team_budget','lock_blind_ballot'):
                     raise Problem('接口不存在',404)
                 if not workbench.outer_enabled:
@@ -207,6 +239,50 @@ class Handler(BaseHTTPRequestHandler):
                                            'drafts':dispatch(wb.outer(),'web','list',{})})
             except (Problem,sqlite3.Error):
                 return self.json_response({'error':'暂时无法读取目标草案'},503)
+        if route == '/api/outer/team-stats':
+            if not self.session():
+                return self.json_response({'error':'会话已过期，请刷新'},403)
+            wb = self.server.workbench
+            if not getattr(wb,'outer_enabled',False):
+                return self.json_response({'error':'当前实例未启用智能接单'},404)
+            params = parse_qs(urlsplit(self.path).query)
+            raw_days = params.get('days',['30'])[0]
+            try:
+                days = int(raw_days)
+            except (ValueError, TypeError):
+                return self.json_response({'error':'统计天数无效'},400)
+            if not 1 <= days <= 365:
+                return self.json_response({'error':'统计天数须在 1 至 365 之间'},400)
+            from superagent.team_stats import compute_team_stats
+            try:
+                return self.json_response(compute_team_stats(wb.store, days=days))
+            except (Problem, sqlite3.Error, ValueError, OSError):
+                return self.json_response({'error':'小队统计暂不可用，请刷新核对'},503)
+        if route == '/api/outer/templates':
+            if not self.session():
+                return self.json_response({'error':'会话已过期，请刷新'},403)
+            wb = self.server.workbench
+            if not getattr(wb,'outer_enabled',False):
+                return self.json_response({'error':'当前实例未启用智能接单'},404)
+            try:
+                _configured, saved, version = wb.store.get_setting_state('ticket_templates_v1')
+                return self.json_response({
+                    'templates': saved if isinstance(saved, list) else [],
+                    'version': version,
+                })
+            except (Problem, sqlite3.Error, ValueError, OSError):
+                return self.json_response({'error':'工单模板暂不可用，请刷新核对'},503)
+        if route == '/api/outer/stream':
+            if not self.session():
+                return self.json_response({'error':'会话已过期，请刷新'},403)
+            wb = self.server.workbench
+            if not getattr(wb,'outer_enabled',False):
+                return self.json_response({'error':'当前实例未启用智能接单'},404)
+            params = parse_qs(urlsplit(self.path).query)
+            ticket_id = params.get('ticket_id',[None])[0]
+            if ticket_id is not None and not re.fullmatch(r'wb-[0-9a-f]{32}', ticket_id):
+                return self.json_response({'error':'工单编号无效'},400)
+            return self.stream_outer(ticket_id)
         if route.startswith('/api/tasks'):
             if not self.session():
                 return self.json_response({'error':'会话已过期，请刷新'}, 403)
@@ -281,7 +357,9 @@ class Handler(BaseHTTPRequestHandler):
                      'frontend/blind_review.js','frontend/blind_visibility.js','frontend/degraded_view.js','frontend/ticket_projection.js',
                      'frontend/team_defaults.js','frontend/draft_preview.js','frontend/ticket_sections.js',
                      'frontend/ticket_detail.js','frontend/home_queue.js','frontend/formal_dom.js',
-                     'frontend/formal_intake.js','frontend/formal_bridge.js'):
+                     'frontend/formal_intake.js','frontend/formal_bridge.js',
+                     'frontend/sse_client.js','frontend/artifact_diff.js','frontend/ticket_templates.js',
+                     'frontend/local_refs.js','frontend/team_stats_panel.js'):
             files['/'+name] = name
         if getattr(self.server,'afr_panel',None):
             files.update({'/afr':'afr.html','/afr.js':'afr.js'})
@@ -305,6 +383,51 @@ class Handler(BaseHTTPRequestHandler):
         if file.name=='index.html' and getattr(self.server,'afr_panel',None):
             body = body.replace(b'</nav>', '<a href="/afr">AFR 本机查询</a></nav>'.encode(),1)
         self.respond(body, types[file.suffix])
+
+    def stream_outer(self, ticket_id=None):
+        import hashlib
+        from outer_channels import dispatch
+
+        wb = self.server.workbench
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
+        self.send_header('X-Accel-Buffering', 'no')
+        self.end_headers()
+        self.connection.settimeout(10)
+        last_digest = None
+        idle_ticks = 0
+        try:
+            for _ in range(180):
+                payload = {
+                    'enabled': True,
+                    'workbench_entry': wb.outer_workbench_entry,
+                    'goal_team_enabled': getattr(wb, 'outer_goal_team', False),
+                    'drafts': dispatch(wb.outer(), 'web', 'list', {}),
+                }
+                if ticket_id:
+                    try:
+                        payload['ticket'] = dispatch(wb.outer(), 'web', 'get', {'ticket_id': ticket_id})
+                    except Problem as err:
+                        payload['ticket_error'] = str(err)
+                encoded = json.dumps(payload, ensure_ascii=False, separators=(',', ':'))
+                digest = hashlib.sha256(encoded.encode('utf-8')).hexdigest()
+                if digest != last_digest:
+                    self.wfile.write(('event: snapshot\ndata: ' + encoded + '\n\n').encode('utf-8'))
+                    self.wfile.flush()
+                    last_digest = digest
+                    idle_ticks = 0
+                else:
+                    idle_ticks += 1
+                    if idle_ticks >= 15:
+                        self.wfile.write(b': keepalive\n\n')
+                        self.wfile.flush()
+                        idle_ticks = 0
+                time.sleep(1)
+        except (OSError, sqlite3.Error, Problem):
+            pass
 
     def stream_tasks(self,focus=None):
         self.send_response(200)

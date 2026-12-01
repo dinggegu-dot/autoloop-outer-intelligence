@@ -1,11 +1,13 @@
 """8765 工作台的回环网关，校验工单版本与自由文字的发送授权。"""
+import hashlib
 import hmac
 from http.client import HTTPConnection, HTTPException
 from http.cookies import SimpleCookie
 import json
 import os
 import re
-from urllib.parse import urlsplit
+import time
+from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 from formal_outer_canary_wire import client_ticket, response_proof
@@ -64,6 +66,11 @@ FRONTEND_MODULES = (
     "formal_dom.js",
     "formal_intake.js",
     "formal_bridge.js",
+    "sse_client.js",
+    "artifact_diff.js",
+    "ticket_templates.js",
+    "local_refs.js",
+    "team_stats_panel.js",
 )
 ASSETS = {
     "/workbench": "index.html",
@@ -204,6 +211,16 @@ def valid_command(command, body):
                 and (body["team_roles"] is None or valid_team_roles(body["team_roles"]))
                 and type(body["expected_version"]) is int and 0 <= body["expected_version"] <= 2**53 - 1
                 and len(request_bytes(body)) <= MAX_REQUEST)
+    if command == "save_templates":
+        return (isinstance(body, dict) and set(body) == {"templates", "expected_version"}
+                and isinstance(body["templates"], list) and len(body["templates"]) <= 24
+                and type(body["expected_version"]) is int and 0 <= body["expected_version"] <= 2**53 - 1
+                and len(request_bytes(body)) <= MAX_REQUEST)
+    if command == "inspect_local_refs":
+        return (isinstance(body, dict) and {"path"} <= body.keys() <= {"path", "max_files"}
+                and valid_text(body.get("path"), 1000)
+                and ("max_files" not in body or (type(body["max_files"]) is int and 1 <= body["max_files"] <= 12))
+                and len(request_bytes(body)) <= MAX_REQUEST)
     fields = CONTROL_FIELDS.get(command)
     if fields is None or not isinstance(body, dict):
         return False
@@ -309,6 +326,81 @@ class OuterCanary:
         result = [("Content-Disposition", disposition)] if allowed == "application/octet-stream" and disposition else []
         return handler.respond(payload, result_headers["Content-Type"], status, result)
 
+    def _side_session(self):
+        status, session_headers, response = self._request("GET", "/api/session", {})
+        if status != 200:
+            raise ValueError("灰度会话不可用")
+        name = f"odyssey_session_{self.port}"
+        cookie = SimpleCookie(session_headers["Set-Cookie"])[name].value
+        csrf = json.loads(response)["csrf"]
+        return {
+            "Cookie": f"{name}={cookie}",
+            "Content-Type": "application/json",
+            "X-Odyssey-CSRF": csrf,
+            "Origin": self.origin,
+        }
+
+    def stream(self, handler, ticket_id=None, *, max_ticks=180, poll_interval=1.0):
+        """以 SSE 推送团队工单实时快照；每次回环读取均校验 HMAC 身份证明。"""
+        try:
+            headers = self._side_session()
+            status, _hdrs, first_drafts = self._request("GET", "/api/outer", {"Cookie": headers["Cookie"]})
+            if status != 200:
+                raise ValueError("灰度列表暂不可用")
+        except (OSError, HTTPException, ValueError, KeyError, TypeError):
+            return handler.json_response({"error": "智能工单实时进度暂不可用，请稍后重试"}, 503)
+
+        handler.send_response(200)
+        handler.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        handler.send_header("Cache-Control", "no-store")
+        handler.send_header("X-Content-Type-Options", "nosniff")
+        handler.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        handler.send_header("X-Accel-Buffering", "no")
+        handler.end_headers()
+        if getattr(handler, "connection", None) is not None:
+            handler.connection.settimeout(10)
+
+        last_digest = None
+        idle_ticks = 0
+        cached_first = first_drafts
+        try:
+            for _ in range(max_ticks):
+                if cached_first is not None:
+                    drafts_bytes = cached_first
+                    cached_first = None
+                else:
+                    status, _hdrs, drafts_bytes = self._request("GET", "/api/outer", {"Cookie": headers["Cookie"]})
+                    if status == 403:
+                        headers = self._side_session()
+                        status, _hdrs, drafts_bytes = self._request("GET", "/api/outer", {"Cookie": headers["Cookie"]})
+                    if status != 200:
+                        break
+                payload = json.loads(drafts_bytes)
+                if ticket_id:
+                    t_status, _th, t_bytes = self._request(
+                        "POST", "/api/outer/get", headers, request_bytes({"ticket_id": ticket_id}),
+                    )
+                    if t_status == 200:
+                        payload["ticket"] = json.loads(t_bytes)
+                    elif t_status in (400, 404):
+                        payload["ticket_error"] = json.loads(t_bytes).get("error", "工单暂不可读")
+                encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+                digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+                if digest != last_digest:
+                    handler.wfile.write(("event: snapshot\ndata: " + encoded + "\n\n").encode("utf-8"))
+                    handler.wfile.flush()
+                    last_digest = digest
+                    idle_ticks = 0
+                else:
+                    idle_ticks += 1
+                    if idle_ticks >= 15:
+                        handler.wfile.write(b": keepalive\n\n")
+                        handler.wfile.flush()
+                        idle_ticks = 0
+                time.sleep(poll_interval)
+        except (OSError, HTTPException, ValueError, KeyError, TypeError):
+            pass
+
     def post(self, handler, route, body):
         if not isinstance(body, dict):
             return handler.json_response({"error": "工单请求格式无效"}, 400)
@@ -343,6 +435,16 @@ class OuterCanary:
         endpoint = route.removeprefix(PREFIX)
         if endpoint == "team-options":
             return self.forward(handler, "/api/outer/team-options")
+        if endpoint == "team-stats":
+            return self.forward(handler, "/api/outer/team-stats" + suffix)
+        if endpoint == "templates":
+            return self.forward(handler, "/api/outer/templates")
+        if endpoint == "stream":
+            params = parse_qs(query)
+            ticket_id = params.get("ticket_id", [None])[0]
+            if ticket_id is not None and not matches(TICKET, ticket_id):
+                return handler.json_response({"error": "工单编号无效"}, 400)
+            return self.stream(handler, ticket_id)
         if endpoint == "drafts":
             return self.forward(handler, "/api/outer")
         if endpoint == "tasks" or re.fullmatch(f"tasks/{TICKET}/(?:artifact|draft-preview)", endpoint):
