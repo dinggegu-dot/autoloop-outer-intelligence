@@ -74,6 +74,7 @@ function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary, optio
   let searchQuery = '';
   let lastDraftsData = null;
   let lastGroups = null;
+  let canaryConfirmedEnabled = false;
   let lastOtherCounts = {};
   let projection = null;
   let importAttempt = 0;
@@ -484,7 +485,7 @@ function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary, optio
   function updateSummaryStrip() {
     const enabled = lastGroups !== null;
     if (summaryStrip) summaryStrip.hidden = !enabled;
-    if (navLedger) navLedger.hidden = !enabled;
+    if (navLedger) navLedger.hidden = !(enabled || canaryConfirmedEnabled);
     if (!enabled) return;
     const totalDecisions = ordinaryRows.length + codexRows.length;
     const flightCount = lastGroups[0]?.length || 0;
@@ -571,7 +572,17 @@ function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary, optio
     lastGroups = groups;
     lastOtherCounts = otherCounts;
     if (groups !== null) renderGroups(groups);
-    else { queueKey = ''; content.replaceChildren(); }
+    else {
+      queueKey = '';
+      if (canaryConfirmedEnabled && message) {
+        const fallbackNote = create('p', '团队界面脚本暂未加载，仍可直接打开独立团队工单簿处理工单。', 'goal-empty');
+        const fallbackLink = create('a', '打开独立团队工单簿', 'goal-button');
+        fallbackLink.href = '/workbench';
+        content.replaceChildren(fallbackNote, fallbackLink);
+      } else {
+        content.replaceChildren();
+      }
+    }
     codexRows = projected;
     codexError = message;
     setText(codexStatus,message);
@@ -579,7 +590,7 @@ function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary, optio
     const approvalLabel = codexRows.length ? '查看 '+codexRows.length+' 张待我决定的团队工单' : '查看待决定的团队工单';
     setText(approvalLink,approvalLabel);
     const hadSearch = Boolean(searchQuery || homeSearch?.value);
-    root.hidden = groups === null;
+    root.hidden = groups === null && !(canaryConfirmedEnabled && Boolean(message));
     listSwitch.hidden = groups === null;
     if (groups !== null) showList(selectedList);
     else {
@@ -604,9 +615,10 @@ function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary, optio
   }
 
   function applyDraftsPayload(data) {
-    if (!data || data.enabled === false) { lastDraftsData = null; return draw(null); }
+    if (!data || data.enabled === false) { canaryConfirmedEnabled = false; lastDraftsData = null; return draw(null); }
     if (data.enabled !== true || !Array.isArray(data.drafts)) return;
-    if (!data.drafts.length && data.goal_team_enabled !== true) { lastDraftsData = null; return draw(null); }
+    if (!data.drafts.length && data.goal_team_enabled !== true) { canaryConfirmedEnabled = false; lastDraftsData = null; return draw(null); }
+    canaryConfirmedEnabled = true;
     lastDraftsData = data;
     if (!projection) return;
     const {projectGoalRow, sortQueue} = projection;
@@ -631,12 +643,14 @@ function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary, optio
         await renewSession();
         response = await read();
       }
-      if (response.status === 404) return draw(null);
+      if (response.status === 404) { canaryConfirmedEnabled = false; lastDraftsData = null; return draw(null); }
       if (!response.ok) throw Error('无法读取团队工单');
       const data = await response.json();
-      if (data.enabled === false) return draw(null);
+      if (data.enabled === false) { canaryConfirmedEnabled = false; lastDraftsData = null; return draw(null); }
       if (data.enabled !== true || !Array.isArray(data.drafts)) throw Error('团队工单记录不可用');
-      if (!data.drafts.length && data.goal_team_enabled !== true) return draw(null);
+      if (!data.drafts.length && data.goal_team_enabled !== true) { canaryConfirmedEnabled = false; lastDraftsData = null; return draw(null); }
+      canaryConfirmedEnabled = true;
+      lastDraftsData = data;
       if (!projection) {
         await loadGoalTeamModule();
       }

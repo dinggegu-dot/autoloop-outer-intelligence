@@ -187,10 +187,10 @@ import research_library""")
                       '<span class="nav-approvals-compact">工单审批</span> <span class="nav-count red"'),
                      ('aria-label="查看待审批事项"', 'aria-label="查看普通工单审批"')):
         html = replace_once(html, old, new)
-    html = replace_once(html, '<div id="live-agents"></div>', """<section class="panel full-panel" id="formal-default-team">
+    html = replace_once(html, '<div id="live-agents"></div>', """<section class="panel full-panel" id="formal-default-team" hidden>
   <h2>团队工单默认配置</h2><p class="view-intro">为每个角色选择默认 Agent、模型和推理强度。保存后会同步到本机工作台，新建团队工单与跨浏览器访问都会自动沿用。</p>
   <span id="formal-default-team-anchor" hidden></span>
-</section><div id="live-agents" hidden></div>""")
+</section><div id="live-agents"></div>""")
     html = replace_once(html, '以下是 AFR 历史项目的飞书卡片预览；要接续当前任务，请打开工单详情的「跨端接续」。',
                         '要从手机继续处理当前工单，请在工单详情点击「跨端接续」，或直接回复飞书里的原工单卡片。以下是飞书进度卡示意图。')
     html = replace_once(html, 'AFR 历史项目 · 卡片设计预览', '飞书跨端接续 · 卡片示意图')
@@ -699,7 +699,7 @@ import research_library""")
               if (nextDefaults) localStorage.setItem(teamProfileKey,JSON.stringify(nextDefaults));
               else localStorage.removeItem(teamProfileKey);
             } catch {}
-            if ((mode === 'save' || mode === 'conflict') && !pendingTeamSubmit && (!node('#task-dialog')?.open || !teamProfile.isDirty())) {
+            if ((mode === 'save' || mode === 'conflict') && !pendingTeamSubmit && !teamProfile.isDirty()) {
               teamProfile.apply(nextDefaults);
             }
           }
@@ -776,6 +776,10 @@ import research_library""")
         });
         defaultTeamControl=defaultTeam;
         defaultTeam.show(true);
+        const defaultPanel = node('#formal-default-team');
+        const liveAgents = node('#live-agents');
+        if (defaultPanel) defaultPanel.hidden = false;
+        if (liveAgents) liveAgents.hidden = true;
         const intro = node('#formal-default-team .view-intro');
         if (intro && intro.dataset.defaultText) intro.textContent=intro.dataset.defaultText;
         syncTeamMode();
@@ -784,6 +788,10 @@ import research_library""")
       }).catch(()=>{
         teamDefaultsState='error';
         syncTeamSummary();
+        const defaultPanel = node('#formal-default-team');
+        const liveAgents = node('#live-agents');
+        if (defaultPanel) defaultPanel.hidden = true;
+        if (liveAgents) liveAgents.hidden = false;
         const intro = node('#formal-default-team .view-intro');
         if (intro) {
           if (!intro.dataset.defaultText) intro.dataset.defaultText=intro.textContent;

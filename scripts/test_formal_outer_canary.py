@@ -828,6 +828,16 @@ assert.equal(ctx.savedTeamVersion, 4);
 assert.equal(ctx.editorTeamVersion, 1, 'teamProfile GET must NOT advance defaultTeam editorTeamVersion');
 fn(v3, 4, { mode: 'get', authoritative: true, source: 'defaultTeam' });
 assert.equal(ctx.editorTeamVersion, 4, 'defaultTeam own GET updates editorTeamVersion once applied');
+
+// 5) 新建弹窗已关闭（open:false）但本单分工有未保存修改（teamProfile.isDirty()===true）时，收到 409 冲突或保存回执不得覆盖本单分工
+ctx.node = sel => sel === '#task-dialog' ? { open: false } : null;
+ctx.teamProfile = { isDirty: () => true, apply(v) { appliedHistory.push(v); } };
+const beforeApplyCount = appliedHistory.length;
+const v5 = { lead: { runtime: 'codex-cli', model: 'gpt-6.2-astra' } };
+fn(v5, 5, { mode: 'conflict', authoritative: true });
+assert.equal(ctx.savedTeamVersion, 5);
+assert.deepEqual(ctx.savedTeamRoles, v5);
+assert.equal(appliedHistory.length, beforeApplyCount, 'closed modal with dirty per-ticket teamProfile must NOT be overwritten on 409 conflict');
 console.log('DELAYED_SAVE_RACE_OK');
 """
         import subprocess
@@ -1222,7 +1232,15 @@ console.log('DEGRADED_WORKBENCH_OK');
         self.assertEqual(chk_hq.returncode, 0, chk_hq.stderr)
         hq_src = hq_path.read_text(encoding="utf-8")
         self.assertIn("callHistory: createLazyCallHistory,", hq_src)
+        self.assertIn("if (navLedger) navLedger.hidden = !(enabled || canaryConfirmedEnabled);", hq_src)
+        self.assertIn("打开独立团队工单簿", hq_src)
         self.assertIn("await loaded.defaultTeam.reload();", script)
+        self.assertIn('<section class="panel full-panel" id="formal-default-team" hidden>', script)
+        self.assertIn('</section><div id="live-agents"></div>', script)
+        self.assertIn("if (defaultPanel) defaultPanel.hidden = false;", script)
+        self.assertIn("if (liveAgents) liveAgents.hidden = true;", script)
+        self.assertIn("if (defaultPanel) defaultPanel.hidden = true;", script)
+        self.assertIn("if (liveAgents) liveAgents.hidden = false;", script)
         self.assertIn("if (!pendingTeamSubmit) node('#task-dialog').close();", script)
         self.assertIn("for (const id of ['#outer-canary-submit', '#outer-team-canary-submit'])", script)
         lazy_start = hq_src.index("  function createLazyCallHistory(placeholder, call) {")
