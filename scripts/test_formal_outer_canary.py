@@ -267,7 +267,7 @@ class FormalOuterCanaryTests(unittest.TestCase):
         self.assertIn("if (event.target !== teamConsent) clearPendingIfDraftChanged();", script)
         self.assertIn("expected_version:expectedVersion", script)
         self.assertIn("editorTeamVersion=incomingVer;", script)
-        self.assertIn("if (!defaultTeamControl || !defaultTeamControl.isDirty())", script)
+        self.assertIn("if (source === 'defaultTeam' && (!defaultTeamControl || !defaultTeamControl.isDirty()))", script)
         self.assertIn("incomingVer < savedTeamVersion", script)
         self.assertIn("modUrl.searchParams.set('retry', String(teamModuleAttempt));", script)
         self.assertIn("const loadTeamModule=()=>{", script)
@@ -744,7 +744,7 @@ console.log('RETRY_AND_FALLBACK_OK');
         self.assertIn("const applyAuthoritativeDefaults=(serverDefaults, rawVer", script)
         self.assertIn("{mode:'save', authoritative:true}", script)
         self.assertIn("{mode:'conflict', authoritative:true}", script)
-        self.assertIn("{mode:'get', authoritative}", script)
+        self.assertIn("{mode:'get', authoritative, source}", script)
 
         # 提取 applyAuthoritativeDefaults 逻辑在 Node 中直接演练「保存 v2 延迟到达晚于 GET v3」竞态
         start = script.index("const applyAuthoritativeDefaults=")
@@ -819,6 +819,15 @@ assert.equal(ctx.savedTeamVersion, 3);
 assert.deepEqual(ctx.savedTeamRoles, v3);
 assert.equal(ctx.pendingConflictVersion, 3);
 assert.equal(teamConsent.checked, true);
+
+// 4) 建单控件（source='teamProfile'）读到更新版本 4 时，不得推进尚未刷新完成的默认编辑器版本号；仅 defaultTeam 自身完成加载后才推进
+ctx.editorTeamVersion = 1;
+ctx.pendingConflictVersion = null;
+fn(v3, 4, { mode: 'get', authoritative: true, source: 'teamProfile' });
+assert.equal(ctx.savedTeamVersion, 4);
+assert.equal(ctx.editorTeamVersion, 1, 'teamProfile GET must NOT advance defaultTeam editorTeamVersion');
+fn(v3, 4, { mode: 'get', authoritative: true, source: 'defaultTeam' });
+assert.equal(ctx.editorTeamVersion, 4, 'defaultTeam own GET updates editorTeamVersion once applied');
 console.log('DELAYED_SAVE_RACE_OK');
 """
         import subprocess
@@ -1083,15 +1092,17 @@ const rDedup = await runDegraded(process.argv[1], false, '?goal=wb-auto-8', asyn
   id: 'wb-auto-8', title: '去重交付工单', status: 'AUTHORIZED',
   execution: {
     status: 'completed',
-    goal_delivery: { assignment: 'assign-dup-1', sequence: 1, artifact_sha256: 'aaaabbbbccccdddd', files: { 'out/report.md': '1111222233334444' } },
+    // goal_delivery 缺少 sequence，artifact_reviews 带有签收版本号 v2：去重必须保留 v2 版本号
+    goal_delivery: { assignment: 'assign-dup-1', artifact_sha256: 'aaaabbbbccccdddd', files: { 'out/report.md': '1111222233334444' } },
     goal_execution: {
       artifact_reviews: [
-        { assignment: 'assign-dup-1', sequence: 1, state: 'accepted', artifact_sha256: 'aaaabbbbccccdddd', files: { 'out/report.md': '1111222233334444' } },
+        { assignment: 'assign-dup-1', sequence: 2, state: 'accepted', artifact_sha256: 'aaaabbbbccccdddd', files: { 'out/report.md': '1111222233334444' } },
       ],
     },
   },
 }));
 assert.equal((rDedup.rendered.match(/out\/report\.md/g) || []).length, 1, 'duplicate goal_delivery & artifact_reviews must be deduplicated');
+assert.match(rDedup.rendered, /交付 v2 文件：out\/report\.md/, 'deduplication must keep signed-off sequence v2 over unsequenced goal_delivery');
 
 // 2) 盲评工单在锁票前不得在降级视图披露原始文件名、归档摘要或历史交付文件；锁票后恢复展示
 const blindPayload = {

@@ -1498,3 +1498,61 @@ test('服务端尚未配置默认小队但存在本机旧自定义配置时，�
  await saveClick();
  assert.equal(badge.textContent,'本机已同步 · 跨浏览器通用');
 });
+
+test('重复刷新目录时持续保留用户未保存的推理强度草稿，不因下拉框回退清除不可用标记',async t=>{
+ const {mountTeamProfileControl}=await import('./goal_team.js');
+ const previous={document:globalThis.document,Option:globalThis.Option,Event:globalThis.Event};
+ t.after(()=>Object.assign(globalThis,previous));
+ const listeners=new WeakMap();
+ const origAdd=GoalElement.prototype.addEventListener;
+ t.after(()=>{GoalElement.prototype.addEventListener=origAdd;});
+ GoalElement.prototype.addEventListener=function(type,fn){
+  const list=listeners.get(this) || [];
+  list.push([type,fn]);
+  listeners.set(this,list);
+ };
+ class SelectElement extends GoalElement {
+  constructor(tag){super(tag); this.options=[];}
+  replaceChildren(...children){super.replaceChildren(...children); this.options=children.filter(c=>c.tag==='option'); if(this.options.length && !this.options.some(o=>o.value===this.value)) this.value=this.options[0].value;}
+ }
+ globalThis.document={createElement:tag=>tag==='select'?new SelectElement(tag):new GoalElement(tag)};
+ globalThis.Option=class extends GoalElement {constructor(text,value){super('option'); this.textContent=text; this.value=value;}};
+ globalThis.Event=class {constructor(type){this.type=type;}};
+ let allowXhigh=true;
+ const loadOptions=async()=>({
+  roles:{implementer:'执行者'},
+  role_descriptions:{implementer:'编码实现'},
+  efforts:{high:'高',xhigh:'超高'},
+  defaults:{runtime:'codex-app-server',roles:{implementer:'gpt-6.2-sol'},efforts:{implementer:'high'}},
+  agents:{
+   'codex-app-server':{label:'Codex',roles:['implementer'],models:{'gpt-6.2-sol':'GPT-6.2 Sol'},efforts:['high']},
+   'antigravity-cli':{label:'Google Antigravity',roles:['implementer'],models:{'gemini-4-neon':'Gemini 4 Neon'},efforts:allowXhigh?['high','xhigh']:['high']},
+  },
+  saved_defaults:null,
+  saved_defaults_configured:true,
+ });
+ let panelNode=null;
+ const ctrl=mountTeamProfileControl({after(node){panelNode=node;}},loadOptions,{onSave:async()=>'ok'});
+ await ctrl.load({force:true});
+ const selects=()=>panelNode.querySelectorAll('select');
+ const saveBtn=panelNode.querySelector('.team-profile-save');
+ // 用户选择 Antigravity + gemini-4-neon + xhigh，暂不保存
+ selects()[0].value='antigravity-cli';
+ (listeners.get(selects()[0]) || []).find(([type])=>type==='input')[1]();
+ selects()[1].value='gemini-4-neon';
+ (listeners.get(selects()[1]) || []).find(([type])=>type==='input')[1]();
+ selects()[2].value='xhigh';
+ (listeners.get(selects()[2]) || []).find(([type])=>type==='input')[1]();
+ assert.equal(saveBtn.disabled,false);
+ // 目录失去 xhigh 后连续两次 reload，必须持续维持不可用标记并禁用保存，不得静默改选为 high
+ allowXhigh=false;
+ await ctrl.reload();
+ assert.equal(saveBtn.disabled,true,'first reload without xhigh must disable save');
+ await ctrl.reload();
+ assert.equal(saveBtn.disabled,true,'second reload must STILL remember user draft xhigh and keep save disabled');
+ // xhigh 恢复后自动恢复原草稿并重新允许保存
+ allowXhigh=true;
+ await ctrl.reload();
+ assert.equal(saveBtn.disabled,false,'restored xhigh must clear unavailable state');
+ assert.equal(selects()[2].value,'xhigh');
+});

@@ -337,8 +337,8 @@ async function renderDegradedGoalView(outer){
         if(key!=='|') seenKeys.add(key);
         currentCandidates.push(cand);
       };
-      if(row.execution?.goal_delivery) addCandidate(row.execution.goal_delivery);
       for(const cand of (row.execution?.goal_execution?.artifact_reviews || [])) addCandidate(cand);
+      if(row.execution?.goal_delivery) addCandidate(row.execution.goal_delivery);
       const canReadPrior=!blindRequired(row,null) || row.execution?.status==='completed';
       if(canReadPrior){
         for(const cand of (row.prior_deliveries || [])) addCandidate(cand);

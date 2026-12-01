@@ -408,11 +408,21 @@ export function mountTeamProfileControl(anchor, loadOptions, {initial=null, onSa
         updateEffort(selectedEffort);
         return available && (selectedEffort===undefined || effort.value===selectedEffort);
       };
+      const recordRoleDraft=()=>{
+        const next={...(pending || {})};
+        if (runtime.value===defaultRuntime && model.value===defaultModel && !effort.value) {
+          delete next[role];
+        } else {
+          next[role]={runtime:runtime.value,model:model.value,effort:effort.value};
+        }
+        pending=Object.keys(next).length ? next : null;
+      };
       runtime.addEventListener('input',()=>{
         userEdited=true;
         editVersion+=1;
         updateAgent();
         unresolved.delete(role);
+        recordRoleDraft();
         refresh();
       });
       model.addEventListener('input',()=>{
@@ -420,12 +430,14 @@ export function mountTeamProfileControl(anchor, loadOptions, {initial=null, onSa
         editVersion+=1;
         updateEffort();
         unresolved.delete(role);
+        recordRoleDraft();
         refresh();
       });
       effort.addEventListener('input',()=>{
         userEdited=true;
         editVersion+=1;
         unresolved.delete(role);
+        recordRoleDraft();
         refresh();
       });
       row.append(labelSelect('Agent',runtime),labelSelect('模型',model),labelSelect('推理强度',effort));
@@ -479,7 +491,7 @@ export function mountTeamProfileControl(anchor, loadOptions, {initial=null, onSa
         const options=await loadOptions();
         loadedOptions=options;
         loadState='loaded';
-        const preserved=userEdited ? choices() : pending;
+        const preserved=pending;
         const serverAuthoritative = options.saved_defaults_configured === true || options.saved_defaults != null;
         const nextSelection = userEdited ? preserved : (serverAuthoritative ? (options.saved_defaults ?? null) : preserved);
         if (serverAuthoritative) localUnsynced=false;

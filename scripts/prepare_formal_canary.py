@@ -635,7 +635,7 @@ import research_library""")
           }
           return optionsPromise;
         };
-        const applyAuthoritativeDefaults=(serverDefaults, rawVer, {mode='get', authoritative=true}={})=>{
+        const applyAuthoritativeDefaults=(serverDefaults, rawVer, {mode='get', authoritative=true, source='teamProfile'}={})=>{
           const wasFallback = useSystemDefaultFallback;
           teamDefaultsState='ready';
           if (!pendingTeamSubmit) {
@@ -646,7 +646,7 @@ import research_library""")
           const incomingVer = Number.isInteger(rawVer) && rawVer >= 0 ? rawVer : null;
           if (incomingVer !== null && savedTeamVersion !== null && incomingVer < savedTeamVersion) {
             // 忽略落后于已确认版本的延迟 GET / 保存 / 冲突回执，保留最新分工预览、缓存与发送许可状态。
-            if (mode === 'save') {
+            if (mode === 'save' || (mode === 'get' && source === 'defaultTeam' && (!defaultTeamControl || !defaultTeamControl.isDirty()))) {
               editorTeamVersion=incomingVer;
               pendingConflictVersion=savedTeamVersion;
               pendingConflictSummary=summarizeTeamFn
@@ -670,7 +670,7 @@ import research_library""")
               pendingConflictSummary='';
             } else if (mode === 'conflict') {
               pendingConflictVersion=incomingVer;
-            } else if (!defaultTeamControl || !defaultTeamControl.isDirty()) {
+            } else if (source === 'defaultTeam' && (!defaultTeamControl || !defaultTeamControl.isDirty())) {
               editorTeamVersion=incomingVer;
               pendingConflictVersion=null;
               pendingConflictSummary='';
@@ -699,18 +699,18 @@ import research_library""")
           syncTeamSummary();
           return {stale:false, effectiveDefaults:savedTeamRoles, effectiveVersion:savedTeamVersion};
         };
-        const adoptServerDefaults=(options)=>{
+        const adoptServerDefaults=(options, source='teamProfile')=>{
           if (!options) return;
           const authoritative = options.saved_defaults_configured === true || options.saved_defaults != null;
-          applyAuthoritativeDefaults(options.saved_defaults ?? null, options.saved_defaults_version, {mode:'get', authoritative});
+          applyAuthoritativeDefaults(options.saved_defaults ?? null, options.saved_defaults_version, {mode:'get', authoritative, source});
         };
         teamProfile=mountTeamProfileControl(node('#outer-team-profile-anchor'),loadOptions,{
           initial:savedTeamRoles,
-          onLoaded:adoptServerDefaults,
+          onLoaded:(options)=>adoptServerDefaults(options, 'teamProfile'),
         });
         const defaultTeam=mountTeamProfileControl(node('#formal-default-team-anchor'),loadOptions,{
           initial:savedTeamRoles,
-          onLoaded:adoptServerDefaults,
+          onLoaded:(options)=>adoptServerDefaults(options, 'defaultTeam'),
           async onSave(choices) {
             let expectedVersion=editorTeamVersion;
             if (pendingConflictVersion !== null) {
@@ -789,13 +789,7 @@ import research_library""")
       const opts = refresh ? await loaded.teamProfile.reload() : await loaded.teamProfile.load({force:true});
       if (!opts) { teamDefaultsState='error'; syncTeamSummary(); return false; }
       if (refresh) {
-        const wasDefaultDirty = loaded.defaultTeam.isDirty();
         await loaded.defaultTeam.reload();
-        if (!wasDefaultDirty && !loaded.defaultTeam.isDirty() && savedTeamVersion !== null) {
-          editorTeamVersion=savedTeamVersion;
-          pendingConflictVersion=null;
-          pendingConflictSummary='';
-        }
       }
       const wasFallback = useSystemDefaultFallback;
       teamDefaultsState='ready';
