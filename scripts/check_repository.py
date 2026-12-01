@@ -9,11 +9,22 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 BLOCKED_PATH = re.compile(r'(^|/)(\.runtime|\.env(?:\..*)?|验收证据|private\.json|settings\.json|secrets\.env|config\.local\.json|master\.key)(/|$)|\.(?:key|pem|db|sqlite3?)(?:-wal|-shm)?$')
-# 经审查的界面素材和合成工单截图按路径与摘要登记。
+# 经审查的界面素材和合成工单截图按路径与摘要登记（同一路径更新截图时保留历史已审摘要）。
 AUDITED_IMAGES = {
-    'docs/assets/autoloop-workbench.png': '8c9135cf7af4d3d50a32c9edf71f49918d4b6729c7a184b0eba08573b2a833f3',
-    'scripts/assets/odyssey-team/bowser.png': '86bb10f2a62cce0c9e05a7717fac976636a51c88a0d6176a704b843067c09e44',
-    'scripts/assets/odyssey-team/peach.png': '4d7e31f365ae31daa79fbd9b6468ce90e3002f46ad7367cb854e576eadfe9feb',
+    'docs/assets/autoloop-agent-team.png': {
+        '3ade3760aeb79df24dcaf9cdacf996f9f1d257b86cc74beb90dd05a2f0aa8144',
+        '8d2184168e16005c5b119caeac62bbc4802a69f15568e4c92d197ad74bac6bdb',
+    },
+    'docs/assets/autoloop-workbench.png': {
+        '8c9135cf7af4d3d50a32c9edf71f49918d4b6729c7a184b0eba08573b2a833f3',
+        'b8da6355d4809c2d9f0feee89eb2ae144c552bcc00e34d8f5786ae846f86e762',
+    },
+    'scripts/assets/odyssey-team/bowser.png': {
+        '86bb10f2a62cce0c9e05a7717fac976636a51c88a0d6176a704b843067c09e44',
+    },
+    'scripts/assets/odyssey-team/peach.png': {
+        '4d7e31f365ae31daa79fbd9b6468ce90e3002f46ad7367cb854e576eadfe9feb',
+    },
 }
 CREDENTIALS = [
     re.compile(rb'(?:gh[pousr]_|github_pat_|sk-proj-|xox[baprs]-)[A-Za-z0-9_-]{16,}'),
@@ -29,7 +40,10 @@ def check_file(name, data):
     if BLOCKED_PATH.search(name) or data.startswith(b'SQLite format 3\x00'):
         raise ValueError('禁止导入运行资料：' + name)
     if len(data) > 2_000_000 or b'\0' in data:
-        if AUDITED_IMAGES.get(name) != hashlib.sha256(data).hexdigest():
+        allowed = AUDITED_IMAGES.get(name)
+        digest = hashlib.sha256(data).hexdigest()
+        matched = (digest in allowed) if isinstance(allowed, (set, tuple, list)) else (allowed == digest)
+        if not matched:
             raise ValueError('需要单独审查二进制文件：' + name)
     if any(pattern.search(data) for pattern in CREDENTIALS):
         raise ValueError('发现疑似私人标识或凭据：' + name)
