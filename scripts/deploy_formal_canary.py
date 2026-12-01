@@ -42,10 +42,9 @@ SIDE_FILES = ("app", "formal_outer_canary_supervisor.py", "formal_outer_canary_w
 UPGRADE_MANIFEST = "upgrade.json"
 TEAM_BUTTON = b'id="outer-team-canary-submit"'
 AUTHORIZED_GOAL = b'id="outer-goal-team"'
+LEGACY_TEAM_ASSETS = ("goal_team.js", "goal_team.css", "task_presentation.js")
 TEAM_ASSETS = (
-    "goal_team.js",
-    "goal_team.css",
-    "task_presentation.js",
+    *LEGACY_TEAM_ASSETS,
     "frontend/config.js",
     "frontend/entry_config.js",
     "frontend/api.js",
@@ -410,7 +409,12 @@ def deployment_lock():
         yield
 
 
-def read_canary(*, team=None):
+def team_assets_for(workbench):
+    # 旧工作台入口使用普通脚本，模块版入口才会加载拆分后的资源。
+    return TEAM_ASSETS if b'<script type="module" src="/outer-canary/app.js"' in workbench else LEGACY_TEAM_ASSETS
+
+
+def read_canary(*, team=None, assets=None):
     fetch, get, known = read_legacy()
     home = fetch("/")
     workbench = fetch("/workbench")
@@ -423,7 +427,8 @@ def read_canary(*, team=None):
     if team is not None:
         require(team_visible == team, "正式团队灰度入口未达到目标状态")
     if team_visible:
-        for name in TEAM_ASSETS:
+        expected_assets = team_assets_for(workbench) if assets is None else assets
+        for name in expected_assets:
             require(fetch(f"/outer-canary/{name}"), f"团队灰度资源不可用：{name}")
     return known, team_visible
 
@@ -614,8 +619,8 @@ def write_upgrade_manifest(backup, manifest):
     atomic(backup / UPGRADE_MANIFEST, (json.dumps(manifest, indent=2) + "\n").encode(), 0o600)
 
 
-def assert_preserved(known, formal, side, *, team):
-    observed, _ = read_canary(team=team)
+def assert_preserved(known, formal, side, *, team, assets):
+    observed, _ = read_canary(team=team, assets=assets)
     side_now = read_side_state()
     require(known <= observed and formal <= read_state(), "切换后存在无法回读的原正式工单")
     require(all(ids <= side_now[name] for name, ids in side.items()), "切换后存在无法回读的侧灰度记录")
@@ -645,6 +650,7 @@ def upgrade(original, target):
             for name in names:
                 code_snapshot(live_roots[group] / name, previous[group] / name)
         require(code_state(previous) == before, "现役代码备份与切换前摘要不一致")
+        prior_assets = team_assets_for((previous["front"] / "outer-canary/index.html").read_bytes())
         manifest = {"version": 1, "port": 8765, "candidate": target, "prior_team": prior_team,
                     "config_sha256": config, "before": before, "after": after}
         write_upgrade_manifest(backup, manifest)
@@ -668,7 +674,7 @@ def upgrade(original, target):
             replace_code(candidate, live_roots)
             require(code_state(live_roots) == after, "升级文件与目标构建摘要不一致")
             start_canary()
-            assert_preserved(known, formal, side, team=True)
+            assert_preserved(known, formal, side, team=True, assets=TEAM_ASSETS)
             require(AUTHORIZED_GOAL in read_legacy()[0]("/"), "正式新单未开放授权目标模式")
             require(canary_config(originals) == (ports, config), "切换后现役灰度配置发生变动")
         except BaseException:
@@ -681,7 +687,7 @@ def upgrade(original, target):
             finally:
                 start_canary()
             if changed:
-                assert_preserved(known, formal, side, team=prior_team)
+                assert_preserved(known, formal, side, team=prior_team, assets=prior_assets)
             print("升级失败，已恢复升级前服务。", flush=True)
             raise
         print(f"正式灰度已升级至 {target}，原工单与侧灰度记录可读。", flush=True)
@@ -702,6 +708,7 @@ def rollback_upgrade(backup):
     require(all(path.is_dir() and not path.is_symlink() for path in previous.values())
             and code_state(previous) == before and all(all(files.values()) for files in before.values()),
             "灰度升级恢复点代码摘要不一致")
+    prior_assets = team_assets_for((previous["front"] / "outer-canary/index.html").read_bytes())
     ports, config = canary_config()
     require(list(config) == manifest["config_sha256"], "现役灰度配置与恢复点不一致")
     current = code_state(live_roots)
@@ -722,7 +729,7 @@ def rollback_upgrade(backup):
         require(code_state(live_roots) == before, "回退后代码摘要不一致")
     finally:
         start_canary()
-    assert_preserved(known, formal, side, team=manifest["prior_team"])
+    assert_preserved(known, formal, side, team=manifest["prior_team"], assets=prior_assets)
     print("正式灰度已回退至本次升级前，现役数据库保留在原位置。", flush=True)
 
 
