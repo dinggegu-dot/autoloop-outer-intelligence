@@ -19,7 +19,7 @@ from superagent.goal_engine import GoalEngine
 from superagent.goal_team_records import public_live_activity
 from superagent.goal_team_repair import classify_local_fast_repair
 from superagent.local_references import inspect_local_path, validate_templates
-from superagent.team_profiles import ANTIGRAVITY, CODEX, new_team_profile, role_capabilities
+from superagent.team_profiles import ANTIGRAVITY, CODEX, SANDBOX_VERIFICATION_VERSION, new_team_profile, role_capabilities
 from superagent.team_stats import compute_team_stats
 from workbench import Problem, Store
 
@@ -28,9 +28,9 @@ class LocalFastRepairTest(TestCase):
     def _sample(self, *, step=0, elapsed=30, budget=600, repairs=0, digest='a' * 64):
         contract = {
             'criteria': [
-                {'criterion_id': 'c1', 'required': True, 'verification_type': 'AUTOMATED',
+                {'criterion_id': 'c1', 'required': True, 'verification_type': 'DETERMINISTIC', 'verifier_id': 'json-artifact',
                  'test_spec': {'path': 'a.json'}},
-                {'criterion_id': 'c2', 'required': True, 'verification_type': 'AUTOMATED',
+                {'criterion_id': 'c2', 'required': True, 'verification_type': 'DETERMINISTIC', 'verifier_id': 'json-artifact',
                  'test_spec': {'path': 'b.json'}},
             ],
         }
@@ -49,7 +49,7 @@ class LocalFastRepairTest(TestCase):
                 'repairs': repairs,
                 'decisions': [],
                 'checkpoint': {'digest': digest, 'files': {'a.json': '1' * 64, 'b.json': '2' * 64}},
-                'outer': {'mandate': {'budget_seconds': budget}},
+                'outer': {'mandate': {'budget_seconds': budget}, 'acceptance_contract': contract},
             },
         }
         assignment = {'id': 'assign-1', 'version': 1, 'step': step}
@@ -72,20 +72,22 @@ class LocalFastRepairTest(TestCase):
         self.assertTrue(GoalEngine._try_local_fast_repair(task, assignment, rows, contract))
         self.assertEqual(task['goal_execution']['stage'], 'repair')
         self.assertEqual(task['goal_execution']['decisions'][-1]['kind'], 'local_fast_repair')
+        self.assertEqual(task['goal_execution']['repairs'], 1)
 
         # 同版本同错误不原地打转，直接升格外层协调
+        task['goal_execution']['checkpoint']['digest'] = 'b' * 64
         self.assertFalse(GoalEngine._try_local_fast_repair(task, assignment, rows, contract))
         self.assertEqual(task['goal_execution']['decisions'][-1]['kind'], 'local_fast_repair_escalated')
         self.assertEqual(task['goal_execution']['decisions'][-1]['reason'], 'repeated_failure')
 
         # 换了新产物仍有不同局部失败时，允许第 2 次快修；第 3 次超额升格
-        task['goal_execution']['checkpoint']['digest'] = 'b' * 64
         rows2 = [{'id': 'c1', 'status': 'FAIL', 'passed': False, 'detail': 'missing field x'}, rows[1]]
         self.assertTrue(GoalEngine._try_local_fast_repair(task, assignment, rows2, contract))
+        self.assertEqual(task['goal_execution']['repairs'], 2)
         task['goal_execution']['checkpoint']['digest'] = 'c' * 64
         rows3 = [{'id': 'c1', 'status': 'FAIL', 'passed': False, 'detail': 'wrong type'}, rows[1]]
         self.assertFalse(GoalEngine._try_local_fast_repair(task, assignment, rows3, contract))
-        self.assertEqual(task['goal_execution']['decisions'][-1]['reason'], 'cap_exceeded')
+        self.assertEqual(task['goal_execution']['decisions'][-1]['reason'], 'repair_limit_reached')
 
     def test_cross_stage_low_budget_scope_and_mixed_failures_escalate(self):
         # 跨阶段回归（当前 step=1，但 step=0 的 c1 失败）
@@ -112,12 +114,39 @@ class LocalFastRepairTest(TestCase):
         ]
         self.assertEqual(classify_local_fast_repair(task, assignment, rows, contract)['reason'], 'mixed_or_inconclusive')
 
+    def test_fast_repair_checks_dispatch_budget_and_keeps_existing_retention(self):
+        task, assignment, contract = self._sample(elapsed=540, budget=600)
+        rows = [{'id': 'c1', 'status': 'FAIL', 'passed': False, 'detail': 'bad json'}]
+        self.assertEqual(classify_local_fast_repair(task, assignment, rows, contract,
+                         review_seconds=50, repair_seconds=12)['reason'], 'budget_low')
+        task.update(calls=3, max_calls=4)
+        self.assertFalse(GoalEngine._try_local_fast_repair(task, assignment, rows, contract))
+        self.assertEqual(task['goal_execution']['decisions'][-1]['reason'], 'budget_low')
+
+        prior = {'path': 'frozen.txt', 'sha256': 'c' * 64}
+        state = task['goal_execution']
+        state['checkpoint']['files']['frozen.txt'] = prior['sha256']
+        state['coordination_retention'] = [prior]
+        task['max_calls'] = 10
+        self.assertTrue(GoalEngine._try_local_fast_repair(task, assignment, rows, contract))
+        self.assertIn(prior, state['coordination_retention'])
+        self.assertFalse(GoalEngine._try_local_fast_repair(task, assignment,
+                         [{'id': 'c2', 'status': 'FAIL', 'passed': False, 'detail': 'regressed'}], contract))
+
+        task, assignment, contract = self._sample()
+        task['goal_execution']['coordination_retention'] = [{'path':'A.json', 'sha256':'1' * 64}]
+        self.assertEqual(classify_local_fast_repair(task, assignment, rows, contract)['reason'], 'scope_conflict')
+        task['goal_execution']['coordination_retention'] = []
+        contract['criteria'][0]['verification_type'] = 'MODEL_REVIEW'
+        self.assertEqual(classify_local_fast_repair(task, assignment, rows, contract)['reason'], 'non_deterministic_failure')
+
 
 class AntigravitySandboxVerifyTest(TestCase):
     def test_role_capabilities_and_sandboxed_verifiers(self):
         profile = new_team_profile()
         self.assertTrue(role_capabilities(profile, 'implementer')['shell'])
-        mixed = dict(profile, role_runtimes={'implementer': ANTIGRAVITY, 'advisor': ANTIGRAVITY, 'reviewer': ANTIGRAVITY})
+        mixed = dict(profile, version=SANDBOX_VERIFICATION_VERSION,
+                     role_runtimes={'implementer': ANTIGRAVITY, 'advisor': ANTIGRAVITY, 'reviewer': ANTIGRAVITY})
         self.assertTrue(role_capabilities(mixed, 'implementer')['sandbox_verify'])
         self.assertFalse(role_capabilities(mixed, 'implementer')['shell'])
         self.assertFalse(role_capabilities(mixed, 'advisor')['sandbox_verify'])
@@ -129,7 +158,6 @@ class AntigravitySandboxVerifyTest(TestCase):
             (root / 'bad.json').write_text('{invalid', encoding='utf-8')
             (root / 'app.py').write_text('def add(a, b):\n    return a + b\n', encoding='utf-8')
             (root / 'broken.py').write_text('def broken(:\n', encoding='utf-8')
-            (root / 'link.json').symlink_to(root / 'good.json')
 
             receipts = run_sandboxed_verifications(root, [
                 {'kind': 'json_parse', 'target': 'good.json'},
@@ -140,20 +168,31 @@ class AntigravitySandboxVerifyTest(TestCase):
             self.assertEqual([r['status'] for r in receipts], ['completed', 'failed', 'completed', 'failed'])
             self.assertTrue(all(r['name'] == 'antigravity_sandbox_verify' and r['settled'] for r in receipts))
 
+            for req in ([{'kind':'python_unittest', 'target':'app.py'}],
+                        [{'kind':'node_syntax', 'target':'test.mjs'}]):
+                (root / 'test.mjs').write_text('export {};')
+                receipt, = run_sandboxed_verifications(root, req, use_seatbelt=False)
+                self.assertEqual(receipt['exit_code'], -1)
+                self.assertIn('未启动', receipt['stderr'])
+
             for bad_req in (
                 [{'kind': 'shell', 'target': 'app.py'}],
                 [{'kind': 'json_parse', 'target': '../outside.json'}],
-                [{'kind': 'json_parse', 'target': 'link.json'}],
                 [{'kind': 'python_syntax', 'target': 'good.json'}],
                 [{'kind': 'json_parse', 'target': 'good.json'}] * 7,
             ):
                 with self.subTest(bad_req=bad_req), self.assertRaises(ValueError):
                     run_sandboxed_verifications(root, bad_req, use_seatbelt=False)
 
-            policy = _verify_seatbelt(root, root / 'tmp')
+            (root / 'link.json').symlink_to(root / 'good.json')
+            with self.assertRaises(ValueError):
+                run_sandboxed_verifications(root, [{'kind':'json_parse', 'target':'link.json'}])
+
+            policy = _verify_seatbelt(root, '/usr/bin/python3')
             self.assertIn('(deny network*)', policy)
             self.assertIn('(deny file-write*)', policy)
-            self.assertIn('.ssh', policy)
+            self.assertIn('(deny default)', policy)
+            self.assertNotIn('(allow file-write*', policy)
 
 
 class TeamStatsAndLiveActivityTest(TestCase):

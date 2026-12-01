@@ -20,6 +20,7 @@ CURRENT_VERSION = 2
 SELECTED_VERSION = 3
 MIXED_VERSION = 4
 CATALOGUE_VERSION = 5
+SANDBOX_VERIFICATION_VERSION = 6
 CODEX = 'codex-app-server'
 ANTIGRAVITY = 'antigravity-cli'
 ANTIGRAVITY_SANDBOX_VERIFY_ROLES = frozenset(('lead', 'implementer', 'reviewer'))
@@ -124,7 +125,8 @@ def new_team_profile(selections=None):
         return deepcopy(PROFILES[CURRENT_VERSION])
     mixed = isinstance(selections, dict) and any(isinstance(choice, dict) and choice.get('runtime') == ANTIGRAVITY
                                                 for choice in selections.values())
-    profile = _selected_profile(selections, selectable_agents(include_antigravity=mixed), version=CATALOGUE_VERSION)
+    version = SANDBOX_VERIFICATION_VERSION if mixed else CATALOGUE_VERSION
+    profile = _selected_profile(selections, selectable_agents(include_antigravity=mixed), version=version)
     if not supported(profile):
         raise ValueError('当前工单版本尚未登记这组小队选项')
     return profile
@@ -165,12 +167,14 @@ def supported(profile):
     version = profile['version']
     if version in PROFILES:
         return profile == PROFILES[version]
-    registry = {SELECTED_VERSION: V3_AGENTS, MIXED_VERSION: V4_AGENTS, CATALOGUE_VERSION: V5_AGENTS}.get(version)
+    registry = {SELECTED_VERSION: V3_AGENTS, MIXED_VERSION: V4_AGENTS, CATALOGUE_VERSION: V5_AGENTS,
+                SANDBOX_VERIFICATION_VERSION: V5_AGENTS}.get(version)
     if registry is None or 'selections' not in profile:
         return False
     try:
-        return profile == _selected_profile(profile['selections'], registry,
-                                            version=CATALOGUE_VERSION if version == CATALOGUE_VERSION else SELECTED_VERSION)
+        expected = _selected_profile(profile['selections'], registry,
+                                     version=version if version >= CATALOGUE_VERSION else SELECTED_VERSION)
+        return profile == expected and (version != SANDBOX_VERIFICATION_VERSION or uses_antigravity(expected))
     except ValueError:
         return False
 
@@ -198,7 +202,8 @@ def role_capabilities(profile, role):
             'runtime': runtime,
             'read_workspace': True,
             'write_workspace': writable,
-            'sandbox_verify': role in ANTIGRAVITY_SANDBOX_VERIFY_ROLES,
+            'sandbox_verify': (profile['version'] == SANDBOX_VERIFICATION_VERSION
+                               and role in ANTIGRAVITY_SANDBOX_VERIFY_ROLES),
             'shell': False,
         }
     return {
@@ -235,8 +240,12 @@ def invoke_role(profile, role, **kwargs):
     adapter = ROLE_ADAPTERS.get(runtime)
     if adapter is None:
         raise ValueError('本机尚未安装本单指定的角色执行器')
-    if runtime == ANTIGRAVITY and 'sandbox_verify' not in kwargs and role in ANTIGRAVITY_SANDBOX_VERIFY_ROLES:
-        kwargs = {**kwargs, 'sandbox_verify': True}
+    if runtime == ANTIGRAVITY:
+        allowed = role_capabilities(profile, role)['sandbox_verify']
+        requested = kwargs.get('sandbox_verify', allowed)
+        if type(requested) is not bool or (requested and not allowed):
+            raise ValueError('该角色未获本机沙箱自测授权')
+        kwargs = {**kwargs, 'sandbox_verify': requested}
     return adapter(model=profile['roles'][role], **kwargs)
 
 

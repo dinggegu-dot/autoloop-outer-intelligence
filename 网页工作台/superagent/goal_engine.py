@@ -1779,7 +1779,16 @@ class GoalEngine:
         from superagent.goal_team_repair import classify_local_fast_repair
 
         state = flow(task)
-        verdict = classify_local_fast_repair(task, assignment, rows, contract, repair_limit=REPAIR_LIMIT)
+        slots = task.get('max_calls')
+        pending = state.get('team_pending_repair')
+        minimum = MIN_REPAIR_ASSIGNMENT_SECONDS if pending else MIN_TEAM_ASSIGNMENT_SECONDS
+        role_ready = not profile(state) or GoalEngine._team_role_slots(state) >= (
+            (1 if 'review_only' in pending else 2) if pending else (5 if team_review_mode(task, 'repair') else 1))
+        verdict = classify_local_fast_repair(
+            task, assignment, rows, contract, repair_limit=REPAIR_LIMIT,
+            review_seconds=GoalEngine._minimum_review_seconds(task), repair_seconds=minimum if profile(state) else 10,
+            dispatch_calls=slots - task.get('calls', 0) if slots is not None else None, role_ready=role_ready,
+        )
         if not verdict['eligible']:
             decision(task, 'local_fast_repair_escalated', assignment=assignment['id'],
                      reason=verdict['reason'], failed=verdict['failed_ids'],
@@ -1798,6 +1807,9 @@ class GoalEngine:
         state.setdefault('team_review_retries', {})[key] = True
         if phase == 'repair':
             state['coordination_retention'] = verdict['retained']
+            state['repairs'] += 1
+        else:
+            state['rechecks'] = state.get('rechecks', 0) + 1
         state['stage'] = phase
         task['phase'] = phase
         decision(task, 'local_fast_repair', assignment=assignment['id'], next_phase=phase,

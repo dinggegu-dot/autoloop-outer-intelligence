@@ -21,7 +21,8 @@ _SCOPE_CONFLICT_MARKERS = (
 def classify_local_fast_repair(task, assignment, rows, contract, *,
                                max_repair_attempts=LOCAL_FAST_REPAIR_LIMIT,
                                min_budget_seconds=LOCAL_FAST_REPAIR_MIN_BUDGET_SECONDS,
-                               repair_limit=3):
+                               repair_limit=3, review_seconds=10, repair_seconds=10,
+                               dispatch_calls=None, role_ready=True):
     """区分单步可自定位的局部验收失败与需升格给外层协调的复杂失败。"""
     state = task.get('goal_execution') or {}
     criteria = {row['criterion_id']: row for row in contract['criteria']}
@@ -41,6 +42,10 @@ def classify_local_fast_repair(task, assignment, rows, contract, *,
         return dict(eligible=False, phase=None, reason='cross_stage_failure', failed_ids=failed_ids,
                     failed_paths=[], retained=[], signature='', attempt=0, max_attempts=0)
 
+    if any(criteria[row['id']].get('verification_type') != 'DETERMINISTIC' for row in failed):
+        return dict(eligible=False, phase=None, reason='non_deterministic_failure', failed_ids=failed_ids,
+                    failed_paths=[], retained=[], signature='', attempt=0, max_attempts=0)
+
     kinds = {row['status'] for row in failed}
     phase = {'FAIL': 'repair', 'ERROR': 'review'}.get(next(iter(kinds))) if len(kinds) == 1 else None
     if not phase:
@@ -54,14 +59,21 @@ def classify_local_fast_repair(task, assignment, rows, contract, *,
 
     mandate = ((state.get('outer') or {}).get('mandate') or state.get('mandate') or {})
     budget = mandate.get('budget_seconds')
-    elapsed = task.get('elapsed_seconds', 0)
-    if isinstance(budget, (int, float)) and isinstance(elapsed, (int, float)) and budget - elapsed < min_budget_seconds:
+    elapsed = task.get('elapsed_seconds')
+    next_calls = 2 if phase == 'repair' else 1
+    minimum = max(min_budget_seconds, review_seconds + (repair_seconds if phase == 'repair' else 0))
+    if (type(budget) is not int or type(elapsed) not in (int, float) or not 0 <= elapsed <= budget
+            or budget - elapsed < minimum or (dispatch_calls is not None and dispatch_calls < next_calls)
+            or (phase == 'repair' and not role_ready)):
         return dict(eligible=False, phase=None, reason='budget_low', failed_ids=failed_ids,
                     failed_paths=[], retained=[], signature='', attempt=0, max_attempts=0)
 
     if phase == 'repair' and state.get('repairs', 0) >= repair_limit:
         return dict(eligible=False, phase=None, reason='repair_limit_reached', failed_ids=failed_ids,
                     failed_paths=[], retained=[], signature='', attempt=0, max_attempts=0)
+    if phase == 'review' and state.get('rechecks', 0):
+        return dict(eligible=False, phase=None, reason='review_already_retried', failed_ids=failed_ids,
+                    failed_paths=[], retained=[], signature='', attempt=0, max_attempts=1)
 
     cap = 1 if phase == 'review' else max(1, int(max_repair_attempts))
     key = f"{assignment['version']}:{assignment['step']}:{phase}"
@@ -75,10 +87,8 @@ def classify_local_fast_repair(task, assignment, rows, contract, *,
         count = 1 if legacy_used else 0
         signatures = []
 
-    artifact_digest = (state.get('checkpoint') or {}).get('digest') or ''
     signature = sha256({
         'step': assignment['step'],
-        'artifact': artifact_digest,
         'failed': sorted((row['id'], row['status'], str(row.get('detail') or '')) for row in failed),
     })
     if signature in signatures:
@@ -88,23 +98,29 @@ def classify_local_fast_repair(task, assignment, rows, contract, *,
         return dict(eligible=False, phase=None, reason='cap_exceeded', failed_ids=failed_ids,
                     failed_paths=[], retained=[], signature=signature, attempt=count, max_attempts=cap)
 
-    failed_paths = sorted({
-        path for row in failed
-        for path in (criteria[row['id']]['test_spec'].get('path',
-                     criteria[row['id']]['test_spec'].get('script')),)
-        if path
-    })
+    def criterion_path(row):
+        spec = criteria[row['id']].get('test_spec') or {}
+        return spec.get('path') or spec.get('script')
+
+    failed_paths = {criterion_path(row) for row in failed}
     retained = []
     if phase == 'repair':
-        passed_paths = {
-            criteria[row['id']]['test_spec'].get('path', criteria[row['id']]['test_spec'].get('script'))
-            for row in rows if row.get('passed') and row['id'] in criteria
-        }
+        from unicodedata import normalize
+
+        def file_key(path):
+            return normalize('NFD', path).casefold()
+
+        protected = {item['path']: item['sha256'] for item in state.get('coordination_retention') or ()}
+        if None in failed_paths or {file_key(path) for path in failed_paths} & {file_key(path) for path in protected}:
+            return dict(eligible=False, phase=None, reason='scope_conflict', failed_ids=failed_ids,
+                        failed_paths=sorted(failed_paths - {None}), retained=[], signature=signature,
+                        attempt=count, max_attempts=cap)
         files = (state.get('checkpoint') or {}).get('files') or {}
+        mutable = {file_key(path) for path in failed_paths}
         retained = [
-            {'path': path, 'sha256': value}
-            for path, value in files.items()
-            if path in passed_paths - set(failed_paths)
+            {'path': path, 'sha256': value} for path, value in sorted(
+                {**{path: value for path, value in files.items() if file_key(path) not in mutable}, **protected}.items()
+            )
         ]
 
     return dict(
@@ -112,7 +128,7 @@ def classify_local_fast_repair(task, assignment, rows, contract, *,
         phase=phase,
         reason='transient_verifier_error' if phase == 'review' else 'local_deterministic_failure',
         failed_ids=failed_ids,
-        failed_paths=failed_paths,
+        failed_paths=sorted(failed_paths - {None}),
         retained=retained,
         signature=signature,
         attempt=count + 1,
