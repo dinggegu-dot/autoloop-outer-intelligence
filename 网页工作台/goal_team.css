@@ -738,9 +738,9 @@ body:has(.goal-formal) > .mast nav a[href="/workbench"] { background: #edf3f8; }
 .team-profile-actions > .team-profile-save:disabled { opacity: .55; cursor: default; }
 #formal-default-team { margin-block-end: 16px; }
 #formal-default-team .team-profile-options { margin-block-end: 0; container-type: inline-size; }
-@container (min-width: 680px) {
+@container (min-width: 720px) {
   #formal-default-team .team-profile-role {
-    grid-template-columns: minmax(9.5rem, 1.35fr) minmax(8.5rem, 1.1fr) minmax(11rem, 1.45fr) minmax(7.5rem, .95fr);
+    grid-template-columns: minmax(9rem, 1.3fr) minmax(8rem, 1fr) minmax(10.5rem, 1.35fr) minmax(10.5rem, 1.15fr);
     align-items: center;
   }
   #formal-default-team .team-profile-role-head,

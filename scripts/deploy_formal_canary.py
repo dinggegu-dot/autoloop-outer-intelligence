@@ -42,7 +42,15 @@ SIDE_FILES = ("app", "formal_outer_canary_supervisor.py", "formal_outer_canary_w
 UPGRADE_MANIFEST = "upgrade.json"
 TEAM_BUTTON = b'id="outer-team-canary-submit"'
 AUTHORIZED_GOAL = b'id="outer-goal-team"'
-TEAM_ASSETS = ("goal_team.js", "goal_team.css", "task_presentation.js")
+TEAM_ASSETS = (
+    "goal_team.js",
+    "goal_team.css",
+    "task_presentation.js",
+    "frontend/config.js",
+    "frontend/entry_config.js",
+    "frontend/api.js",
+    "frontend/formal_bridge.js",
+)
 
 
 def require(condition, message):

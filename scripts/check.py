@@ -15,9 +15,9 @@ def main():
     run([sys.executable,'-B','scripts/check_repository.py'],ROOT)
     run([sys.executable,'-B','-m','unittest','discover','-s','scripts','-q'], ROOT)
     run(['git','diff','--check','origin/main...HEAD'], ROOT)
-    for file in sorted(BOARD.glob('*.js')):
+    for file in sorted([*BOARD.glob('*.js'), *(BOARD / 'frontend').glob('*.js')]):
         run(['node','--check',str(file)],BOARD)
-    run(['node','--test','test_journey.mjs','test_presentation.mjs'],BOARD)
+    run(['node','--test','test_journey.mjs','test_presentation.mjs','test_frontend_modules.mjs'],BOARD)
     run(['node','--test','scripts/test_pinned_ticket_delivery.mjs'],ROOT)
     run([sys.executable,'-B','-m','unittest','discover','-q'],BOARD)
     modules=['superagent.'+p.stem for p in sorted((BOARD/'superagent').glob('test_*.py'))]

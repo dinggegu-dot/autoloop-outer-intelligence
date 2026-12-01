@@ -28,4 +28,34 @@ class SessionIsolationTest(unittest.TestCase):
         self.assertTrue(check(8765,'production'));self.assertTrue(check(8766,'fixture'))
         self.assertFalse(check(8765,'fixture'));self.assertFalse(check(8766,'production'));self.assertFalse(check(8765,'old'))
 
+    def test_standalone_server_whitelists_all_shared_frontend_modules(self):
+        from pathlib import Path
+        frontend_dir = Path(__file__).resolve().parent / 'frontend'
+        modules = sorted(p.name for p in frontend_dir.glob('*.js'))
+        self.assertGreaterEqual(len(modules), 14)
+        for name in modules:
+            handler = Handler.__new__(Handler)
+            handler.local = lambda: True
+            handler.headers = {}
+            handler.server = SimpleNamespace(odyssey_assets=None, afr_panel=None)
+            handler.path = '/frontend/' + name
+            handler.respond = Mock()
+            handler.send_error = Mock()
+            handler.do_GET()
+            handler.send_error.assert_not_called()
+            handler.respond.assert_called_once()
+            body, ctype = handler.respond.call_args.args
+            self.assertEqual(ctype, 'text/javascript; charset=utf-8')
+            self.assertGreater(len(body), 0)
+        traversal = Handler.__new__(Handler)
+        traversal.local = lambda: True
+        traversal.headers = {}
+        traversal.server = SimpleNamespace(odyssey_assets=None, afr_panel=None)
+        traversal.path = '/frontend/../server.py'
+        traversal.respond = Mock()
+        traversal.send_error = Mock()
+        traversal.do_GET()
+        traversal.send_error.assert_called_once_with(404)
+        traversal.respond.assert_not_called()
+
 if __name__=='__main__':unittest.main()

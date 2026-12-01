@@ -276,7 +276,12 @@ class Handler(BaseHTTPRequestHandler):
         files = {path: 'index.html' for path in ('/', '/index.html', '/workbench')}
         for name in ('style.css','app.js','outer.js','goal_team.js','goal_team.css','intake_dialog.js','cover.css','cover.js',
                      'world.css','odyssey.css','kingdoms.js','globe.js','kingdom_relief.js','travel_art.js',
-                     'vendor/three.module.js','vendor/three.core.js','task_presentation.js','journey.js'):
+                     'vendor/three.module.js','vendor/three.core.js','task_presentation.js','journey.js',
+                     'frontend/config.js','frontend/entry_config.js','frontend/api.js','frontend/dom_helpers.js',
+                     'frontend/blind_review.js','frontend/degraded_view.js','frontend/ticket_projection.js',
+                     'frontend/team_defaults.js','frontend/draft_preview.js','frontend/ticket_sections.js',
+                     'frontend/ticket_detail.js','frontend/home_queue.js','frontend/formal_dom.js',
+                     'frontend/formal_intake.js','frontend/formal_bridge.js'):
             files['/'+name] = name
         if getattr(self.server,'afr_panel',None):
             files.update({'/afr':'afr.html','/afr.js':'afr.js'})
