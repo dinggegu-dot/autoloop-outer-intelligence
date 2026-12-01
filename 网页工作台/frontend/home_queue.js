@@ -1,6 +1,7 @@
 // 正式工作台首页队列、摘要条、筛选与同壳团队工单舞台控制器。
 
 import { ENTRY_CONFIG } from './entry_config.js';
+import { createOuterStreamClient } from './sse_client.js';
 import { ordinaryHomeList, projectFormalOrdinaryDecisions } from './ticket_projection.js';
 
 export { ordinaryHomeList, projectFormalOrdinaryDecisions };
@@ -71,6 +72,7 @@ export function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary
   const {
     stageRoot,
     openNewTicket,
+    onCloneTicket = null,
     canaryRequest,
     onSearchChange,
     clearOrdinaryFocus,
@@ -248,6 +250,7 @@ export function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary
             inlineShell: true,
             onReturnHome: ({ fromRoute } = {}) => leaveStage({ fromRoute }),
             onNewTicket: openNewTicket,
+            onCloneTicket,
             viewChanged: () => {
               if (!stageBooting && !inStage()) enterStage('团队工单簿');
             },
@@ -717,10 +720,40 @@ export function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary
     if (inStage()) stageApi?.refresh();
     else refresh();
   });
-  document.addEventListener('visibilitychange', refresh);
-  window.addEventListener('pageshow', refresh);
-  window.addEventListener('online', refresh);
-  setInterval(refresh, 10000);
+  let homeStream = null;
+  let homeStreamActive = false;
+  function syncHomeStream() {
+    if (!homeStream) return;
+    const shouldRun = !document.hidden && !taskView.hidden && !inStage();
+    if (shouldRun && !homeStreamActive) {
+      homeStream.start('');
+      homeStreamActive = true;
+    } else if (!shouldRun && homeStreamActive) {
+      homeStream.stop();
+      homeStreamActive = false;
+    }
+  }
+  homeStream = createOuterStreamClient({
+    baseEndpoint: config.streamEndpoint || '/api/outer-canary/stream',
+    onSnapshot: async data => {
+      if (!data || data.enabled !== true || !Array.isArray(data.drafts) || inStage()) return;
+      if (!data.drafts.length && data.goal_team_enabled !== true) return;
+      canaryConfirmedEnabled = true;
+      lastDraftsData = data;
+      try {
+        if (!projection) await loadGoalTeamModule();
+        applyDraftsPayload(data);
+      } catch {}
+    },
+  });
+  document.addEventListener('visibilitychange', () => { syncHomeStream(); refresh(); });
+  window.addEventListener('pageshow', () => { syncHomeStream(); refresh(); });
+  window.addEventListener('online', () => { syncHomeStream(); refresh(); });
+  setInterval(() => {
+    syncHomeStream();
+    if (!homeStream.isConnected()) refresh();
+  }, 10000);
+  syncHomeStream();
   document.querySelector('.nav-item[data-view="tasks"] .nav-count')?.setAttribute('hidden', '');
   decisions.hidden = false;
 

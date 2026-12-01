@@ -2,12 +2,15 @@
 // 替代原先塞在 prepare_formal_canary.py 里的约 700 行内联 JavaScript 字符串。
 
 import { ENTRY_CONFIG } from './entry_config.js';
+import { mountLocalRefPicker } from './local_refs.js';
 import {
   createTeamDefaultsSync,
   DEFAULT_TEAM_STORAGE_KEY,
   teamRecipient,
   teamUsesAntigravity,
 } from './team_defaults.js';
+import { mountTeamStatsPanel } from './team_stats_panel.js';
+import { createTemplateStore, mountTemplateBar } from './ticket_templates.js';
 
 const REVIEW_MODE_SUMMARY = {
   '': '简单直接做，复杂再比较',
@@ -53,6 +56,9 @@ export function mountFormalIntake({
   let submitGeneration = 0;
   let pendingTeamSubmit = null;
   let pendingTeamDraft = null;
+  let localRefPicker = null;
+  let templateBar = null;
+  let teamStatsPanel = null;
 
   const sync = createTeamDefaultsSync({
     request: canaryRequest,
@@ -187,7 +193,9 @@ export function mountFormalIntake({
     const google = teamUsesAntigravity(choices);
     const recipient = teamRecipient(google);
     const label = node('#outer-team-consent-label');
-    const title = '允许把本单填写的名称、目标和完成标准发送给 ' + recipient;
+    const selectedRefs = localRefPicker?.getSelected?.() || [];
+    const refNote = selectedRefs.length ? `（含 ${selectedRefs.length} 份本机只读参考摘录）` : '';
+    const title = '允许把本单填写的名称、目标和完成标准' + refNote + '发送给 ' + recipient;
     if (label && label.textContent !== title) {
       teamConsent.checked = false;
       label.textContent = title;
@@ -412,9 +420,71 @@ export function mountFormalIntake({
   });
   form?.addEventListener('reset', () => setTimeout(() => {
     clearPendingSubmit(false);
+    localRefPicker?.clear?.();
     teamProfile?.apply(sync.savedRoles);
     syncTeamMode();
   }, 0));
+
+  const templateAnchor = node('#outer-template-bar');
+  if (templateAnchor && form) {
+    const templateStore = createTemplateStore({ request: canaryRequest, config, storage });
+    templateBar = mountTemplateBar({
+      container: templateAnchor,
+      form,
+      store: templateStore,
+      onApplied: () => {
+        formEditVersion += 1;
+        if (teamConsent) teamConsent.checked = false;
+        clearPendingIfDraftChanged();
+        syncTeamMode();
+      },
+    });
+  }
+
+  const localRefsAnchor = node('#outer-local-refs-anchor');
+  if (localRefsAnchor) {
+    localRefPicker = mountLocalRefPicker({
+      container: localRefsAnchor,
+      request: canaryRequest,
+      config,
+      idPrefix: 'outer-create-ref',
+      onChange: () => {
+        formEditVersion += 1;
+        if (teamConsent) teamConsent.checked = false;
+        clearPendingIfDraftChanged();
+        syncConsentRecipient();
+      },
+    });
+  }
+
+  const statsAnchor = node('#formal-team-stats-anchor');
+  if (statsAnchor && canaryRequest) {
+    teamStatsPanel = mountTeamStatsPanel({
+      container: statsAnchor,
+      request: canaryRequest,
+      config,
+    });
+  }
+
+  function openWithClone(cloneConfig) {
+    if (!cloneConfig || !form) return;
+    clearPendingSubmit(true);
+    localRefPicker?.clear?.();
+    if (teamMode) teamMode.checked = true;
+    if (form.elements.name) form.elements.name.value = cloneConfig.name || '';
+    if (form.elements.goal) form.elements.goal.value = cloneConfig.goal || '';
+    if (form.elements.acceptance) form.elements.acceptance.value = cloneConfig.acceptance || '';
+    const modeSelect = node('#outer-team-review-mode');
+    if (modeSelect) modeSelect.value = cloneConfig.team_review_mode || '';
+    if (cloneConfig.team_roles && teamProfile) {
+      teamProfile.apply(cloneConfig.team_roles);
+    }
+    if (teamConsent) teamConsent.checked = false;
+    formEditVersion += 1;
+    syncTeamMode();
+    showModal('#task-dialog');
+    if (intakeStatus) intakeStatus.textContent = '已按原工单配置填入表单，请核对后重新勾选发送许可再提交。';
+  }
 
   async function buildSubmitBody({ synthetic, submitter }) {
     if (synthetic) {
@@ -457,8 +527,10 @@ export function mountFormalIntake({
       throw Error('表单内容已变更，请核对后重新提交。');
     }
     const name = form.elements.name.value.trim();
-    const goal = form.elements.goal.value.trim();
-    if (!goal) throw Error('请填写希望完成的目标。');
+    const rawGoal = form.elements.goal.value.trim();
+    if (!rawGoal) throw Error('请填写希望完成的目标。');
+    const refBlock = localRefPicker?.formatBlock?.() || '';
+    const goal = refBlock ? `${rawGoal}\n\n${refBlock}`.slice(0, 6000) : rawGoal;
     const acceptance = form.elements.acceptance.value.trim();
     let reqId = getRequestId();
     if (!reqId) {
@@ -604,11 +676,14 @@ export function mountFormalIntake({
   return {
     handleSubmit,
     handleNewParam,
+    openWithClone,
     syncTeamMode,
     syncTeamSummary,
     syncConsentRecipient,
     buildSubmitBody,
     sync,
+    refreshStats: () => teamStatsPanel?.load?.(),
+    refreshTemplates: () => templateBar?.refresh?.(),
     getPendingSubmit: () => pendingTeamSubmit,
     setPendingSubmitForTest: val => { pendingTeamSubmit = val; syncPendingSubmitUI(); },
     setEnsureReadyForTest: fn => { ensureTeamDefaultsReady = fn; },

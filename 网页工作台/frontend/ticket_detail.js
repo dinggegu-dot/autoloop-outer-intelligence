@@ -4,7 +4,9 @@ import { ENTRY_CONFIG } from './entry_config.js';
 import { outerCommandUrl } from './config.js';
 import { button, copy, details, el, position, restorePosition, time } from './dom_helpers.js';
 import { draftPreviewKey, draftStore, stagedPreferenceKey } from './draft_preview.js';
+import { createOuterStreamClient } from './sse_client.js';
 import { teamRecipient } from './team_defaults.js';
+import { extractCloneConfig } from './ticket_templates.js';
 import {
   anchors,
   canContinue,
@@ -37,6 +39,7 @@ export function mountGoalTeam(root, {
   inlineShell = false,
   onReturnHome = null,
   onNewTicket = null,
+  onCloneTicket = null,
   onDraftsChange = null,
 } = {}) {
   const effectiveConfig = config || ENTRY_CONFIG;
@@ -68,6 +71,23 @@ export function mountGoalTeam(root, {
   let loadVersion = 0, listKey = '', detailKey = '', focusNext = false, returnFocus = '', confirmation = null;
   let openDirection = null, sessionExpired = false, activeRefreshVersion = 0, refreshAbort = null;
   const REFRESH_TIMEOUT_MS = 30000;
+  let streamClient = null;
+  let streamActive = false;
+
+  function syncStreamTarget() {
+    if (!streamClient) return;
+    const hidden = Boolean(root.closest('[hidden]')) || (typeof document !== 'undefined' && document.hidden);
+    if (hidden || !root.isConnected) {
+      if (streamActive) { streamClient.stop(); streamActive = false; }
+      return;
+    }
+    if (!streamActive) {
+      streamClient.start(focused);
+      streamActive = true;
+    } else {
+      streamClient.setTicket(focused);
+    }
+  }
 
   function cancelActiveRefresh() {
     if (refreshAbort) {
@@ -254,6 +274,7 @@ export function mountGoalTeam(root, {
     if (isRegular) regularOpen?.(id, anchor);
     drawList();
     drawDetail(cache.get(focused));
+    syncStreamTarget();
     refresh();
   }
 
@@ -271,6 +292,7 @@ export function mountGoalTeam(root, {
     regularVisibility?.(false);
     drawList();
     drawDetail();
+    syncStreamTarget();
     requestAnimationFrame(() => document.getElementById(previous)?.focus());
   }
 
@@ -286,6 +308,7 @@ export function mountGoalTeam(root, {
     openDirection = null;
     focusNext = false;
     regularVisibility?.(false);
+    if (streamActive) { streamClient?.stop(); streamActive = false; }
   }
 
   function closeToHome() {
@@ -479,6 +502,7 @@ export function mountGoalTeam(root, {
 
   const sections = createTicketSectionRenderers({
     config: effectiveConfig,
+    request,
     call,
     callHistory,
     formalModelInputConsent,
@@ -490,6 +514,7 @@ export function mountGoalTeam(root, {
     getCommandInFlight: () => commandInFlight,
     getFocused: () => focused,
     getSection: () => section,
+    getStreamConnected: () => Boolean(streamClient?.isConnected?.()),
     actionStatus,
     writeButton,
     approveAction,
@@ -641,6 +666,14 @@ export function mountGoalTeam(root, {
     copyId.id = 'goal-copy-id';
     copyId.title = row.id;
     identity.append(copyId);
+    if (onCloneTicket) {
+      const cloneBtn = button('按同配置再来一单', () => {
+        const cfg = extractCloneConfig(row);
+        if (cfg) onCloneTicket(cfg);
+      }, 'quiet');
+      cloneBtn.id = 'goal-clone-ticket';
+      identity.append(cloneBtn);
+    }
     header.append(heading, identity);
     if (canContinue(row) && canSendText(row)) {
       const resume = button('继续修改或追问', () => {
@@ -868,12 +901,42 @@ export function mountGoalTeam(root, {
   root.replaceChildren(notice, sidebar, main, confirmBox);
   if (!inlineShell) root.hidden = false;
   window.addEventListener('popstate', () => syncRoute({ fromPopstate: true }));
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh({ background: true }); });
-  const timer = setInterval(() => {
-    if (!root.isConnected) { clearInterval(timer); return; }
+  streamClient = createOuterStreamClient({
+    baseEndpoint: effectiveConfig.streamEndpoint || '/api/outer/stream',
+    onSnapshot: payload => {
+      if (!payload || commandInFlight || confirmBox.open || root.closest('[hidden]')) return;
+      if (Array.isArray(payload.drafts)) {
+        data = payload;
+        connected = true;
+        onDraftsChange?.(payload);
+        checkedAt = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+        for (const row of data.drafts) known.add(row.id);
+        drawList();
+      }
+      if (focused && payload.ticket?.id === focused && !eventId) {
+        cache.set(focused, payload.ticket);
+        drawDetail(payload.ticket);
+      }
+    },
+  });
+  document.addEventListener('visibilitychange', () => {
+    syncStreamTarget();
     if (!document.hidden) refresh({ background: true });
-  }, 3500);
+  });
+  const timer = setInterval(() => {
+    if (!root.isConnected) {
+      clearInterval(timer);
+      if (streamActive) { streamClient.stop(); streamActive = false; }
+      return;
+    }
+    syncStreamTarget();
+    // SSE 已连通且不在事件收件轮询状态时跳过定时轮询；断线或收件中则自动降级保底刷新
+    if (!document.hidden && (!streamClient.isConnected() || Boolean(eventId))) {
+      refresh({ background: true });
+    }
+  }, 5000);
   syncRoute({ fromPopstate: false });
+  syncStreamTarget();
 
   return {
     refresh,

@@ -2,13 +2,18 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createApiClient } from './frontend/api.js';
+import { computeLineDiff, diffFileEntries, formatReturnQuote } from './frontend/artifact_diff.js';
 import { FORMAL_CANARY_CONFIG, STANDALONE_CONFIG, outerCommandUrl, taskArtifactUrl } from './frontend/config.js';
 import { renderDegradedGoalView } from './frontend/degraded_view.js';
 import { mountFormalShellDom } from './frontend/formal_dom.js';
 import { mountFormalIntake } from './frontend/formal_intake.js';
 import { createLazyCallHistory, mountFormalGoalQueue } from './frontend/home_queue.js';
+import { formatLocalRefsBlock, isSensitiveLocalName } from './frontend/local_refs.js';
+import { buildStreamUrl, createOuterStreamClient, formatElapsedSeconds } from './frontend/sse_client.js';
 import { createTeamDefaultsSync, teamUsesAntigravity } from './frontend/team_defaults.js';
 import { ordinaryHomeList, projectFormalOrdinaryDecisions } from './frontend/ticket_projection.js';
+import { buildCodexAuditPrompt, parseClarificationOptions } from './frontend/ticket_sections.js';
+import { BUILTIN_TEMPLATES, createTemplateStore, extractCloneConfig } from './frontend/ticket_templates.js';
 import { nextAction, queueFor } from './task_presentation.js';
 
 function makeDomNode(tag = 'div', id = '', cls = '') {
@@ -583,11 +588,132 @@ test('formal_dom.js 幂等挂载全部正式工作台壳体 DOM 节点', () => {
   for (const id of [
     'nav-team-ledger', 'desk-summary-strip', 'formal-goal-stage', 'formal-home-decisions',
     'desk-order-switch', 'desk-home-search', 'formal-goal-home', 'formal-goal-approvals',
-    'formal-default-team', 'formal-default-team-anchor', 'outer-team-summary-bar',
+    'formal-default-team', 'formal-default-team-anchor', 'formal-team-stats-anchor',
+    'outer-template-bar', 'outer-local-refs-anchor', 'outer-team-summary-bar',
     'outer-team-fallback-box', 'outer-team-use-system-default', 'outer-team-retry-sync',
     'outer-team-options', 'outer-team-profile-anchor', 'outer-team-settings',
     'outer-team-consent', 'outer-intake-status', 'outer-new-request-btn',
   ]) {
     assert.ok(doc.getElementById(id), 'missing mounted node #' + id);
   }
+});
+
+test('sse_client.js 支持 SSE 实时快照推送、工单切换与耗时格式化', () => {
+  assert.equal(formatElapsedSeconds(0), '00:00');
+  assert.equal(formatElapsedSeconds(75), '01:15');
+  assert.equal(formatElapsedSeconds(3661), '1:01:01');
+  assert.equal(buildStreamUrl('/api/outer/stream', 'wb-123'), '/api/outer/stream?ticket_id=wb-123');
+
+  const instances = [];
+  class FakeEventSource {
+    constructor(url) {
+      this.url = url;
+      this.listeners = new Map();
+      this.closed = false;
+      instances.push(this);
+    }
+    addEventListener(type, fn) { this.listeners.set(type, fn); }
+    emit(type, evt) { this.listeners.get(type)?.(evt); }
+    close() { this.closed = true; }
+  }
+  const snapshots = [];
+  const client = createOuterStreamClient({
+    baseEndpoint: '/api/outer-canary/stream',
+    onSnapshot: (data, tid) => snapshots.push({ data, tid }),
+    eventSourceCtor: FakeEventSource,
+  });
+  client.start('wb-abc');
+  assert.equal(instances.length, 1);
+  assert.equal(instances[0].url, '/api/outer-canary/stream?ticket_id=wb-abc');
+  instances[0].emit('open', {});
+  assert.equal(client.isConnected(), true);
+  instances[0].emit('snapshot', { data: JSON.stringify({ enabled: true, drafts: [{ id: 'wb-abc' }] }) });
+  assert.equal(snapshots.length, 1);
+  assert.equal(snapshots[0].tid, 'wb-abc');
+
+  client.setTicket('wb-def');
+  assert.equal(instances[0].closed, true);
+  assert.equal(instances[1].url, '/api/outer-canary/stream?ticket_id=wb-def');
+  client.stop();
+  assert.equal(instances[1].closed, true);
+  assert.equal(client.isConnected(), false);
+});
+
+test('artifact_diff.js 行级差异计算与原文退回批注格式准确', () => {
+  const diff = computeLineDiff('line1\nold line\nline3', 'line1\nnew line\nextra\nline3');
+  assert.equal(diff.stats.added, 2);
+  assert.equal(diff.stats.removed, 1);
+  assert.equal(diff.stats.unchanged, 2);
+  assert.equal(formatReturnQuote('brief.md', 12, '  需要修正结论  '), '> [brief.md:L12] 需要修正结论');
+
+  const entries = diffFileEntries(
+    { files: { 'a.md': '111', 'old.py': '222', 'img.png': '333' } },
+    { files: { 'a.md': '999', 'new.js': '444', 'img.png': '555' } },
+  );
+  assert.deepEqual(entries.map(e => [e.path, e.status]), [
+    ['a.md', 'modified'],
+    ['new.js', 'added'],
+    ['old.py', 'removed'],
+  ]);
+});
+
+test('ticket_templates.js 与 local_refs.js 覆盖内置模板、再来一单投影与敏感文件过滤', async () => {
+  assert.ok(BUILTIN_TEMPLATES.length >= 4);
+  const cloned = extractCloneConfig({
+    summary: '周报汇总',
+    original_request: { name: '周报汇总', goal: '整理本周进度', acceptance: '包含三大块' },
+    mandate: {
+      team_review_mode: 'review',
+      execution_profile: { selections: { lead: { runtime: 'codex-app-server', model: 'gpt-6.2-astra', effort: 'high' } } },
+    },
+  });
+  assert.equal(cloned.goal, '整理本周进度');
+  assert.equal(cloned.team_review_mode, 'review');
+  assert.equal(cloned.team_roles.lead.model, 'gpt-6.2-astra');
+
+  let savedTemplates = [];
+  const store = createTemplateStore({
+    config: FORMAL_CANARY_CONFIG,
+    request: async (url, body) => {
+      if (url === FORMAL_CANARY_CONFIG.templatesEndpoint) return { templates: savedTemplates, version: 1 };
+      savedTemplates = body.templates;
+      return { ok: true, templates: savedTemplates, version: 2 };
+    },
+    storage: null,
+  });
+  await store.addTemplate({ name: '自定义模板', goal: '生成摘要', acceptance: '清晰', team_review_mode: '' });
+  assert.equal(store.customList().length, 1);
+  await store.removeTemplate(store.customList()[0].id);
+  assert.equal(store.customList().length, 0);
+
+  assert.equal(isSensitiveLocalName('.env'), true);
+  assert.equal(isSensitiveLocalName('certs/server.pem'), true);
+  assert.equal(isSensitiveLocalName('db/tasks.sqlite3'), true);
+  assert.equal(isSensitiveLocalName('.git/config'), true);
+  assert.equal(isSensitiveLocalName('docs/plan.md'), false);
+  const block = formatLocalRefsBlock([{ name: 'docs/plan.md', bytes: 120, excerpt: '第一版规划' }]);
+  assert.match(block, /原件留在本机/);
+  assert.match(block, /docs\/plan\.md/);
+});
+
+test('ticket_sections.js 结构化澄清点选解析与 Codex PR 集中审计指令生成', () => {
+  const opts = parseClarificationOptions([
+    'Markdown 导出（推荐）：适合直接阅读',
+    { id: 'csv', label: 'CSV 表格', description: '适合导入表格', recommended: false },
+  ]);
+  assert.equal(opts.length, 2);
+  assert.equal(opts[0].recommended, true);
+  assert.equal(opts[0].label, 'Markdown 导出');
+  assert.equal(opts[0].description, '适合直接阅读');
+  assert.equal(opts[1].id, 'csv');
+
+  const prompt = buildCodexAuditPrompt({
+    branch: 'codex/unified-frontend-modules',
+    pr_url: 'https://github.com/dinggegu-dot/autoloop-outer-intelligence/pull/55',
+    authorization: { repo: 'dinggegu-dot/autoloop-outer-intelligence', number: 55, head: 'a'.repeat(40) },
+  }, { id: 'wb-' + '1'.repeat(32) });
+  assert.match(prompt, /codex\/unified-frontend-modules/);
+  assert.match(prompt, /#55/);
+  assert.match(prompt, /a{40}/);
+  assert.match(prompt, /scripts\/check\.py/);
 });

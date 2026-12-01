@@ -1,0 +1,162 @@
+// 「Agent 小队」近 30 天本机表现复盘统计面板：一次通过率、平均耗时、返修次数、Token 用量与小错快修统计。
+
+import { button, details, el } from './dom_helpers.js';
+
+function pct(rate) {
+  if (typeof rate !== 'number' || Number.isNaN(rate)) return '—';
+  return Math.round(rate * 100) + '%';
+}
+
+function duration(seconds) {
+  if (typeof seconds !== 'number' || Number.isNaN(seconds)) return '—';
+  if (seconds < 60) return `${Math.round(seconds)} 秒`;
+  const mins = Math.floor(seconds / 60);
+  const rem = Math.round(seconds % 60);
+  return rem ? `${mins} 分 ${rem} 秒` : `${mins} 分钟`;
+}
+
+function tokensText(total, reported, all) {
+  if (!total && !reported) return '未上报';
+  const base = total.toLocaleString('zh-CN');
+  if (all > 0 && reported < all) return `${base}（${reported}/${all} 轮已报）`;
+  return base;
+}
+
+export function mountTeamStatsPanel({
+  container,
+  request,
+  config,
+} = {}) {
+  if (!container || !request) return null;
+
+  let days = 30;
+  let loading = false;
+
+  const section = el('section', null, 'goal-team-stats');
+  section.id = 'goal-team-stats-panel';
+
+  const header = el('div', null, 'goal-team-stats-head');
+  const titleBox = el('div');
+  titleBox.append(
+    el('h3', '小队效果复盘看板（本机统计）'),
+    el('p', '仅统计本机已完成和运行中的团队工单指标，不读取原文或未解锁盲评。', 'goal-muted'),
+  );
+  const controls = el('div', null, 'goal-actions');
+  const dayButtons = [7, 30, 90].map(value => {
+    const btn = button(`近 ${value} 天`, () => { days = value; syncButtons(); load(); }, 'quiet');
+    btn.dataset.days = String(value);
+    return btn;
+  });
+  const refreshBtn = button('刷新统计', () => load(), 'quiet');
+  controls.append(...dayButtons, refreshBtn);
+  header.append(titleBox, controls);
+
+  const statusEl = el('p', '正在读取本机统计…', 'goal-muted');
+  statusEl.setAttribute('role', 'status');
+  const kpiGrid = el('div', null, 'goal-stats-kpis');
+  const tableHost = el('div', null, 'goal-stats-tables');
+
+  section.append(header, statusEl, kpiGrid, tableHost);
+  container.replaceChildren(section);
+
+  function syncButtons() {
+    for (const btn of dayButtons) {
+      btn.setAttribute('aria-pressed', String(Number(btn.dataset.days) === days));
+    }
+  }
+
+  function render(data) {
+    kpiGrid.replaceChildren();
+    tableHost.replaceChildren();
+    const s = data?.summary || {};
+    if (!s.total_tickets) {
+      statusEl.textContent = `近 ${data?.window_days || days} 天还没有可统计的团队工单记录。`;
+      return;
+    }
+    statusEl.textContent = `近 ${data.window_days} 天共统计 ${s.total_tickets} 张工单（已完成 ${s.completed_tickets} 张）。`;
+
+    const kpis = [
+      ['一次通过率', pct(s.first_pass_rate), `${s.first_pass_tickets || 0}/${s.completed_tickets || 0} 张免返修通过`],
+      ['平均执行耗时', duration(s.avg_elapsed_seconds), `平均返修 ${s.avg_repair_rounds ?? '—'} 轮`],
+      ['小错快修拦截', `${s.local_fast_repairs_saved || 0} 次`, '局部小错直接退回快修，未惊动外层协调'],
+      ['已上报 Token', tokensText(s.total_tokens || 0, s.token_reported_calls || 0, s.total_role_calls || 0),
+        `共登记 ${s.total_role_calls || 0} 轮角色调用`],
+    ];
+    for (const [label, value, hint] of kpis) {
+      const card = el('article', null, 'goal-stats-kpi');
+      card.append(el('span', label, 'goal-stats-kpi-label'), el('strong', value, 'goal-stats-kpi-val'), el('small', hint, 'goal-muted'));
+      kpiGrid.append(card);
+    }
+
+    if (Array.isArray(data.combos) && data.combos.length) {
+      const table = el('table', null, 'goal-stats-table');
+      const thead = el('thead');
+      const headRow = el('tr');
+      for (const col of ['模型组合', '工单数（完成）', '一次通过率', '平均耗时', '平均返修', '已上报 Token']) {
+        headRow.append(el('th', col));
+      }
+      thead.append(headRow);
+      const tbody = el('tbody');
+      for (const combo of data.combos) {
+        const tr = el('tr');
+        tr.append(
+          el('td', combo.label),
+          el('td', `${combo.tickets}（${combo.completed}）`),
+          el('td', pct(combo.first_pass_rate)),
+          el('td', duration(combo.avg_elapsed_seconds)),
+          el('td', combo.avg_repair_rounds == null ? '—' : `${combo.avg_repair_rounds} 轮`),
+          el('td', tokensText(combo.total_tokens || 0, combo.token_reported_calls || 0, combo.total_role_calls || 0)),
+        );
+        tbody.append(tr);
+      }
+      table.append(thead, tbody);
+      tableHost.append(table);
+    }
+
+    if (Array.isArray(data.roles) && data.roles.length) {
+      const roleDetails = details(`按角色与模型明细（${data.roles.length} 组）`, 'team-stats-roles');
+      const rTable = el('table', null, 'goal-stats-table');
+      const rHead = el('thead');
+      const rRow = el('tr');
+      for (const col of ['角色', '模型', '调用轮次', '平均单轮耗时', '已上报 Token']) {
+        rRow.append(el('th', col));
+      }
+      rHead.append(rRow);
+      const rBody = el('tbody');
+      for (const item of data.roles) {
+        const tr = el('tr');
+        tr.append(
+          el('td', item.role_label || item.role),
+          el('td', item.model_label || item.model),
+          el('td', `${item.completed_calls}/${item.calls}`),
+          el('td', item.avg_duration_ms == null ? '—' : `${(item.avg_duration_ms / 1000).toFixed(1)} 秒`),
+          el('td', tokensText(item.total_tokens || 0, item.token_reported_calls || 0, item.calls || 0)),
+        );
+        rBody.append(tr);
+      }
+      rTable.append(rHead, rBody);
+      roleDetails.append(rTable);
+      tableHost.append(roleDetails);
+    }
+  }
+
+  async function load() {
+    if (loading) return;
+    loading = true;
+    refreshBtn.disabled = true;
+    const base = config?.teamStatsEndpoint || '/api/outer/team-stats';
+    try {
+      const data = await request(`${base}?days=${days}`);
+      render(data);
+    } catch (error) {
+      statusEl.textContent = error.message || '暂时无法读取小队统计，请稍后重试。';
+    } finally {
+      loading = false;
+      refreshBtn.disabled = false;
+    }
+  }
+
+  syncButtons();
+  load();
+  return { load };
+}
