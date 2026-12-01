@@ -771,7 +771,8 @@ import research_library""")
             if (pendingConflictVersion !== null) {
               const promptText =
                 '其他窗口已保存新版默认小队（最新已保存：' + (pendingConflictSummary || '已更新') +
-                '）。确认以当前界面的未保存修改覆盖这份最新配置吗？\n点「取消」会继续保留当前编辑，可刷新页面查看最新分工。';
+                '）。确认以当前界面的未保存修改覆盖这份最新配置吗？' +
+                '点「取消」会继续保留当前编辑，可刷新页面查看最新分工。';
               if (typeof confirm !== 'function' || !confirm(promptText)) {
                 throw Error('已取消覆盖，您的未保存修改仍保留；可刷新页面同步最新分工。');
               }
