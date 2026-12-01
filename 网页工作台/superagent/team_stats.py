@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 import json
 
+from superagent.goal_blind_ledger import has_locked_delivery
 from superagent.team_profiles import ANTIGRAVITY, CODEX, ROLE_LABELS
 from workbench import is_blind_goal, now
 
@@ -123,13 +124,38 @@ def _token_totals(task):
     return total_tokens, reported_calls, total_calls, role_entries
 
 
-def compute_team_stats(store, *, days=30):
+def _visible_tasks(store, cutoff, actor):
+    with store.connect() as db:
+        db.execute('BEGIN')
+        ledger = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='goal_blind_reviews'").fetchone()
+        if actor is None:
+            rows = db.execute('SELECT body, updated_at FROM tasks')
+        else:
+            rows = db.execute("""SELECT t.body, t.updated_at FROM tasks t JOIN outer_tickets d ON t.id=d.id
+                                 WHERE d.actor=? AND d.tenant='default'""", (actor,))
+        for row in rows:
+            try:
+                task = json.loads(row['body'])
+            except (ValueError, TypeError):
+                continue
+            if not isinstance(task, dict):
+                continue
+            state = task.get('goal_execution')
+            if not isinstance(state, dict) or not state.get('outer'):
+                continue
+            stamp = (_parse_time(task.get('updated_at')) or _parse_time(task.get('created_at'))
+                     or _parse_time(row['updated_at']))
+            if stamp is None or stamp < cutoff:
+                continue
+            if is_blind_goal(task) and (not ledger or not has_locked_delivery(db, task)):
+                continue
+            yield task, state
+
+
+def compute_team_stats(store, *, days=30, actor=None):
     """统计本机近 N 天目标/团队工单的一次通过率、平均耗时、返修次数与已上报 Token。"""
     window = max(1, min(365, int(days)))
     cutoff = datetime.now(timezone.utc) - timedelta(days=window)
-    with store.connect() as db:
-        rows = db.execute('SELECT id, body, updated_at FROM tasks').fetchall()
-
     combo_buckets = {}
     role_buckets = {}
     total_tickets = 0
@@ -142,27 +168,13 @@ def compute_team_stats(store, *, days=30):
     total_role_calls = 0
     local_fast_repairs_saved = 0
 
-    for row in rows:
-        try:
-            task = json.loads(row['body'])
-        except (ValueError, TypeError):
-            continue
-        state = task.get('goal_execution') or {}
-        if not state.get('outer'):
-            continue
-        # 盲评未完成前绝不把模型组合暴露到统计面板
-        if is_blind_goal(task) and task.get('status') != 'completed':
-            continue
-        stamp = _parse_time(task.get('updated_at') or task.get('created_at') or row['updated_at'])
-        if stamp is not None and stamp < cutoff:
-            continue
-
+    for task, state in _visible_tasks(store, cutoff, actor):
         total_tickets += 1
         completed = task.get('status') == 'completed'
         repairs = _repair_rounds(task)
         first_pass = completed and repairs == 0
         elapsed = task.get('elapsed_seconds')
-        elapsed_val = float(elapsed) if isinstance(elapsed, (int, float)) and elapsed >= 0 else None
+        elapsed_val = elapsed if type(elapsed) in (int, float) and 0 <= elapsed <= 10**12 else None
         tokens, rep_calls, all_calls, role_entries = _token_totals(task)
         fast_saved = sum(1 for dec in (state.get('decisions') or []) if dec.get('kind') == 'local_fast_repair')
 

@@ -1,5 +1,6 @@
 """验证正式灰度的本机边界与共享前端 ES Module 打包契约。"""
 import io
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -827,6 +828,8 @@ process.exit(0);
         # 校验新增命令白名单与参数边界
         self.assertTrue(valid_command("save_templates", {"templates": [], "expected_version": 0}))
         self.assertFalse(valid_command("save_templates", {"templates": [{}] * 25, "expected_version": 0}))
+        for invalid_text in (chr(0xD800), float("nan")):
+            self.assertFalse(valid_command("save_templates", {"templates": [{"goal": invalid_text}], "expected_version": 0}))
         self.assertTrue(valid_command("inspect_local_refs", {"path": "/tmp/example"}))
         self.assertFalse(valid_command("inspect_local_refs", {"path": "/tmp/example", "extra": 1}))
         self.assertFalse(valid_command("inspect_local_refs", {"path": ""}))
@@ -868,20 +871,38 @@ process.exit(0);
         # GET stream 非法 ticket_id 直接拦截
         bad_stream = DummyHandler("/api/outer-canary/stream?ticket_id=bad-id")
         self.assertEqual(gateway.get(bad_stream, "/api/outer-canary/stream")[1], 400)
+        for endpoint, query in (("stream", "ticket_id=&other=1"), ("team-stats", "days=30&days=31"),
+                                ("team-stats", "days=0"), ("templates", "extra=1")):
+            route = "/api/outer-canary/" + endpoint
+            self.assertEqual(gateway.get(DummyHandler(route + "?" + query), route)[1], 400)
 
         # GET stream 正常输出 SSE snapshot 帧
         sample_ticket = "wb-" + "a" * 32
         ok_stream = DummyHandler("/api/outer-canary/stream?ticket_id=" + sample_ticket)
         with patch.object(gateway, "_side_session", return_value={"Cookie": "s=1"}), \
                 patch.object(gateway, "_request", side_effect=[
-                    (200, {}, b'{"enabled":true,"drafts":[{"id":"' + sample_ticket.encode() + b'"}]}'),
-                    (200, {}, b'{"id":"' + sample_ticket.encode() + b'","status":"AUTHORIZED"}'),
+                    (200, {}, b'{"enabled":true,"drafts":[{"id":"' + sample_ticket.encode() + b'","name":"local-fixture"}]}'),
+                    (200, {}, b'{"id":"' + sample_ticket.encode() + b'","status":"AUTHORIZED","files":["synthetic.md"]}'),
                 ]):
             gateway.stream(ok_stream, sample_ticket, max_ticks=1, poll_interval=0)
         self.assertEqual(ok_stream.status, 200)
         stream_text = ok_stream.wfile.getvalue().decode("utf-8")
         self.assertIn("event: snapshot\n", stream_text)
         self.assertIn(sample_ticket, stream_text)
+        self.assertEqual(json.loads(stream_text.split("data: ", 1)[1]),
+                         {"enabled": True, "drafts": [], "change": 1, "ticket": {"id": sample_ticket}})
+        self.assertIn(("Connection", "close"), ok_stream.headers)
+        self.assertTrue(ok_stream.close_connection)
+
+        # 回环身份已验证也不能把另一张单推给当前已绑定的流。
+        wrong = DummyHandler("/api/outer-canary/stream?ticket_id=" + sample_ticket)
+        with patch.object(gateway, "_side_session", return_value={"Cookie": "s=1"}), \
+                patch.object(gateway, "_request", side_effect=[
+                    (200, {}, b'{"enabled":true,"drafts":[]}'),
+                    (200, {}, b'{"id":"wrong-ticket"}'),
+                ]):
+            gateway.stream(wrong, sample_ticket, max_ticks=1, poll_interval=0)
+        self.assertEqual(wrong.wfile.getvalue(), b"")
 
 
 class Response:

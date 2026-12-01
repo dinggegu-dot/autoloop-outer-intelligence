@@ -1,5 +1,6 @@
 """本机工作台。历史项目只读，新任务通过 Autoloop 专用规则执行。"""
 import argparse
+import hashlib
 import json
 import os
 import sqlite3
@@ -24,6 +25,20 @@ KINGDOM_KEYS = ('cap','cascade','sand','lake','wooded','metro','snow','seaside',
 ART_NAMES = {'world.png','ship.png','mario.png','power-moon.png','red-cappy.png'}
 ART_NAMES.update(k+'-person.png' for k in KINGDOM_KEYS)
 ART_NAMES.update(k+'-scene.'+('png' if k in ('metro','snow','luncheon') else 'jpg') for k in KINGDOM_KEYS)
+OUTER_STREAM_SLOTS = threading.BoundedSemaphore(8)
+MAX_OUTER_SNAPSHOT_BYTES = 16 * 1024 * 1024
+OUTER_ELAPSED_FIELDS = re.compile(rb'("(?:role|total)_elapsed_seconds":)[0-9]+')
+
+
+def outer_query_value(query, field):
+    if not query:
+        return None
+    if len(query) > 128:
+        raise ValueError('查询参数过长')
+    params = parse_qs(query, keep_blank_values=True, strict_parsing=True, max_num_fields=1, errors='strict')
+    if set(params) != {field} or not params[field][0]:
+        raise ValueError('查询参数无效')
+    return params[field][0]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -202,7 +217,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local():
             self.send_error(403)
             return
-        route = urlsplit(self.path).path
+        target = urlsplit(self.path)
+        route, query = target.path, target.query
         if route == '/api/session':
             return self.json_response({'csrf':self.server.csrf}, headers=[
                 ('Set-Cookie', 'odyssey_session_'+str(self.server.server_port)+'='+self.server.session_token+'; HttpOnly; SameSite=Strict; Path=/api/')
@@ -245,17 +261,19 @@ class Handler(BaseHTTPRequestHandler):
             wb = self.server.workbench
             if not getattr(wb,'outer_enabled',False):
                 return self.json_response({'error':'当前实例未启用智能接单'},404)
-            params = parse_qs(urlsplit(self.path).query)
-            raw_days = params.get('days',['30'])[0]
             try:
+                raw_days = outer_query_value(query, 'days') or '30'
+                if not re.fullmatch(r'[0-9]{1,3}', raw_days):
+                    raise ValueError
                 days = int(raw_days)
-            except (ValueError, TypeError):
+            except ValueError:
                 return self.json_response({'error':'统计天数无效'},400)
             if not 1 <= days <= 365:
                 return self.json_response({'error':'统计天数须在 1 至 365 之间'},400)
             from superagent.team_stats import compute_team_stats
             try:
-                return self.json_response(compute_team_stats(wb.store, days=days))
+                from outer_channels import OWNER
+                return self.json_response(compute_team_stats(wb.store, days=days, actor=OWNER))
             except (Problem, sqlite3.Error, ValueError, OSError):
                 return self.json_response({'error':'小队统计暂不可用，请刷新核对'},503)
         if route == '/api/outer/templates':
@@ -264,6 +282,8 @@ class Handler(BaseHTTPRequestHandler):
             wb = self.server.workbench
             if not getattr(wb,'outer_enabled',False):
                 return self.json_response({'error':'当前实例未启用智能接单'},404)
+            if query:
+                return self.json_response({'error':'工单模板查询不接受额外参数'},400)
             try:
                 _configured, saved, version = wb.store.get_setting_state('ticket_templates_v1')
                 return self.json_response({
@@ -278,8 +298,10 @@ class Handler(BaseHTTPRequestHandler):
             wb = self.server.workbench
             if not getattr(wb,'outer_enabled',False):
                 return self.json_response({'error':'当前实例未启用智能接单'},404)
-            params = parse_qs(urlsplit(self.path).query)
-            ticket_id = params.get('ticket_id',[None])[0]
+            try:
+                ticket_id = outer_query_value(query, 'ticket_id')
+            except ValueError:
+                return self.json_response({'error':'工单实时进度查询参数无效'},400)
             if ticket_id is not None and not re.fullmatch(r'wb-[0-9a-f]{32}', ticket_id):
                 return self.json_response({'error':'工单编号无效'},400)
             return self.stream_outer(ticket_id)
@@ -385,22 +407,28 @@ class Handler(BaseHTTPRequestHandler):
         self.respond(body, types[file.suffix])
 
     def stream_outer(self, ticket_id=None):
-        import hashlib
         from outer_channels import dispatch
 
-        wb = self.server.workbench
-        self.send_response(200)
-        self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
-        self.send_header('Cache-Control', 'no-store')
-        self.send_header('X-Content-Type-Options', 'nosniff')
-        self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
-        self.send_header('X-Accel-Buffering', 'no')
-        self.end_headers()
-        self.connection.settimeout(10)
-        last_digest = None
-        idle_ticks = 0
+        if not OUTER_STREAM_SLOTS.acquire(blocking=False):
+            return self.json_response({'error':'实时工单连接已满，请稍后重试'}, 503)
         try:
-            for _ in range(180):
+            wb = self.server.workbench
+            self.close_connection = True
+            self.connection.settimeout(10)
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
+            self.send_header('X-Accel-Buffering', 'no')
+            self.send_header('Connection', 'close')
+            self.end_headers()
+            last_digest = None
+            idle_ticks = 0
+            sequence = 0
+            # 总时限含读取和发送，不让慢连接长期独占名额。
+            expires = time.monotonic() + 180
+            while time.monotonic() < expires:
                 payload = {
                     'enabled': True,
                     'workbench_entry': wb.outer_workbench_entry,
@@ -412,10 +440,17 @@ class Handler(BaseHTTPRequestHandler):
                         payload['ticket'] = dispatch(wb.outer(), 'web', 'get', {'ticket_id': ticket_id})
                     except Problem as err:
                         payload['ticket_error'] = str(err)
-                encoded = json.dumps(payload, ensure_ascii=False, separators=(',', ':'))
-                digest = hashlib.sha256(encoded.encode('utf-8')).hexdigest()
+                encoded = json.dumps(payload, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode('utf-8')
+                if len(encoded) > MAX_OUTER_SNAPSHOT_BYTES:
+                    break
+                digest = hashlib.sha256(OUTER_ELAPSED_FIELDS.sub(rb'\g<1>0', encoded)).digest()
                 if digest != last_digest:
-                    self.wfile.write(('event: snapshot\ndata: ' + encoded + '\n\n').encode('utf-8'))
+                    # 推送只通知客户端重读，工单内容仍由各自的读接口返回。
+                    sequence += 1
+                    hint = {'enabled': True, 'drafts': [], 'change': sequence}
+                    if ticket_id and payload.get('ticket', {}).get('id') == ticket_id:
+                        hint['ticket'] = {'id': ticket_id}
+                    self.wfile.write(b'event: snapshot\ndata: ' + json.dumps(hint).encode() + b'\n\n')
                     self.wfile.flush()
                     last_digest = digest
                     idle_ticks = 0
@@ -426,8 +461,10 @@ class Handler(BaseHTTPRequestHandler):
                         self.wfile.flush()
                         idle_ticks = 0
                 time.sleep(1)
-        except (OSError, sqlite3.Error, Problem):
+        except (OSError, sqlite3.Error, Problem, ValueError):
             pass
+        finally:
+            OUTER_STREAM_SLOTS.release()
 
     def stream_tasks(self,focus=None):
         self.send_response(200)

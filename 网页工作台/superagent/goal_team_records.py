@@ -81,9 +81,9 @@ def public_live_activity(task):
         phase = None
 
     # 识别当前活跃或最近一次角色调用（盲评未解锁前隐藏具体模型与运行器）
-    all_calls = [call for row in assignments for call in (row.get('role_calls') or [])]
+    all_calls = [] if blind else [call for row in assignments for call in (row.get('role_calls') or [])]
     active_call = None
-    if current_assignment:
+    if current_assignment and not blind:
         for call in reversed(current_assignment.get('role_calls') or []):
             if call.get('status') == 'reserved':
                 active_call = call
@@ -116,9 +116,9 @@ def public_live_activity(task):
                 model = (prof.get('roles') or {}).get(role)
                 effort = (prof.get('efforts') or {}).get(role)
 
-    if not started_at and current_assignment:
+    if not blind and not started_at and current_assignment:
         started_at = current_assignment.get('dispatched_at') or current_assignment.get('created_at')
-    if not started_at:
+    if not blind and not started_at:
         started_at = task.get('updated_at') or task.get('created_at')
 
     now_ts = datetime.now(timezone.utc).timestamp()
@@ -130,7 +130,7 @@ def public_live_activity(task):
     latest_check = None
     validation = state.get('validation') or {}
     checks = validation.get('checks') or []
-    if checks:
+    if checks and not blind:
         passed_count = sum(1 for row in checks if row.get('status') == 'PASS' or row.get('passed') is True)
         failed_row = next((row for row in checks if row.get('status') != 'PASS' and row.get('passed') is not True), None)
         latest_check = {
@@ -170,12 +170,12 @@ def public_live_activity(task):
         'model': model,
         'effort': effort,
         'started_at': started_at,
-        'role_elapsed_seconds': role_elapsed,
+        'role_elapsed_seconds': None if blind else role_elapsed,
         'total_elapsed_seconds': total_elapsed,
         'latest_check': latest_check,
         'completed_roles': None if blind else sum(1 for call in all_calls if call.get('status') == 'completed'),
-        'total_role_limit': role_limit(state) if profile(state) else None,
-        'local_fast_repairs': len(fast_repairs),
+        'total_role_limit': role_limit(state) if not blind and profile(state) else None,
+        'local_fast_repairs': None if blind else len(fast_repairs),
         'blind_redacted': bool(blind),
     }
 
