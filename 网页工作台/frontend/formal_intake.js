@@ -57,6 +57,7 @@ export function mountFormalIntake({
   let pendingTeamSubmit = null;
   let pendingTeamDraft = null;
   let localRefPicker = null;
+  let clonedRoles;
   let templateBar = null;
   let teamStatsPanel = null;
 
@@ -93,6 +94,7 @@ export function mountFormalIntake({
   };
 
   const effectiveTeamChoices = () => {
+    if (clonedRoles !== undefined) return clonedRoles;
     if (sync.useSystemDefaultFallback && !teamProfile?.isDirty()) return null;
     return teamProfile ? teamProfile.choices() : sync.savedRoles;
   };
@@ -108,6 +110,7 @@ export function mountFormalIntake({
       mode: node('#outer-team-review-mode')?.value || '',
       systemDefaultFallback: Boolean(sync.useSystemDefaultFallback && !teamProfile?.isDirty()),
       choicesJson,
+      references: localRefPicker?.formatBlock() || '',
     });
   };
 
@@ -317,6 +320,10 @@ export function mountFormalIntake({
           initial: sync.savedRoles,
           onLoaded: options => sync.adoptServerDefaults(options, 'teamProfile'),
         });
+        if (clonedRoles !== undefined) {
+          teamProfile.apply(clonedRoles, { edited: true });
+          clonedRoles = undefined;
+        }
         const defaultTeam = mountTeamProfileControl(node('#formal-default-team-anchor'), () => sync.loadOptions(), {
           initial: sync.savedRoles,
           onLoaded: options => sync.adoptServerDefaults(options, 'defaultTeam'),
@@ -420,6 +427,7 @@ export function mountFormalIntake({
   });
   form?.addEventListener('reset', () => setTimeout(() => {
     clearPendingSubmit(false);
+    clonedRoles = undefined;
     localRefPicker?.clear?.();
     teamProfile?.apply(sync.savedRoles);
     syncTeamMode();
@@ -468,6 +476,11 @@ export function mountFormalIntake({
 
   function openWithClone(cloneConfig) {
     if (!cloneConfig || !form) return;
+    if (pendingTeamSubmit) {
+      showModal('#task-dialog');
+      if (intakeStatus) intakeStatus.textContent = '上一单结果待确认，请先重试原请求或选择放弃，再按同配置建单。';
+      return;
+    }
     clearPendingSubmit(true);
     localRefPicker?.clear?.();
     if (teamMode) teamMode.checked = true;
@@ -476,9 +489,9 @@ export function mountFormalIntake({
     if (form.elements.acceptance) form.elements.acceptance.value = cloneConfig.acceptance || '';
     const modeSelect = node('#outer-team-review-mode');
     if (modeSelect) modeSelect.value = cloneConfig.team_review_mode || '';
-    if (cloneConfig.team_roles && teamProfile) {
-      teamProfile.apply(cloneConfig.team_roles);
-    }
+    const roles = cloneConfig.team_roles ?? null;
+    if (teamProfile) teamProfile.apply(roles, { edited: true });
+    else clonedRoles = roles;
     if (teamConsent) teamConsent.checked = false;
     formEditVersion += 1;
     syncTeamMode();
@@ -499,7 +512,7 @@ export function mountFormalIntake({
     const explicitSystemDefault = Boolean(sync.useSystemDefaultFallback && !teamProfile?.isDirty());
     if (!teamProfile?.isDirty() && !explicitSystemDefault) {
       let beforeDigest = 'invalid';
-      try { beforeDigest = JSON.stringify(teamProfile ? teamProfile.choices() : sync.savedRoles); } catch {}
+      try { beforeDigest = JSON.stringify(effectiveTeamChoices()); } catch {}
       const wasReady = sync.state === 'ready';
       if (ensureTeamDefaultsReady) await ensureTeamDefaultsReady({ refresh: true });
       if (formEditVersion !== submitVersion) {
@@ -509,7 +522,7 @@ export function mountFormalIntake({
         syncTeamSummary();
         throw Error('暂未读取到本机默认小队配置，请点击「重新同步本机默认小队」，或勾选「本单使用系统 Codex 默认分工」确认后再提交。');
       }
-      const afterDigest = JSON.stringify(teamProfile ? teamProfile.choices() : sync.savedRoles);
+      const afterDigest = JSON.stringify(effectiveTeamChoices());
       syncConsentRecipient();
       if (!teamConsent?.checked) {
         throw Error('已同步本机默认小队，资料接收方已更新，请重新核对并勾选发送许可后再提交。');
@@ -530,7 +543,8 @@ export function mountFormalIntake({
     const rawGoal = form.elements.goal.value.trim();
     if (!rawGoal) throw Error('请填写希望完成的目标。');
     const refBlock = localRefPicker?.formatBlock?.() || '';
-    const goal = refBlock ? `${rawGoal}\n\n${refBlock}`.slice(0, 6000) : rawGoal;
+    const goal = refBlock ? `${rawGoal}\n\n${refBlock}` : rawGoal;
+    if (Array.from(goal).length > 6000) throw Error('目标与参考摘录合计超过 6000 字，请缩短目标或取消勾选部分参考文件。');
     const acceptance = form.elements.acceptance.value.trim();
     let reqId = getRequestId();
     if (!reqId) {
@@ -539,7 +553,7 @@ export function mountFormalIntake({
     }
     const body = {
       workflow: 'outer',
-      name: name || Array.from(goal).slice(0, 80).join(''),
+      name: name || Array.from(rawGoal).slice(0, 80).join(''),
       goal,
       acceptance,
       allow_model_input: true,
@@ -547,7 +561,7 @@ export function mountFormalIntake({
     };
     const mode = node('#outer-team-review-mode')?.value || '';
     if (mode) body.team_review_mode = mode;
-    const choices = explicitSystemDefault ? null : (teamProfile ? teamProfile.choices() : sync.savedRoles);
+    const choices = explicitSystemDefault ? null : effectiveTeamChoices();
     if (choices) body.team_roles = choices;
     if (teamUsesAntigravity(choices)) body.allow_antigravity_input = true;
     pendingTeamSubmit = JSON.parse(JSON.stringify(body));

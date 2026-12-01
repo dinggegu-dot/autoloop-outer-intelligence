@@ -2,6 +2,7 @@
 
 import { outerCommandUrl } from './config.js';
 import { button, el } from './dom_helpers.js';
+import { LOCAL_REF_BLOCK_HEADING } from './local_refs.js';
 
 export const TEMPLATE_STORAGE_KEY = 'odyssey.ticket_templates.v1';
 
@@ -51,10 +52,12 @@ export function extractCloneConfig(row) {
   const reviewMode = mandate.team_review_mode === 'adaptive_review' ? '' : (mandate.team_review_mode || '');
   const selections = mandate.execution_profile?.selections || null;
   const rawName = String(orig.name || row.summary || '').trim();
+  const originalGoal = String(orig.goal || orig.text || row.goal_contract?.goal_statement || '').trim();
+  const referenceStart = originalGoal.lastIndexOf('\n\n' + LOCAL_REF_BLOCK_HEADING + '\n- ');
   const clonedName = rawName ? (rawName.length <= 74 ? rawName + '（再来一单）' : rawName.slice(0, 74) + '（续）') : '';
   return {
     name: clonedName,
-    goal: String(orig.goal || orig.text || row.goal_contract?.goal_statement || '').trim(),
+    goal: referenceStart < 0 ? originalGoal : originalGoal.slice(0, referenceStart).trim(),
     acceptance: String(orig.acceptance || row.workbench_acceptance || row.workbench_request?.acceptance || '').trim(),
     team_review_mode: ['review', 'review_and_decide'].includes(reviewMode) ? reviewMode : '',
     team_roles: selections ? structuredClone(selections) : null,
@@ -86,6 +89,13 @@ export function createTemplateStore({
 
   custom = readLocal();
 
+  function adoptSnapshot(snapshot) {
+    if (!Array.isArray(snapshot?.templates) || !Number.isSafeInteger(snapshot.version) || snapshot.version < version) return;
+    custom = snapshot.templates;
+    version = snapshot.version;
+    writeLocal(custom);
+  }
+
   async function load() {
     if (!request || !config?.templatesEndpoint) {
       loaded = true;
@@ -93,15 +103,11 @@ export function createTemplateStore({
     }
     try {
       const res = await request(config.templatesEndpoint);
-      if (Array.isArray(res?.templates)) {
-        custom = res.templates;
-        version = Number.isInteger(res.version) ? res.version : 0;
-        writeLocal(custom);
-      }
+      adoptSnapshot(res);
       loaded = true;
     } catch {
       // 离线或旧后端时退回 localStorage 缓存
-      custom = readLocal();
+      if (!loaded) custom = readLocal();
       loaded = true;
     }
     return custom;
@@ -113,16 +119,17 @@ export function createTemplateStore({
       writeLocal(custom);
       return { ok: true, templates: custom };
     }
-    const res = await request(outerCommandUrl(config, 'save_templates'), {
-      templates: nextList,
-      expected_version: version,
-    });
-    if (Array.isArray(res?.templates)) {
-      custom = res.templates;
-      version = Number.isInteger(res.version) ? res.version : version + 1;
-      writeLocal(custom);
+    try {
+      const res = await request(outerCommandUrl(config, 'save_templates'), {
+        templates: nextList,
+        expected_version: version,
+      });
+      adoptSnapshot(res);
+      return res;
+    } catch (error) {
+      if (error?.status === 409 && error.payload?.conflict === true) adoptSnapshot(error.payload);
+      throw error;
     }
-    return res;
   }
 
   async function addTemplate(tpl) {
@@ -208,6 +215,7 @@ export function mountTemplateBar({
       render();
     } catch (error) {
       status.textContent = error.message || '保存模板失败，请稍后重试。';
+      if (error?.status === 409 && error.payload?.conflict === true) render();
     } finally {
       saveBtn.disabled = false;
     }
@@ -229,7 +237,8 @@ export function mountTemplateBar({
             render();
           } catch (error) {
             status.textContent = error.message || '删除模板失败。';
-            del.disabled = false;
+            if (error?.status === 409 && error.payload?.conflict === true) render();
+            else del.disabled = false;
           }
         }, 'goal-template-del');
         del.setAttribute('aria-label', '删除模板 ' + tpl.name);

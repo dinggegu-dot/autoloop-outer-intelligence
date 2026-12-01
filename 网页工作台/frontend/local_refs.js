@@ -8,10 +8,12 @@ export const MAX_LOCAL_REF_FILES = 12;
 export const MAX_LOCAL_REF_FILE_BYTES = 32768;
 export const MAX_LOCAL_REF_EXCERPT_CHARS = 1200;
 export const MAX_LOCAL_REF_TOTAL_CHARS = 3200;
+const MAX_LOCAL_REF_SCAN_ENTRIES = 400;
+export const LOCAL_REF_BLOCK_HEADING = '【本机只读参考清单（原件留在本机，本次仅共享以下只读摘录）】';
 
 const BLOCKED_DIR_SEGMENTS = new Set([
   '.git', '.hg', '.svn', '.ssh', '.aws', '.gnupg', '.codex', '.gemini', '.agents',
-  '.agent-autoloop', 'node_modules', '__pycache__', '.venv', 'venv', 'Keychains',
+  '.agent-autoloop', 'node_modules', '__pycache__', '.venv', 'venv', 'keychains',
 ]);
 const BLOCKED_FILENAMES = new Set([
   '.env', 'id_rsa', 'id_ed25519', 'id_ecdsa', 'known_hosts', 'authorized_keys',
@@ -19,16 +21,19 @@ const BLOCKED_FILENAMES = new Set([
 ]);
 const BLOCKED_EXT_RE = /\.(pem|key|p12|pfx|jks|keystore|sqlite|sqlite3|db|pyc|pyo|so|dylib|dll|exe|zip|tar|gz|7z|png|jpg|jpeg|gif|webp|pdf|mp4|mov|mp3|wav)$/i;
 const SENSITIVE_NAME_RE = /(^\.env(\..+)?$|secret|credential|private[_-]?key|token)/i;
+const CREDENTIAL_CONTENT_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:gh[pousr]_|github_pat_|sk-proj-|xox[baprs]-)[A-Za-z0-9_-]{16,}|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/;
+const DATABASE_SIDECAR_RE = /\.(?:db|sqlite3?)-(?:wal|shm|journal)$/i;
 
 export function isSensitiveLocalName(relativePath) {
-  const parts = String(relativePath || '').replace(/\\/g, '/').split('/').filter(Boolean);
+  const parts = String(relativePath || '').replace(/\\/g, '/').toLowerCase().split('/').filter(Boolean);
   if (!parts.length) return true;
   for (let i = 0; i < parts.length - 1; i += 1) {
-    if (parts[i].startsWith('.') || BLOCKED_DIR_SEGMENTS.has(parts[i])) return true;
+    if (parts[i].startsWith('.') || BLOCKED_DIR_SEGMENTS.has(parts[i]) || SENSITIVE_NAME_RE.test(parts[i])) return true;
+    if (parts[i] === 'application support' && parts[i + 1] === 'autoloop') return true;
   }
   const base = parts[parts.length - 1];
-  if (base.startsWith('.') || BLOCKED_FILENAMES.has(base.toLowerCase())) return true;
-  if (BLOCKED_EXT_RE.test(base) || SENSITIVE_NAME_RE.test(base)) return true;
+  if (base.startsWith('.') || BLOCKED_FILENAMES.has(base)) return true;
+  if (BLOCKED_EXT_RE.test(base) || DATABASE_SIDECAR_RE.test(base) || SENSITIVE_NAME_RE.test(base)) return true;
   return false;
 }
 
@@ -41,7 +46,7 @@ export function formatBytes(bytes) {
 export function formatLocalRefsBlock(files, { maxTotalChars = MAX_LOCAL_REF_TOTAL_CHARS } = {}) {
   const checked = (files || []).filter(item => item && item.selected !== false && item.name);
   if (!checked.length) return '';
-  const lines = ['【本机只读参考清单（原件留在本机，本次仅共享以下只读摘录）】'];
+  const lines = [LOCAL_REF_BLOCK_HEADING];
   for (const item of checked) {
     lines.push(`- ${item.name}（${formatBytes(item.bytes)}，只读）`);
   }
@@ -69,11 +74,13 @@ export function mountLocalRefPicker({
   onChange = () => {},
   allowPathInput = true,
   idPrefix = 'local-ref',
+  initialItems = [],
 } = {}) {
   if (!container) return null;
 
-  let items = [];
+  let items = initialItems.slice(0, MAX_LOCAL_REF_FILES).map(item => ({ ...item }));
   let skipped = [];
+  let selectionGeneration = 0;
 
   const box = el('div', null, 'goal-local-refs');
   const head = el('div', null, 'goal-local-refs-head');
@@ -97,12 +104,7 @@ export function mountLocalRefPicker({
   pickFileBtn.id = idPrefix + '-pick-file';
   const pickDirBtn = button('选择本机目录', () => dirInput.click(), 'secondary-button');
   pickDirBtn.id = idPrefix + '-pick-dir';
-  const clearBtn = button('清空', () => {
-    items = [];
-    skipped = [];
-    render();
-    onChange(getSelected());
-  }, 'quiet');
+  const clearBtn = button('清空', clear, 'quiet');
   clearBtn.id = idPrefix + '-clear';
   clearBtn.hidden = true;
   actions.append(pickFileBtn, pickDirBtn, clearBtn, fileInput, dirInput);
@@ -130,6 +132,15 @@ export function mountLocalRefPicker({
     return items.filter(item => item.selected !== false);
   }
 
+  function clear() {
+    selectionGeneration += 1;
+    inspectBtn.disabled = false;
+    items = [];
+    skipped = [];
+    render();
+    onChange([]);
+  }
+
   function mergeItems(nextFiles, nextSkipped) {
     const byName = new Map(items.map(item => [item.name, item]));
     for (const f of nextFiles) {
@@ -146,11 +157,13 @@ export function mountLocalRefPicker({
   }
 
   async function handleFileList(fileList) {
-    const files = Array.from(fileList || []);
-    if (!files.length) return;
+    if (!fileList?.length) return;
+    const generation = selectionGeneration;
     const accepted = [];
     const ignored = [];
-    for (const file of files) {
+    const entries = Math.min(fileList.length, MAX_LOCAL_REF_SCAN_ENTRIES);
+    for (let index = 0; index < entries && accepted.length < MAX_LOCAL_REF_FILES; index += 1) {
+      const file = fileList[index];
       const name = file.webkitRelativePath || file.name;
       if (isSensitiveLocalName(name)) {
         ignored.push({ name, reason: '隐私、凭据或二进制文件已自动跳过' });
@@ -161,9 +174,16 @@ export function mountLocalRefPicker({
         continue;
       }
       try {
-        const text = await file.text();
+        const bytes = await file.arrayBuffer();
+        if (generation !== selectionGeneration) return;
+        if (bytes.byteLength > MAX_LOCAL_REF_FILE_BYTES) continue;
+        const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
         if (text.includes('\u0000')) {
           ignored.push({ name, reason: '二进制文件已跳过' });
+          continue;
+        }
+        if (CREDENTIAL_CONTENT_RE.test(text)) {
+          ignored.push({ name, reason: '文件含有凭据标记，已跳过' });
           continue;
         }
         const truncated = text.length > MAX_LOCAL_REF_EXCERPT_CHARS;
@@ -177,7 +197,7 @@ export function mountLocalRefPicker({
         ignored.push({ name, reason: '无法作为 UTF-8 文本读取' });
       }
     }
-    mergeItems(accepted, ignored);
+    if (generation === selectionGeneration) mergeItems(accepted, ignored);
   }
 
   async function inspectServerPath() {
@@ -188,18 +208,20 @@ export function mountLocalRefPicker({
       return;
     }
     inspectBtn.disabled = true;
+    const generation = selectionGeneration;
     status.textContent = '正在只读检查本机路径…';
     try {
       const res = await request(outerCommandUrl(config, 'inspect_local_refs'), {
         path: raw,
         max_files: MAX_LOCAL_REF_FILES,
       });
-      mergeItems(res.files || [], res.skipped || []);
+      if (generation !== selectionGeneration) return;
+      mergeItems((res.files || []).slice(0, MAX_LOCAL_REF_FILES), (res.skipped || []).slice(0, 12));
       pathInput.value = '';
     } catch (error) {
-      status.textContent = error.message || '无法读取该本机路径。';
+      if (generation === selectionGeneration) status.textContent = error.message || '无法读取该本机路径。';
     } finally {
-      inspectBtn.disabled = false;
+      if (generation === selectionGeneration) inspectBtn.disabled = false;
     }
   }
 
@@ -239,15 +261,11 @@ export function mountLocalRefPicker({
 
   fileInput.onchange = () => { handleFileList(fileInput.files); fileInput.value = ''; };
   dirInput.onchange = () => { handleFileList(dirInput.files); dirInput.value = ''; };
+  render();
 
   return {
     getSelected,
     formatBlock: () => formatLocalRefsBlock(getSelected()),
-    clear() {
-      items = [];
-      skipped = [];
-      render();
-      onChange([]);
-    },
+    clear,
   };
 }

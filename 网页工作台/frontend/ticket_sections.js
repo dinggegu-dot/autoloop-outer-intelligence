@@ -58,7 +58,7 @@ export function parseClarificationOptions(rawOptions) {
     const raw = String(choice ?? '').trim();
     if (!raw) return [];
     const recommended = /[（(]\s*推荐\s*[）)]|^\s*推荐[：:]/.test(raw);
-    const cleaned = raw.replace(/[（(]\s*推荐\s*[）)]/g, '').trim();
+    const cleaned = raw.replace(/^\s*推荐[：:]\s*/, '').replace(/[（(]\s*推荐\s*[）)]/g, '').trim();
     const parts = cleaned.split(/\s*(?:[：:]|\s-\s|\s—\s)\s*/);
     const label = parts[0]?.trim() || cleaned;
     const description = parts.length > 1 ? parts.slice(1).join('：').trim() : '';
@@ -66,20 +66,28 @@ export function parseClarificationOptions(rawOptions) {
   });
 }
 
+function authorizedPrUrl(authorization) {
+  const { repo, number } = authorization || {};
+  if (typeof repo !== 'string' || !/^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/.test(repo) ||
+      repo.split('/').some(part => part === '.' || part === '..') || !Number.isSafeInteger(number) || number < 1) return '';
+  return `https://github.com/${repo}/pull/${number}`;
+}
+
 export function buildCodexAuditPrompt(delivery, row = null) {
-  const auth = delivery?.authorization || {};
-  const repo = auth.repo || 'dinggegu-dot/autoloop-outer-intelligence';
-  const number = auth.number;
-  const sha = auth.head || '';
-  const branch = delivery?.branch || '';
-  const prUrl = delivery?.pr_url || (auth.repo && number ? `https://github.com/${auth.repo}/pull/${number}` : '');
+  const prUrl = authorizedPrUrl(delivery?.authorization);
+  const auth = delivery?.authorization;
+  if (!prUrl || typeof auth.head !== 'string' || !/^[a-f0-9]{40}$/.test(auth.head)) return '';
+  const { repo, number, head } = auth;
+  const rawBranch = delivery.branch;
+  const branch = typeof rawBranch === 'string' && /^[A-Za-z0-9][A-Za-z0-9_./-]{0,179}$/.test(rawBranch) &&
+    rawBranch.split('/').every(part => part && part !== '.' && part !== '..') ? rawBranch : '';
   const lines = [
     `请审计已推送到 GitHub 的开发工单代码并修复发现的缺陷：`,
     `- 仓库：${repo}`,
-    number ? `- PR：#${number}${prUrl ? ` (${prUrl})` : ''}` : '',
+    `- PR：#${number} (${prUrl})`,
     branch ? `- 分支：${branch}` : '',
-    sha ? `- 已推送 SHA：${sha}` : '',
-    row?.id ? `- 对应工作台工单：${row.id}` : '',
+    `- 已推送 SHA：${head}`,
+    /^wb-[a-f0-9]{32}$/.test(row?.id) ? `- 对应工作台工单：${row.id}` : '',
     '审计要求：',
     '1. 核对改动是否严格符合本单目标与验收契约，排查前端竞态、安全边界与权限漏洞；',
     '2. 运行本地回归测试与仓库隐私检查（scripts/check.py、scripts/check_repository.py）；',
@@ -110,6 +118,9 @@ export function createTicketSectionRenderers({
   perform,
   invalidateDirection,
 }) {
+  const supplementSelections = new Map();
+  let currentSupplementPicker = null;
+
   function input(label, draft, key, id, options = {}) {
     const group = el('label', label);
     const field = el('textarea');
@@ -702,7 +713,8 @@ export function createTicketSectionRenderers({
       const file = el('div', null, 'goal-file');
       if (downloadable && candidate.assignment) {
         if (/\.(html?|md|txt|csv|json|js|mjs|ts|py|css|sh|ya?ml|toml|sql)$/i.test(path)) {
-          previewTextFile(row.id, candidate.assignment, path, file, config, { onQuoteLine });
+          const versionLabel = (candidate.round ? `第 ${candidate.round} 轮 · ` : '') + label;
+          previewTextFile(row.id, candidate.assignment, path, file, config, { onQuoteLine, versionLabel });
         }
         downloadFile(row.id, candidate.assignment, path, file, '下载 ' + label + ' · ' + path, config);
       } else file.append(el('strong', path));
@@ -741,10 +753,15 @@ export function createTicketSectionRenderers({
       appendQuote(quote) {
         if (!quote?.formatted) return;
         rejection.open = true;
-        const currentText = field.value.trim();
+        const currentText = field.value;
         const addition = quote.formatted + '\n修改意见：';
         const nextValue = currentText ? `${currentText}\n\n${addition}` : addition;
-        field.value = nextValue.slice(0, 1000);
+        if (nextValue.length > field.maxLength) {
+          feedback.textContent = '添加这条引用会超过退回理由的字数上限，请先缩短填写内容。';
+          field.focus();
+          return;
+        }
+        field.value = nextValue;
         draft.save({ reason: field.value });
         rejection.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
         field.focus();
@@ -784,12 +801,8 @@ export function createTicketSectionRenderers({
     if (label) summary.append(el('small', label, 'goal-chip'));
     const ci = ciLabels[delivery.ci_status];
     if (ci) summary.append(el('small', ci[0], 'goal-check-badge ' + ci[1]));
-    const safePrUrl = authorization && (
-      /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/[1-9][0-9]*$/.test(delivery.pr_url || '')
-        ? delivery.pr_url
-        : (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(authorization.repo || '') && Number.isInteger(authorization.number) && authorization.number > 0
-          ? `https://github.com/${authorization.repo}/pull/${authorization.number}` : '')
-    );
+    const safePrUrl = authorizedPrUrl(authorization);
+    const auditPrompt = buildCodexAuditPrompt(delivery, row);
     if (authorization) {
       copy(box, '合并请求', authorization.repo + ' #' + authorization.number);
       if (delivery.branch) copy(box, '开发分支', delivery.branch);
@@ -823,7 +836,7 @@ export function createTicketSectionRenderers({
     parent.append(box);
 
     // 独立于只读发布回执的「推送后 Codex 集中审计」交接卡
-    if (authorization) {
+    if (auditPrompt) {
       const auditBox = details('推送后 Codex 集中审计交接', 'codex-audit-' + authorization.number,
         !['merged', 'docs_only', 'live'].includes(status));
       auditBox.id = 'goal-section-codex-audit';
@@ -843,7 +856,6 @@ export function createTicketSectionRenderers({
           }
         }, 'quiet'),
       );
-      const auditPrompt = buildCodexAuditPrompt(delivery, row);
       const auditBar = el('div', null, 'goal-dev-audit-bar');
       const auditBtn = button('一键复制「请 Codex 审计本 PR」指令', async () => {
         try {
@@ -1008,12 +1020,19 @@ export function createTicketSectionRenderers({
       const draft = getDraft(row.id + '/router-feedback');
       const { group, field } = input('补充资料、测试结果或评审意见', draft, 'text', 'goal-supplement-text', { required: true });
       const refHost = el('div');
+      if (!supplementSelections.has(row.id)) supplementSelections.set(row.id, []);
       const refPicker = mountLocalRefPicker({
         container: refHost,
         request,
         config,
         idPrefix: 'goal-supp-ref',
+        initialItems: supplementSelections.get(row.id) || [],
+        onChange: items => {
+          if (!refHost.isConnected) return;
+          supplementSelections.set(row.id, items.map(item => ({ ...item })));
+        },
       });
+      currentSupplementPicker = { id: row.id, host: refHost, picker: refPicker };
       box.append(group, refHost);
       const status = actionStatus(box);
       box.append(writeButton('补充到原单', 'goal-submit-supplement', () => {
@@ -1021,9 +1040,25 @@ export function createTicketSectionRenderers({
         const refBlock = refPicker?.formatBlock?.() || '';
         const selectedRefs = refPicker?.getSelected?.() || [];
         if (!note && !refBlock) { status.textContent = '请填写要补充的内容，或选择本机参考文件。'; field.focus(); return; }
-        const text = [note, refBlock].filter(Boolean).join('\n\n').slice(0, 6000);
-        const submit = (consent = {}) => perform(row, 'submit', { intent: 'supplement', text, ...consent },
-          status, '补充已登记到原单。', draft).then(() => refPicker?.clear?.());
+        const text = [note, refBlock].filter(Boolean).join('\n\n');
+        if (Array.from(text).length > 6000) {
+          status.textContent = '补充内容与摘录合计超过 6000 字，请缩短说明或减少参考文件。';
+          return;
+        }
+        const refsSnapshot = supplementSelections.get(row.id);
+        const submit = async (consent = {}) => {
+          if (supplementSelections.get(row.id) !== refsSnapshot) {
+            status.textContent = '参考文件已变化，请重新核对发送范围。';
+            return;
+          }
+          const accepted = await perform(row, 'submit', { intent: 'supplement', text, ...consent },
+            status, '补充已登记到原单。', draft);
+          if (!accepted || supplementSelections.get(row.id) !== refsSnapshot) return;
+          supplementSelections.delete(row.id);
+          if (currentSupplementPicker?.id === row.id && currentSupplementPicker.host.isConnected) {
+            currentSupplementPicker.picker?.clear();
+          }
+        };
         const refNotice = selectedRefs.length
           ? `本次包含以下 ${selectedRefs.length} 份本机只读摘录（原件留在本机）：${selectedRefs.map(f => f.name).join('、')}`
           : '';

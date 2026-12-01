@@ -17,6 +17,12 @@ export function buildStreamUrl(baseEndpoint, ticketId = '') {
   return `${base}${sep}ticket_id=${encodeURIComponent(ticketId)}`;
 }
 
+export function outerSnapshotKey(snapshot) {
+  // 计时由界面自己的时钟推进，服务端的秒数变化本身不需要重读工单。
+  return JSON.stringify(snapshot, (key, value) =>
+    key === 'role_elapsed_seconds' || key === 'total_elapsed_seconds' ? undefined : value);
+}
+
 export function createOuterStreamClient({
   baseEndpoint = '/api/outer/stream',
   onSnapshot = () => {},
@@ -108,7 +114,9 @@ export function createOuterStreamClient({
 
   return {
     start(initialTicketId = '') {
-      ticketId = initialTicketId || '';
+      const normalized = initialTicketId || '';
+      if (active && normalized === ticketId) return;
+      ticketId = normalized;
       active = true;
       retryAttempt = 0;
       connect();
@@ -119,7 +127,7 @@ export function createOuterStreamClient({
     },
     setTicket(nextTicketId = '') {
       const normalized = nextTicketId || '';
-      if (normalized === ticketId && source) return;
+      if (normalized === ticketId) return;
       ticketId = normalized;
       retryAttempt = 0;
       if (active) connect();

@@ -3,25 +3,52 @@
 
 import { taskArtifactUrl } from './config.js';
 import { button, details, el } from './dom_helpers.js';
+import { canReadPriorDeliveries, isProtectedBlindCandidate } from './blind_visibility.js';
 
 const TEXT_FILE_RE = /\.(html?|md|txt|csv|json|js|mjs|cjs|ts|tsx|jsx|py|css|scss|sh|ya?ml|toml|sql|xml|svg)$/i;
 const MAX_DIFF_LINES = 600;
 const MAX_LCS_CELLS = 160000;
+const MAX_DIFF_BYTES = 128 * 1024;
+const MAX_CACHED_ARTIFACTS = 8;
 
 export function isDiffableFile(path) {
   return typeof path === 'string' && TEXT_FILE_RE.test(path);
 }
 
-export function formatReturnQuote(path, lineNumber, text) {
+export function formatReturnQuote(path, lineNumber, text, versionLabel = '') {
   const cleaned = String(text || '').replace(/\r?\n/g, ' ').trim();
   const clipped = cleaned.length > 180 ? cleaned.slice(0, 180) + '…' : cleaned;
-  const loc = Number.isInteger(lineNumber) && lineNumber > 0 ? `${path}:L${lineNumber}` : path;
-  return `> [${loc}] ${clipped}`;
+  const file = String(path).replace(/[\r\n]/g, ' ');
+  const loc = Number.isInteger(lineNumber) && lineNumber > 0 ? `${file}:L${lineNumber}` : file;
+  return `> [${versionLabel ? versionLabel + ' · ' : ''}${loc}] ${clipped}`;
+}
+
+export async function readArtifactTextPrefix(response, byteLimit) {
+  const reader = response.body?.getReader();
+  if (!reader) return { text: '', truncated: false };
+  const decoder = new TextDecoder();
+  let remaining = byteLimit;
+  let text = '';
+  let truncated = false;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      text += decoder.decode(value.subarray(0, remaining), { stream: true });
+      if (value.length > remaining) { truncated = true; break; }
+      remaining -= value.length;
+    }
+    if (!truncated) text += decoder.decode();
+    return { text, truncated };
+  } finally {
+    if (truncated) reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
 }
 
 export function computeLineDiff(beforeText, afterText, { maxLines = MAX_DIFF_LINES } = {}) {
-  const aRaw = String(beforeText ?? '').replace(/\r\n/g, '\n').split('\n');
-  const bRaw = String(afterText ?? '').replace(/\r\n/g, '\n').split('\n');
+  const aRaw = String(beforeText ?? '').replace(/\r\n/g, '\n').split('\n', maxLines + 1);
+  const bRaw = String(afterText ?? '').replace(/\r\n/g, '\n').split('\n', maxLines + 1);
   const truncated = aRaw.length > maxLines || bRaw.length > maxLines;
   const a = aRaw.slice(0, maxLines);
   const b = bRaw.slice(0, maxLines);
@@ -127,9 +154,9 @@ export function mountArtifactDiffViewer({
   onQuoteLine = null,
   fetchImpl = (...args) => fetch(...args),
 } = {}) {
-  if (!container || !Array.isArray(versions) || versions.length < 2) return null;
+  if (!container || !Array.isArray(versions) || versions.length < 2 || !canReadPriorDeliveries(row)) return null;
   const valid = versions.filter(v => v && v.assignment && v.files);
-  if (valid.length < 2) return null;
+  if (valid.length < 2 || valid.some(version => isProtectedBlindCandidate(row, version))) return null;
 
   const versionLabel = (v, index) => {
     const round = v.round ? `第 ${v.round} 轮 · ` : '';
@@ -176,19 +203,21 @@ export function mountArtifactDiffViewer({
   const output = el('div', null, 'goal-diff-view');
   const textCache = new Map();
 
-  async function readArtifactText(version, path) {
-    if (!version?.files?.[path]) return '';
+  async function readArtifactText(version, path, signal) {
+    if (!version?.files?.[path]) return { text: '', truncated: false };
     const key = `${version.assignment}::${path}`;
     if (textCache.has(key)) return textCache.get(key);
     const url = taskArtifactUrl(config, row.id, { path, candidate: version.assignment });
-    const response = await fetchImpl(url, { credentials: 'same-origin', cache: 'no-store' });
+    const response = await fetchImpl(url, { credentials: 'same-origin', cache: 'no-store', signal });
     if (!response.ok) throw Error(`读取 ${path} 失败（HTTP ${response.status}）`);
-    const text = await response.text();
-    textCache.set(key, text);
-    return text;
+    const prefix = await readArtifactTextPrefix(response, MAX_DIFF_BYTES);
+    if (textCache.size >= MAX_CACHED_ARTIFACTS) textCache.delete(textCache.keys().next().value);
+    textCache.set(key, prefix);
+    return prefix;
   }
 
   let renderToken = 0;
+  let activeRead = null;
 
   function syncFiles() {
     const oldV = valid[Number(oldSelect.value)] || valid[0];
@@ -211,6 +240,8 @@ export function mountArtifactDiffViewer({
 
   async function renderDiff() {
     const token = ++renderToken;
+    activeRead?.abort();
+    activeRead = null;
     const oldV = valid[Number(oldSelect.value)] || valid[0];
     const newV = valid[Number(newSelect.value)] || valid[valid.length - 1];
     const path = fileSelect.value;
@@ -225,18 +256,20 @@ export function mountArtifactDiffViewer({
       return;
     }
     statusEl.textContent = '正在加载版本内容并计算差异…';
+    const controller = new AbortController();
+    activeRead = controller;
     try {
-      const [beforeText, afterText] = await Promise.all([
-        readArtifactText(oldV, path),
-        readArtifactText(newV, path),
+      const [before, after] = await Promise.all([
+        readArtifactText(oldV, path, controller.signal),
+        readArtifactText(newV, path, controller.signal),
       ]);
-      if (token !== renderToken) return;
-      const diff = computeLineDiff(beforeText, afterText);
+      if (token !== renderToken || !box.isConnected) return;
+      const diff = computeLineDiff(before.text, after.text);
+      const truncated = before.truncated || after.truncated || diff.truncated;
       const onlyChanges = Boolean(onlyChangesToggle.checked);
       statsEl.textContent = `+${diff.stats.added} / -${diff.stats.removed} 行`;
-      statusEl.textContent = diff.stats.added === 0 && diff.stats.removed === 0
-        ? `${path} 在两个版本中内容完全一致。`
-        : (diff.truncated ? `${path} 行数较多，仅展示前 ${MAX_DIFF_LINES} 行差异。` : '');
+      statusEl.textContent = truncated ? `${path} 仅对比文件开头。完整文件可下载。`
+        : diff.stats.added === 0 && diff.stats.removed === 0 ? `${path} 在两个版本中内容完全一致。` : '';
 
       const table = el('div', null, 'goal-diff-lines');
       const rows = onlyChanges
@@ -254,9 +287,12 @@ export function mountArtifactDiffViewer({
         const code = el('code', line.text || ' ', 'goal-diff-code');
         lineEl.append(oldNum, newNum, marker, code);
         if (onQuoteLine && line.text.trim()) {
-          const lineNo = line.newLine || line.oldLine;
+          const fromOld = line.newLine == null;
+          const lineNo = fromOld ? line.oldLine : line.newLine;
+          const version = fromOld ? oldV : newV;
+          const label = versionLabel(version, valid.indexOf(version));
           const quoteBtn = button('引用', () => {
-            onQuoteLine({ path, lineNumber: lineNo, text: line.text, formatted: formatReturnQuote(path, lineNo, line.text) });
+            onQuoteLine({ path, lineNumber: lineNo, text: line.text, formatted: formatReturnQuote(path, lineNo, line.text, label) });
           }, 'goal-diff-quote');
           quoteBtn.title = '引用此行到退回修改意见';
           lineEl.append(quoteBtn);
@@ -267,6 +303,11 @@ export function mountArtifactDiffViewer({
     } catch (error) {
       if (token !== renderToken) return;
       statusEl.textContent = error.message || '版本对比加载失败，请重试。';
+    } finally {
+      if (activeRead === controller) {
+        controller.abort();
+        activeRead = null;
+      }
     }
   }
 
@@ -282,7 +323,10 @@ export function mountArtifactDiffViewer({
   syncFiles();
   oldSelect.onchange = newSelect.onchange = () => { syncFiles(); if (box.open) renderDiff(); };
   fileSelect.onchange = onlyChangesToggle.onchange = () => { if (box.open) renderDiff(); };
-  box.addEventListener('toggle', () => { if (box.open) renderDiff(); });
+  box.addEventListener('toggle', () => {
+    if (box.open) renderDiff();
+    else { ++renderToken; activeRead?.abort(); activeRead = null; }
+  });
   container.append(box);
   return { box, renderDiff };
 }

@@ -2,13 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createApiClient } from './frontend/api.js';
-import { computeLineDiff, diffFileEntries, formatReturnQuote } from './frontend/artifact_diff.js';
+import { computeLineDiff, diffFileEntries, formatReturnQuote, mountArtifactDiffViewer, readArtifactTextPrefix } from './frontend/artifact_diff.js';
 import { FORMAL_CANARY_CONFIG, STANDALONE_CONFIG, outerCommandUrl, taskArtifactUrl } from './frontend/config.js';
 import { renderDegradedGoalView } from './frontend/degraded_view.js';
 import { mountFormalShellDom } from './frontend/formal_dom.js';
 import { mountFormalIntake } from './frontend/formal_intake.js';
 import { createLazyCallHistory, mountFormalGoalQueue } from './frontend/home_queue.js';
-import { formatLocalRefsBlock, isSensitiveLocalName } from './frontend/local_refs.js';
+import { formatLocalRefsBlock, isSensitiveLocalName, mountLocalRefPicker } from './frontend/local_refs.js';
 import { buildStreamUrl, createOuterStreamClient, formatElapsedSeconds } from './frontend/sse_client.js';
 import { createTeamDefaultsSync, teamUsesAntigravity } from './frontend/team_defaults.js';
 import { ordinaryHomeList, projectFormalOrdinaryDecisions } from './frontend/ticket_projection.js';
@@ -425,6 +425,7 @@ test('formal_intake.js 支持目录失败显式系统默认回退、冻结重试
   const intakeStatus = reg(makeDomNode('p', 'outer-intake-status'));
   const reviewMode = reg(makeDomNode('select', 'outer-team-review-mode')); reviewMode.value = '';
   const newReqBtn = reg(makeDomNode('button', 'outer-new-request-btn'));
+  const refsAnchor = reg(makeDomNode('div', 'outer-local-refs-anchor'));
 
   const staleGoogleRoles = { implementer: { runtime: 'antigravity-cli', model: 'gemini-4-hydrogen', effort: '' } };
   const storageMap = new Map([['odyssey.team-profile.v1', JSON.stringify(staleGoogleRoles)]]);
@@ -446,7 +447,9 @@ test('formal_intake.js 支持目录失败显式系统默认回退、冻结重试
     const intake = mountFormalIntake({
       form,
       node: sel => sel.startsWith('#') ? (byId.get(sel.slice(1)) || null) : null,
-      canaryRequest: async () => ({ ticket_id: 'wb-ok' }),
+      canaryRequest: async path => path.endsWith('/inspect_local_refs')
+        ? {files:[{name:'synthetic-reference.md', bytes:25, excerpt:'合成参考文本'}]}
+        : ({ ticket_id: 'wb-ok' }),
       getRequestId: () => reqId,
       setRequestId: v => { reqId = v; },
       config: FORMAL_CANARY_CONFIG,
@@ -491,6 +494,16 @@ test('formal_intake.js 支持目录失败显式系统默认回退、冻结重试
     assert.equal(teamConsent.checked, true);
     assert.equal(consentLabel.textContent, '允许把本单填写的名称、目标和完成标准发送给 Codex');
     assert.match(intakeStatus.textContent, /原分工、接收方与请求编号已保留/);
+
+    intake.openWithClone({ name: '另一单', goal: '不同目标' });
+    assert.equal(nameIn.value, '测试单');
+    assert.deepEqual(intake.getPendingSubmit(), body);
+    const pathInput = refsAnchor.querySelector('#outer-create-ref-path-input');
+    pathInput.value = '/synthetic-reference.md';
+    await refsAnchor.querySelector('#outer-create-ref-inspect-path').onclick();
+    assert.equal(teamConsent.checked, false);
+    assert.equal(intake.getPendingSubmit(), null);
+    refsAnchor.querySelector('#outer-create-ref-clear').onclick();
 
     // 5) 放弃未确认请求后重新同步成功：退出回退并要求重确认发送许可
     intake.setPendingSubmitForTest(null);
@@ -623,6 +636,7 @@ test('sse_client.js 支持 SSE 实时快照推送、工单切换与耗时格式�
     eventSourceCtor: FakeEventSource,
   });
   client.start('wb-abc');
+  client.start('wb-abc');
   assert.equal(instances.length, 1);
   assert.equal(instances[0].url, '/api/outer-canary/stream?ticket_id=wb-abc');
   instances[0].emit('open', {});
@@ -634,6 +648,11 @@ test('sse_client.js 支持 SSE 实时快照推送、工单切换与耗时格式�
   client.setTicket('wb-def');
   assert.equal(instances[0].closed, true);
   assert.equal(instances[1].url, '/api/outer-canary/stream?ticket_id=wb-def');
+  instances[0].emit('snapshot', { data: JSON.stringify({ enabled: true, drafts: [] }) });
+  assert.equal(snapshots.length, 1);
+  instances[1].emit('error', {});
+  client.setTicket('wb-def');
+  assert.equal(instances.length, 2, '相同工单仍按断线退避等待，不能提前重开连接');
   client.stop();
   assert.equal(instances[1].closed, true);
   assert.equal(client.isConnected(), false);
@@ -645,6 +664,7 @@ test('artifact_diff.js 行级差异计算与原文退回批注格式准确', () 
   assert.equal(diff.stats.removed, 1);
   assert.equal(diff.stats.unchanged, 2);
   assert.equal(formatReturnQuote('brief.md', 12, '  需要修正结论  '), '> [brief.md:L12] 需要修正结论');
+  assert.equal(formatReturnQuote('brief.md', 12, '需要修正结论', '第 2 轮 · v3'), '> [第 2 轮 · v3 · brief.md:L12] 需要修正结论');
 
   const entries = diffFileEntries(
     { files: { 'a.md': '111', 'old.py': '222', 'img.png': '333' } },
@@ -655,6 +675,41 @@ test('artifact_diff.js 行级差异计算与原文退回批注格式准确', () 
     ['new.js', 'added'],
     ['old.py', 'removed'],
   ]);
+});
+
+test('交付浏览只读取有限字节，截断会提示，锁票前保护 Diff', async t => {
+  let cancelled = false;
+  const encoder = new TextEncoder();
+  const response = new Response(new ReadableStream({
+    start(controller) { controller.enqueue(encoder.encode('前甲乙后')); },
+    cancel() { cancelled = true; },
+  }));
+  assert.deepEqual(await readArtifactTextPrefix(response, 7), { text: '前甲', truncated: true });
+  assert.equal(cancelled, true);
+  assert.deepEqual(await readArtifactTextPrefix(new Response('前甲'), 6), { text: '前甲', truncated: false });
+
+  const original = globalThis.document;
+  t.after(() => { globalThis.document = original; });
+  globalThis.document = { createElement: tag => makeDomNode(tag) };
+  const host = makeDomNode();
+  const row = { id: 'wb-' + '1'.repeat(32) };
+  const versions = [
+    { assignment: 'first', sequence: 1, files: { 'brief.md': 'old' } },
+    { assignment: 'second', sequence: 2, files: { 'brief.md': 'new' } },
+  ];
+  const samePrefix = '相同\n'.repeat(600);
+  let reads = 0;
+  const fetchImpl = async url => {
+    reads += 1;
+    return new Response(samePrefix + (url.includes('first') ? '旧尾部' : '新尾部'));
+  };
+  const view = mountArtifactDiffViewer({ container: host, row, versions, config: STANDALONE_CONFIG, fetchImpl });
+  await view.renderDiff();
+  assert.equal(reads, 2);
+  assert.match(view.box.querySelector('p').textContent, /仅对比文件开头/);
+  const protectedRow = { ...row, blind_status: 'awaiting_ballot' };
+  assert.equal(mountArtifactDiffViewer({ container: host, row: protectedRow, versions, config: STANDALONE_CONFIG, fetchImpl }), null);
+  assert.equal(reads, 2);
 });
 
 test('ticket_templates.js 与 local_refs.js 覆盖内置模板、再来一单投影与敏感文件过滤', async () => {
@@ -690,22 +745,63 @@ test('ticket_templates.js 与 local_refs.js 覆盖内置模板、再来一单投
   assert.equal(isSensitiveLocalName('certs/server.pem'), true);
   assert.equal(isSensitiveLocalName('db/tasks.sqlite3'), true);
   assert.equal(isSensitiveLocalName('.git/config'), true);
+  assert.equal(isSensitiveLocalName('Library/KEYCHAINS/metadata.txt'), true);
+  assert.equal(isSensitiveLocalName('Library/Application Support/AUTOLOOP/run.txt'), true);
   assert.equal(isSensitiveLocalName('docs/plan.md'), false);
   const block = formatLocalRefsBlock([{ name: 'docs/plan.md', bytes: 120, excerpt: '第一版规划' }]);
   assert.match(block, /原件留在本机/);
   assert.match(block, /docs\/plan\.md/);
+  assert.equal(extractCloneConfig({original_request:{goal:'新建摘要\n\n' + block}}).goal, '新建摘要');
+});
+
+test('模板保存冲突采用当前服务端版本，再次保存保留其他窗口的模板', async () => {
+  const other = {id:'other', name:'另一窗口'};
+  const store = createTemplateStore({config:FORMAL_CANARY_CONFIG, storage:null, request:async (_url, body) => {
+    if (!body) return {templates:[], version:1};
+    if (body.expected_version === 1) {
+      throw Object.assign(Error('版本冲突'), {status:409, payload:{conflict:true, templates:[other], version:2}});
+    }
+    assert.equal(body.expected_version, 2);
+    assert.deepEqual(body.templates[0], other);
+    return {templates:body.templates, version:3};
+  }});
+  await assert.rejects(store.addTemplate({name:'我的模板', goal:'合成目标'}), /版本冲突/);
+  assert.deepEqual(store.customList(), [other]);
+  await store.addTemplate({name:'我的模板', goal:'合成目标'});
+  assert.equal(store.customList().length, 2);
+});
+
+test('已经清空的参考文件不会由迟到的本地预览恢复', async () => {
+  const previous = globalThis.document;
+  globalThis.document = {createElement: tag => makeDomNode(tag)};
+  try {
+    let resolvePreview;
+    const container = makeDomNode();
+    const picker = mountLocalRefPicker({container, config:FORMAL_CANARY_CONFIG, request:() => new Promise(resolve => { resolvePreview = resolve; })});
+    container.querySelector('#local-ref-path-input').value = '/synthetic.md';
+    const opening = container.querySelector('#local-ref-inspect-path').onclick();
+    picker.clear();
+    resolvePreview({files:[{name:'synthetic.md', bytes:8, excerpt:'合成文本'}]});
+    await opening;
+    assert.deepEqual(picker.getSelected(), []);
+  } finally {
+    globalThis.document = previous;
+  }
 });
 
 test('ticket_sections.js 结构化澄清点选解析与 Codex PR 集中审计指令生成', () => {
   const opts = parseClarificationOptions([
     'Markdown 导出（推荐）：适合直接阅读',
     { id: 'csv', label: 'CSV 表格', description: '适合导入表格', recommended: false },
+    '推荐：纯文本 - 未安装文档工具也可阅读',
   ]);
-  assert.equal(opts.length, 2);
+  assert.equal(opts.length, 3);
   assert.equal(opts[0].recommended, true);
   assert.equal(opts[0].label, 'Markdown 导出');
   assert.equal(opts[0].description, '适合直接阅读');
   assert.equal(opts[1].id, 'csv');
+  assert.equal(opts[2].label, '纯文本');
+  assert.equal(opts[2].value, '推荐：纯文本 - 未安装文档工具也可阅读');
 
   const prompt = buildCodexAuditPrompt({
     branch: 'codex/unified-frontend-modules',
@@ -716,4 +812,11 @@ test('ticket_sections.js 结构化澄清点选解析与 Codex PR 集中审计指
   assert.match(prompt, /#55/);
   assert.match(prompt, /a{40}/);
   assert.match(prompt, /scripts\/check\.py/);
+  const mismatched = buildCodexAuditPrompt({
+    pr_url: 'https://github.com/example/other-project/pull/77',
+    authorization: { repo: 'example/project', number: 55, head: 'a'.repeat(40) },
+  });
+  assert.match(mismatched, /github\.com\/example\/project\/pull\/55/);
+  assert.doesNotMatch(mismatched, /other-project/);
+  assert.equal(buildCodexAuditPrompt({ authorization: { repo: 'example/project', number: 55, head: 'pending' } }), '');
 });

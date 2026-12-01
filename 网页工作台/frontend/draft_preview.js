@@ -1,6 +1,7 @@
 // 封存初稿预览、静态 HTML 消毒、文件校验下载与本地草稿状态缓存。
 
 import { markdown } from '../task_presentation.js';
+import { formatReturnQuote, readArtifactTextPrefix } from './artifact_diff.js';
 import { taskArtifactUrl, taskDraftPreviewUrl } from './config.js';
 import { button, copy, details, el, textList } from './dom_helpers.js';
 import { directionQuestion } from './ticket_projection.js';
@@ -117,7 +118,7 @@ export function draftSource(content, label) {
   return source;
 }
 
-export function previewTextFile(id, candidate, path, parent, config, { onQuoteLine = null } = {}) {
+export function previewTextFile(id, candidate, path, parent, config, { onQuoteLine = null, versionLabel = '' } = {}) {
   const preview = details('预览 ' + path, 'preview-' + candidate + '/' + path);
   const content = el('div');
   content.textContent = '正在核对文件…';
@@ -129,29 +130,27 @@ export function previewTextFile(id, candidate, path, parent, config, { onQuoteLi
     reading = true;
     try {
       const response = await getFile(id, candidate, path, config);
-      const text = await response.text();
+      const { text, truncated } = await readArtifactTextPrefix(response, 12000);
       content.replaceChildren();
-      const limit = 12000;
-      const source = text.slice(0, limit);
       if (/\.html?$/i.test(path)) {
         const reader = el('div', null, 'goal-draft-reader goal-draft-rendered');
         reader.tabIndex = 0;
         reader.setAttribute('aria-label', path + '静态正文');
-        reader.append(staticMarkup(source));
+        reader.append(staticMarkup(text));
         if (!reader.textContent.trim()) reader.append(el('p', '这份文件没有可预览的静态正文。'));
         content.append(reader);
       } else if (typeof onQuoteLine === 'function') {
         const linesBox = el('div', null, 'goal-quote-reader');
         linesBox.tabIndex = 0;
         linesBox.setAttribute('aria-label', path + '带行号可引用预览');
-        const rows = source.replace(/\r\n/g, '\n').split('\n');
-        for (const [idx, lineText] of rows.entries()) {
+        const rows = text.replace(/\r\n/g, '\n').split('\n', 601);
+        const limitedRows = rows.slice(0, 600);
+        for (const [idx, lineText] of limitedRows.entries()) {
           const lineRow = el('div', null, 'goal-quote-line');
           lineRow.append(el('span', String(idx + 1), 'goal-diff-ln'), el('code', lineText || ' ', 'goal-diff-code'));
           if (lineText.trim()) {
             const btn = button('引用', () => {
-              const clipped = lineText.trim().length > 180 ? lineText.trim().slice(0, 180) + '…' : lineText.trim();
-              onQuoteLine({ path, lineNumber: idx + 1, text: lineText, formatted: `> [${path}:L${idx + 1}] ${clipped}` });
+              onQuoteLine({ path, lineNumber: idx + 1, text: lineText, formatted: formatReturnQuote(path, idx + 1, lineText, versionLabel) });
             }, 'goal-diff-quote');
             btn.title = '引用此行到退回修改意见';
             lineRow.append(btn);
@@ -159,8 +158,9 @@ export function previewTextFile(id, candidate, path, parent, config, { onQuoteLi
           linesBox.append(lineRow);
         }
         content.append(linesBox);
-      } else content.append(draftSource(source, path + '文件内容'));
-      if (text.length > limit) content.append(el('small', '预览到此。完整内容可下载。', 'goal-muted'));
+        if (rows.length > limitedRows.length && !truncated) content.append(el('small', '预览到此。完整内容可下载。', 'goal-muted'));
+      } else content.append(draftSource(text, path + '文件内容'));
+      if (truncated) content.append(el('small', '预览到此。完整内容可下载。', 'goal-muted'));
       done = true;
     } catch (error) {
       content.textContent = '暂无法核对文件。' + error.message;

@@ -217,26 +217,21 @@ def release_view(db, task):
             branch = row_branch[0]
     pr_url = f"https://github.com/{binding['repo']}/pull/{binding['number']}"
     if not rows:
-        view = {'status':'awaiting_report','authorization':authorization,'pr_url':pr_url,'ci_status':'pending'}
+        view = {'status':'awaiting_report','authorization':authorization,'pr_url':pr_url}
         if branch:
             view['branch'] = branch
         return view
     history = [json.loads(row[0]) for row in rows]
     current_status = history[0]['status']
-    ci_map = {
-        'checking': 'running',
-        'reviewed': 'passed', 'merging': 'passed', 'shipping': 'passed',
-        'merged': 'passed', 'docs_only': 'passed', 'live': 'passed',
-        'returned': 'failed', 'scope_mismatch': 'failed',
-    }
     view = {
         'status': current_status,
         'authorization': authorization,
         'receipt': history[0],
         'history': history,
         'pr_url': pr_url,
-        'ci_status': ci_map.get(current_status, 'pending'),
     }
+    if current_status == 'checking':
+        view['ci_status'] = 'running'
     if branch:
         view['branch'] = branch
     return view

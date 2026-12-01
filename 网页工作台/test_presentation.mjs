@@ -658,6 +658,25 @@ test('正式原单逐次确认自由文本，预算独立确认',async t=>{
   await flushGoalUI();
   assert.equal(ui.events[0].body.allow_model_input,true);
  });
+ await t.test('补充发送返回失败时保留本机摘录和原请求编号',async t=>{
+  const ui=await mount(t,{...ticket,ticket_team:{id:ticket.id}},{panel:'feedback',failFirst:true});
+  const picker=ui.control('supp-ref-file-input');
+  picker.files=[new File(['合成参考摘录'],'notes.md',{type:'text/plain'})];
+  picker.onchange();
+  await flushGoalUI();
+  ui.fill('supplement-text','需要保留的补充');
+  ui.control('submit-supplement').onclick();
+  ui.confirm.onclick();
+  await flushGoalUI();
+  assert.equal(ui.events.length,1);
+  assert.match(ui.events[0].body.text,/合成参考摘录/);
+  assert.equal(ui.control('supp-ref-clear').hidden,false);
+  ui.control('submit-supplement').onclick();
+  ui.confirm.onclick();
+  await flushGoalUI();
+  assert.deepEqual(ui.events[1],ui.events[0]);
+  assert.equal(ui.control('supp-ref-clear').hidden,true);
+ });
  await t.test('开发发布回执仅在已有合并与 Ship 证据时显示上线验证',async t=>{
   const authorization={repo:'example/project',number:7,head:'a'.repeat(40),mode:'release'};
   const ui=await mount(t,{...ticket,development_delivery:{status:'live',authorization,
@@ -1686,4 +1705,83 @@ test('默认小队迁移保存进行中收到另一窗口的新版重载时，�
  await savePending;
  assert.deepEqual(ctrl.choices(),legacyLocal);
  assert.equal(panelNode.querySelector('.team-profile-badge').textContent,'仅本机旧配置 · 点保存同步到服务端');
+});
+
+test('工单 SSE 提示核对当前服务端状态，时钟、确认框和后退互不覆盖',async t=>{
+ const {mountGoalTeam}=await import('./goal_team.js');
+ const previous=Object.fromEntries(['window','document','location','history','EventSource','requestAnimationFrame'].map(key=>[key,globalThis[key]]));
+ t.after(()=>Object.assign(globalThis,previous));
+ const root=new GoalElement('root');
+ const windowHandlers=new Map(), sources=[];
+ class TestStream {
+  constructor(url){this.url=url;this.listeners=new Map();sources.push(this);}
+  addEventListener(type,fn){this.listeners.set(type,fn);}
+  emit(type,data){this.listeners.get(type)?.({data:JSON.stringify(data)});}
+  close(){this.closed=true;}
+ }
+ const location=new URL('http://localhost/?goal=wb-first#tasks');
+ Object.assign(globalThis,{
+  window:{addEventListener(type,fn){windowHandlers.set(type,fn);}},location,history:{replaceState(){},pushState(){}},
+  document:{hidden:false,createElement(tag){
+   const node=new GoalElement(tag);
+   if(tag==='dialog'){
+    const events=new Map();
+    node.addEventListener=(event,fn)=>events.set(event,fn);
+    node.close=()=>{node.open=false;events.get('close')?.();};
+   }
+   return node;
+  },addEventListener(){}},
+  EventSource:TestStream,requestAnimationFrame:()=>{},
+ });
+ const ticks=[];
+ t.mock.method(globalThis,'setInterval',fn=>{ticks.push(fn);return ticks.length;});
+ const first={id:'wb-first',name:'服务端第一版',status:'AUTHORIZED',revision:1,allow_model_input:true,
+  journey:{station:'flight',stop:true},live_activity:{active:true,phase:'execute',role_elapsed_seconds:1}};
+ const second={...first,id:'wb-second',name:'下一张工单'};
+ let current=first, requests=0;
+ const team=mountGoalTeam(root,{initial:{drafts:[first,second]},request:async(path,body)=>{
+  requests++;
+  if(path==='/api/outer')return {enabled:true,drafts:[current,second]};
+  return body.ticket_id==='wb-first'?current:second;
+ }});
+ await flushGoalUI();
+ assert.match(sources[0].url,/ticket_id=wb-first$/);
+
+ current={...first,name:'手动核对的新状态',revision:2};
+ await team.refresh();
+ sources[0].emit('snapshot',{enabled:true,drafts:[first,second],ticket:first});
+ assert.equal(root.querySelector('#goal-ticket-title').textContent,current.name);
+ await flushGoalUI();
+ assert.equal(root.querySelector('#goal-ticket-title').textContent,current.name);
+ const heading=root.querySelector('#goal-ticket-title');
+ const beforeClock=requests;
+ sources[0].emit('snapshot',{enabled:true,drafts:[first,second],ticket:{...first,live_activity:{...first.live_activity,role_elapsed_seconds:2}}});
+ await flushGoalUI();
+ assert.equal(requests,beforeClock);
+ assert.equal(root.querySelector('#goal-ticket-title'),heading);
+
+ root.querySelector('#goal-stop').onclick();
+ const dialog=root.querySelector('dialog');
+ const beforeConfirm=requests;
+ current={...current,name:'确认期间的更新',revision:3};
+ sources[0].emit('snapshot',{enabled:true,drafts:[current,second],ticket:current});
+ await flushGoalUI();
+ assert.equal(requests,beforeConfirm);
+ assert.equal(dialog.open,true);
+ dialog.close();
+ await flushGoalUI();
+ assert.equal(root.querySelector('#goal-ticket-title').textContent,current.name);
+
+ location.search='?goal=wb-second';
+ windowHandlers.get('popstate')();
+ assert.equal(sources[0].closed,true);
+ assert.match(sources[1].url,/ticket_id=wb-second$/);
+ sources[0].emit('snapshot',{enabled:true,drafts:[current,second],ticket:current});
+ await flushGoalUI();
+ assert.equal(root.querySelector('#goal-ticket-title').textContent,second.name);
+ windowHandlers.get('pagehide')();
+ assert.equal(sources[1].closed,true);
+ for(const tick of [...ticks])tick();
+ assert.equal(sources.length,2);
+ team.deactivate();
 });
