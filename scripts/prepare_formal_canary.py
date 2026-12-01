@@ -317,7 +317,10 @@ import research_library""")
         if (synthetic) {
           if (!pendingTeamSubmit) node('#task-dialog').close();
           if (homeQueue?.openTeamResult) {
-            await homeQueue.openTeamResult(result);
+            const navEditVersion = formEditVersion;
+            await homeQueue.openTeamResult(result, {
+              shouldAbort: () => Boolean(node('#task-dialog')?.open || formEditVersion !== navEditVersion),
+            });
           } else {
             const target = new URL('/workbench', location.origin);
             if (result.ticket_id) target.searchParams.set('goal', result.ticket_id);
@@ -343,7 +346,10 @@ import research_library""")
         form.reset();
         syncTeamMode();
         if (homeQueue?.openTeamResult) {
-          await homeQueue.openTeamResult(result);
+          const navEditVersion = formEditVersion;
+          await homeQueue.openTeamResult(result, {
+            shouldAbort: () => Boolean(node('#task-dialog')?.open || formEditVersion !== navEditVersion),
+          });
         } else {
           const target = new URL('/workbench', location.origin);
           if (result.ticket_id) target.searchParams.set('goal', result.ticket_id);
@@ -826,6 +832,7 @@ import research_library""")
     if (dialogNode && typeof MutationObserver !== 'undefined') {
       new MutationObserver(()=>{
         if (!dialogNode.open) return;
+        homeQueue?.cancelPendingNavigation?.();
         syncPendingSubmitUI();
         if (pendingTeamSubmit) {
           intakeStatus.textContent='上次提交结果未确认，已保留原请求编号与内容；勾选发送许可后点「提交工单」将按原请求安全重试，或点击下方按钮放弃原请求。';
@@ -861,6 +868,7 @@ import research_library""")
   node('#outer-team-review-mode')?.addEventListener('change',()=>{clearPendingIfDraftChanged();syncTeamMode();});
   form.addEventListener('input',(event)=>{
     formEditVersion+=1;
+    homeQueue?.cancelPendingNavigation?.();
     if (event.target !== teamConsent) clearPendingIfDraftChanged();
     syncConsentRecipient();
   });

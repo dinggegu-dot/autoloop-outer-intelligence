@@ -1233,7 +1233,50 @@ console.log('DEGRADED_WORKBENCH_OK');
         hq_src = hq_path.read_text(encoding="utf-8")
         self.assertIn("callHistory: createLazyCallHistory,", hq_src)
         self.assertIn("if (navLedger) navLedger.hidden = !(enabled || canaryConfirmedEnabled);", hq_src)
+        self.assertIn("if (navTeamCount) navTeamCount.hidden = true;", hq_src)
         self.assertIn("打开独立团队工单簿", hq_src)
+        self.assertIn("查看上一张已登记工单", hq_src)
+        self.assertIn("shouldAbort: () => Boolean(node('#task-dialog')?.open || formEditVersion !== navEditVersion)", script)
+        # 实测：openTeamResult 等待 ensureStage 期间若用户重新打开新建弹窗并编辑新草稿，随后模块加载失败时绝不调用 location.assign，改为留在当前页并展示上一张工单链接
+        otr_start = hq_src.index("  async function openTeamResult(result, {shouldAbort} = {}) {")
+        otr_end = hq_src.index("  function showList(name) {", otr_start)
+        otr_src = hq_src[otr_start:otr_end]
+        otr_probe = r"""
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+
+let rejectStage;
+let assignedUrl = null;
+const taskDialog = { open: false };
+const statusChildren = [];
+const ctx = {
+  URL,
+  stageNavToken: 0,
+  location: { origin: 'http://127.0.0.1:8765', assign(u) { assignedUrl = String(u); } },
+  document: {
+    getElementById: id => id === 'task-dialog' ? taskDialog : null,
+    createTextNode: t => ({ textContent: t }),
+  },
+  codexStatus: { replaceChildren(...items) { statusChildren.splice(0, statusChildren.length, ...items); } },
+  create: (tag, text, cls) => ({ tagName: tag.toUpperCase(), textContent: text, className: cls, href: '' }),
+  ensureStage: () => new Promise((_, rej) => { rejectStage = rej; }),
+  enterStage() { throw Error('should not enter stage when aborted'); },
+};
+const openTeamResult = vm.runInNewContext(process.argv[1] + '\n;openTeamResult;', ctx);
+const pending = openTeamResult({ ticket_id: 'wb-prev-1' }, { shouldAbort: () => taskDialog.open });
+// 用户重新打开新建弹窗开始输入下一张工单
+taskDialog.open = true;
+rejectStage(Error('module 503'));
+const outcome = await pending;
+assert.equal(outcome, 'cancelled');
+assert.equal(assignedUrl, null, 'late fallback must NOT navigate away and discard next draft');
+const link = statusChildren.find(n => n.tagName === 'A');
+assert.ok(link && link.href === 'http://127.0.0.1:8765/workbench?goal=wb-prev-1');
+console.log('DEFERRED_RESULT_NAV_OK');
+"""
+        res_otr = subprocess.run(["node", "--input-type=module", "-e", otr_probe, otr_src], capture_output=True, text=True, check=False)
+        self.assertEqual(res_otr.returncode, 0, res_otr.stderr)
+        self.assertIn("DEFERRED_RESULT_NAV_OK", res_otr.stdout)
         self.assertIn("await loaded.defaultTeam.reload();", script)
         self.assertIn('<section class="panel full-panel" id="formal-default-team" hidden>', script)
         self.assertIn('</section><div id="live-agents"></div>', script)
