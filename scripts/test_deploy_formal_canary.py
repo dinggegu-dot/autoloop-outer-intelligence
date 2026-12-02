@@ -140,6 +140,7 @@ class CandidateLayoutTests(unittest.TestCase):
                 'front/outer-canary/frontend/decision_board.js',
                 'app/outer_decision_http.py',
                 'app/superagent/agy_sdk/workspace_access.py',
+                'app/superagent/agy_sdk/cli_backend.py',
             )
             for name in candidates:
                 with self.subTest(name=name):

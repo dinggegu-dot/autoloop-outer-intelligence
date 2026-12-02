@@ -26,7 +26,13 @@ from .schemas import (
     TriageItem,
     validate_confirmation_limits,
 )
-from .spec_contrast import ContrastRunner, run_parallel_spec_contrast
+from .spec_contrast import (
+    CONTRAST_BACKENDS,
+    LIVE_CONTRAST_BACKENDS,
+    ContrastRunner,
+    run_parallel_spec_contrast,
+    validate_timeout_seconds,
+)
 
 
 def _build_skeleton_preview(goal_text: str, facts: list[ReconFact]) -> list[str]:
@@ -182,6 +188,9 @@ async def build_decision_board(
     round_index: int = 1,
     contrast_runner: ContrastRunner | None = None,
     use_live_sdk: bool = False,
+    backend: str = 'deterministic',
+    cli_backend: Any = None,
+    contrast_timeout: float | None = None,
     allow_model_input: bool = False,
     blind_mode: bool = False,
     model: str | None = None,
@@ -189,9 +198,13 @@ async def build_decision_board(
 ) -> BatchedDecisionBoard:
     """执行五步复杂任务确认漏斗，输出单张批量结构化决策板。"""
     validate_confirmation_limits(round_index, MAX_CONFIRMATION_ROUNDS, [])
-    if type(blind_mode) is not bool or type(use_live_sdk) is not bool:
+    if (type(blind_mode) is not bool or type(use_live_sdk) is not bool
+            or type(backend) is not str or backend not in CONTRAST_BACKENDS):
         raise ValueError('决策断面对比开关参数无效')
-    if use_live_sdk and (allow_model_input is not True or blind_mode):
+    if contrast_timeout is not None:
+        contrast_timeout = validate_timeout_seconds(contrast_timeout, maximum=120.0)
+    wants_live = use_live_sdk or backend in LIVE_CONTRAST_BACKENDS
+    if wants_live and (allow_model_input is not True or blind_mode):
         raise ValueError('在线决策断面对比需要本次模型输入授权，且仅用于普通对比')
 
     # Step 1: 静默只读侦察
@@ -227,8 +240,8 @@ async def build_decision_board(
     contrast_by_item: dict[str, SpecContrastSlice] = {}
     contrast_slices: list[SpecContrastSlice] = []
     if contrast_targets:
-        slices = await asyncio.gather(*[
-            run_parallel_spec_contrast(
+        tasks = [
+            asyncio.create_task(run_parallel_spec_contrast(
                 item.topic,
                 {
                     'goal_text': goal_text,
@@ -238,12 +251,22 @@ async def build_decision_board(
                 },
                 runner=contrast_runner,
                 use_live_sdk=use_live_sdk,
+                backend=backend,
+                cli_backend=cli_backend,
                 allow_model_input=allow_model_input,
+                timeout_seconds=contrast_timeout,
                 model=model,
                 api_key=api_key,
-            )
+            ))
             for item in contrast_targets
-        ])
+        ]
+        try:
+            slices = await asyncio.gather(*tasks)
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
         for item, sl in zip(contrast_targets, slices):
             contrast_by_item[item.item_id] = sl
             contrast_slices.append(sl)

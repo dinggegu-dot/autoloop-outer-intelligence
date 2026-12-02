@@ -7,6 +7,14 @@ from pathlib import Path
 import sys
 from typing import Any
 
+from .cli_backend import (
+    AgyCliBackend,
+    AgyCliError,
+    AgyCliReceipt,
+    choose_model_for_role,
+    find_agy_executable,
+    list_cli_models,
+)
 from .schemas import (
     BatchedDecisionBoard,
     ConfirmedDecisionRecord,
@@ -36,7 +44,14 @@ __all__ = [
     'WorkPackageDAG',
     'WorkPackageNode',
     'AGENT_CATALOG',
+    'AgyCliBackend',
+    'AgyCliError',
+    'AgyCliReceipt',
+    'choose_model_for_role',
+    'find_agy_executable',
     'has_agy_sdk',
+    'list_cli_models',
+    'resolve_antigravity_backend',
     'sdk_runtime_status',
 ]
 
@@ -105,6 +120,15 @@ def _detect_auth_modes() -> dict[str, bool]:
     }
 
 
+def resolve_antigravity_backend(preferred: str = 'auto') -> str:
+    """自动模式保持本机确定性处理。在线适配器必须由调用方显式选定。"""
+    if preferred in ('agy_cli', 'agy_sdk', 'deterministic'):
+        return preferred
+    if preferred == 'auto':
+        return 'deterministic'
+    raise ValueError('未知 Antigravity 后端')
+
+
 def _detect_venv_python() -> str | None:
     override = os.environ.get('AUTOLOOP_AGY_PYTHON')
     if override and Path(override).is_file():
@@ -115,9 +139,10 @@ def _detect_venv_python() -> str | None:
 
 
 def sdk_runtime_status() -> dict[str, Any]:
-    """返回 AGY SDK 运行时与鉴权就绪状态（绝不返回任何密钥明文）。"""
+    """返回 Antigravity (CLI + Python SDK) 运行时状态（绝不返回任何密钥明文或私密路径）。"""
     auth = _detect_auth_modes()
     installed = has_agy_sdk()
+    cli_detected = find_agy_executable() is not None
     venv_python = _detect_venv_python()
     sdk_version = None
     if installed:
@@ -126,7 +151,15 @@ def sdk_runtime_status() -> dict[str, Any]:
             sdk_version = version('google-antigravity')
         except Exception:
             sdk_version = 'installed'
+    if cli_detected:
+        setup_hint = '已找到 Antigravity CLI 程序。账号和出站隔离待验证，当前工作台在本机整理决策板。'
+    elif installed:
+        setup_hint = '已检测到 SDK。当前工作台在本机整理决策板。'
+    else:
+        setup_hint = '当前工作台在本机整理决策板。可在独立环境验证 Antigravity 适配器。'
     return {
+        'agy_cli_detected': cli_detected,
+        'agy_cli_available': False,
         'sdk_installed': installed,
         'sdk_version': sdk_version,
         'python_version': f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}',
@@ -134,12 +167,9 @@ def sdk_runtime_status() -> dict[str, Any]:
         'auth_ready': False,
         'auth_config_detected': any(auth.values()),
         'active_backend': None,
+        'recommended_backend': 'deterministic',
         'live_orchestration_enabled': False,
-        'supported_backends': auth,
-        'setup_hint': (
-            '已检测到 SDK。当前使用本机编排，实时多 Agent 尚未接通。'
-            if installed
-            else '当前使用本机编排。可在独立 Python 3.11/3.12 环境安装 requirements-agy.txt 验证 SDK 配置。'
-        ),
+        'supported_backends': {'agy_cli': False, **auth},
+        'setup_hint': setup_hint,
         'agents': AGENT_CATALOG,
     }

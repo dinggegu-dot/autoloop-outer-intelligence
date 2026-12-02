@@ -57,7 +57,7 @@ CANARY_RUNTIME_SOURCES = (
     "outer_decision_http.py",
     "frontend/decision_board.js",
     *(f"superagent/agy_sdk/{name}.py" for name in (
-        "__init__", "agents", "confirmation_funnel", "hooks_bridge", "policies",
+        "__init__", "agents", "cli_backend", "confirmation_funnel", "hooks_bridge", "policies",
         "recon", "schemas", "spec_contrast", "workspace_access",
     )),
 )

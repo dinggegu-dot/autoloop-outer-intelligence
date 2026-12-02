@@ -16,6 +16,7 @@ import time
 from typing import Any, Awaitable, Callable
 
 from .confirmation_funnel import build_decision_board
+from .spec_contrast import validate_timeout_seconds
 from .hooks_bridge import SuperAgentHooksBridge
 from .policies import build_sdk_budget, build_sdk_policies, build_workspace_reader, sdk_tool_names
 from .workspace_access import checked_path
@@ -340,6 +341,9 @@ class SuperAgentOrchestrator:
         explicit_unknowns: list[dict[str, Any]] | None = None,
         contrast_runner: Any = None,
         use_live_sdk: bool = False,
+        backend: str = 'deterministic',
+        cli_backend: Any = None,
+        contrast_timeout: float | None = None,
         allow_model_input: bool = False,
         blind_mode: bool = False,
         round_index: int = 1,
@@ -356,6 +360,9 @@ class SuperAgentOrchestrator:
             explicit_unknowns=explicit_unknowns,
             contrast_runner=contrast_runner,
             use_live_sdk=use_live_sdk,
+            backend=backend,
+            cli_backend=cli_backend,
+            contrast_timeout=contrast_timeout,
             allow_model_input=allow_model_input,
             blind_mode=blind_mode,
             round_index=round_index,
@@ -378,6 +385,84 @@ class SuperAgentOrchestrator:
             decision_board=board,
             dag=dag,
             selected_models_note='工作包由宿主分派。模型按已批准的执行配置选择。',
+        )
+
+    async def execute_with_agy_cli(
+        self,
+        *,
+        ticket_id: str,
+        goal_text: str,
+        dag: WorkPackageDAG,
+        allow_model_input: bool = False,
+        confirmed_text: str = '',
+        cli_backend: Any = None,
+        worker_timeout: float = 120.0,
+        verifier_run_fn: VerifierRunCallable | None = None,
+    ) -> OrchestrationRunResult:
+        """并行生成工作包方案，由宿主取证回调验收实际交付。"""
+        if allow_model_input is not True:
+            raise ValueError('Antigravity CLI 并行执行需要本次模型输入授权')
+        if dag.shadow_verifier_enabled is not True:
+            raise ValueError('Antigravity CLI 并行执行必须启用影子取证')
+        worker_timeout = validate_timeout_seconds(worker_timeout, maximum=300.0)
+        verify_timeout = min(90.0, worker_timeout)
+
+        from .cli_backend import AgyCliBackend
+
+        cli = cli_backend if cli_backend is not None else AgyCliBackend()
+
+        async def _worker(pkg: WorkPackageNode, bridge: SuperAgentHooksBridge) -> dict[str, Any]:
+            res = await asyncio.wait_for(cli.run_worker_package(
+                pkg,
+                bridge,
+                goal_text=goal_text,
+                allow_model_input=True,
+                confirmed_text=confirmed_text,
+                timeout_seconds=worker_timeout,
+            ), timeout=worker_timeout)
+            blocker = res['l2_blocker'].strip()
+            if blocker:
+                raise BranchL2PauseRequired(pkg.package_id, blocker, [{'id': 'approve', 'label': '确认放行'}])
+            pkg.validate_reported_files(res['artifacts_planned'])
+            return res
+
+        async def _prewarm(d: WorkPackageDAG, bridge: SuperAgentHooksBridge) -> list[str]:
+            return await asyncio.wait_for(cli.run_shadow_prewarm(
+                d, bridge, goal_text=goal_text, allow_model_input=True, timeout_seconds=verify_timeout,
+            ), timeout=verify_timeout)
+
+        async def _verify(
+            d: WorkPackageDAG,
+            results: dict[str, dict[str, Any]],
+            checks: list[str],
+            bridge: SuperAgentHooksBridge,
+        ) -> ShadowVerifyReport:
+            if len(results) != len(d.packages):
+                return ShadowVerifyReport(
+                    passed=False,
+                    prewarm_checks_ready=checks,
+                    evidence_summary='部分工作包未完成，暂不能签发整体验收。',
+                )
+            report = await asyncio.wait_for(cli.run_shadow_verify(
+                d, results, checks, bridge,
+                goal_text=goal_text, allow_model_input=True, timeout_seconds=verify_timeout,
+            ), timeout=verify_timeout)
+            if verifier_run_fn is None:
+                report.passed = False
+                report.evidence_summary = '缺少宿主对实际交付的独立验收证据，暂不能签发。'
+                return report
+            host_report = await asyncio.wait_for(verifier_run_fn(d, results, checks, bridge), timeout=verify_timeout)
+            if report.passed is not True or report.blocking_defects:
+                report.passed = False
+                return report
+            return host_report
+
+        return await self.execute_dag(
+            ticket_id=ticket_id,
+            dag=dag,
+            worker_fn=_worker,
+            verifier_prewarm_fn=_prewarm,
+            verifier_run_fn=_verify,
         )
 
     async def execute_dag(
@@ -671,4 +756,71 @@ class StewardAnalyzer:
                 payload=triaged,
             ))
 
+        return insights
+
+    @staticmethod
+    async def distill_insights_with_agy_cli(
+        *,
+        allow_model_input: bool = False,
+        return_annotations: list[str] | None = None,
+        team_stats: dict[str, Any] | None = None,
+        pr_audit_comments: list[dict[str, Any]] | None = None,
+        cli_backend: Any = None,
+        timeout_seconds: float = 90.0,
+    ) -> list[StewardInsight]:
+        """使用免 API Key 的本机 agy CLI 驱动旁路 Steward 管家输出候选复盘洞察（须显式授权，采纳由本人确认）。"""
+        if allow_model_input is not True:
+            raise ValueError('Antigravity CLI 管家分析需要本次模型输入授权')
+        timeout_seconds = validate_timeout_seconds(timeout_seconds, maximum=120.0)
+        from .cli_backend import AgyCliBackend
+
+        cli = cli_backend if cli_backend is not None else AgyCliBackend()
+        receipt = await asyncio.wait_for(cli.run_steward_triage(
+            allow_model_input=True,
+            return_annotations=return_annotations,
+            pr_audit_comments=pr_audit_comments,
+            team_stats=team_stats,
+            timeout_seconds=timeout_seconds,
+        ), timeout=timeout_seconds)
+        out = receipt.structured_output
+        insights: list[StewardInsight] = []
+        for idx, rule_text in enumerate(out.get('candidate_rules') or [], 1):
+            text = str(rule_text or '').strip()
+            if not text:
+                continue
+            insights.append(StewardInsight(
+                insight_id=f'agy-rule-{idx}',
+                kind='repeated_feedback_rule',
+                title=f'Antigravity 管家提炼候选规则 #{idx}',
+                rationale=text,
+                evidence_count=len(return_annotations or []),
+                suggested_action='加入默认快捷模板候选（经本人采纳才生效）',
+                auto_applicable=False,
+                payload={'rule_text': text, 'model': receipt.model, 'conversation_id': receipt.conversation_id},
+            ))
+        rec = str(out.get('routing_recommendation') or '').strip()
+        if rec:
+            insights.append(StewardInsight(
+                insight_id='agy-route-opt',
+                kind='routing_optimization',
+                title='Antigravity 管家 30 天路由建议',
+                rationale=rec,
+                evidence_count=len((team_stats or {}).get('combos') or []),
+                suggested_action='设为 Super-Router 候选路由（经本人确认）',
+                auto_applicable=False,
+                payload={'recommendation': rec, 'model': receipt.model},
+            ))
+        defects = [str(x).strip() for x in (out.get('auto_fix_defects') or []) if str(x).strip()]
+        tradeoffs = [str(x).strip() for x in (out.get('human_tradeoffs') or []) if str(x).strip()]
+        if defects or tradeoffs:
+            insights.append(StewardInsight(
+                insight_id='agy-pr-audit',
+                kind='pr_audit_triage',
+                title=f'PR 审计分流建议：{len(defects)} 条快修候选，{len(tradeoffs)} 条需确认',
+                rationale=f'Antigravity CLI ({receipt.model}) 根据本次审计意见提出分流建议。',
+                evidence_count=len(pr_audit_comments or []),
+                suggested_action='由本人复核分流建议并确认后续处理',
+                auto_applicable=False,
+                payload={'auto_fix_defects': defects, 'human_tradeoffs': tradeoffs, 'model': receipt.model},
+            ))
         return insights

@@ -18,6 +18,14 @@ from typing import Any, Awaitable, Callable
 from .schemas import ContrastOption, SpecContrastSlice
 
 ContrastRunner = Callable[[str, str, dict[str, Any]], Awaitable[ContrastOption]]
+LIVE_CONTRAST_BACKENDS = ('agy_cli', 'agy_sdk')
+CONTRAST_BACKENDS = ('deterministic', 'auto', *LIVE_CONTRAST_BACKENDS)
+
+
+def validate_timeout_seconds(seconds: float, *, maximum: float) -> float:
+    if type(seconds) not in (int, float) or not 0 < seconds <= maximum:
+        raise ValueError(f'超时参数必须是大于 0 且不超过 {maximum:g} 秒的数值')
+    return float(seconds)
 
 
 def _token_set(text: str) -> set[str]:
@@ -199,14 +207,40 @@ async def run_parallel_spec_contrast(
     *,
     runner: ContrastRunner | None = None,
     use_live_sdk: bool = False,
+    backend: str = 'deterministic',  # deterministic | agy_cli | agy_sdk | auto
+    cli_backend: Any = None,
     allow_model_input: bool = False,
+    timeout_seconds: float | None = None,
     model: str | None = None,
     api_key: str | None = None,
 ) -> SpecContrastSlice:
-    """使用 asyncio.gather 真并发运行 Builder 与 Challenger，并用裁判器收口。"""
-    if type(use_live_sdk) is not bool or (use_live_sdk and allow_model_input is not True):
+    """使用 asyncio.gather 真并发运行 Builder 与 Challenger，并用裁判器收口。
+
+    支持：
+    - agy_cli：免 API Key，并发拉起两个隔离的本机 `agy` CLI 子进程（需显式 allow_model_input=True）；
+    - agy_sdk：通过 google-antigravity Python SDK 运行（需显式 allow_model_input=True）；
+    - deterministic：离线确定性回退（默认）。
+    """
+    if type(use_live_sdk) is not bool or type(backend) is not str or backend not in CONTRAST_BACKENDS:
+        raise ValueError('在线决策断面对比参数无效')
+    if (use_live_sdk or backend in LIVE_CONTRAST_BACKENDS) and allow_model_input is not True:
         raise ValueError('在线决策断面对比需要本次模型输入授权')
+    if timeout_seconds is not None:
+        timeout_seconds = validate_timeout_seconds(timeout_seconds, maximum=120.0)
+
+    effective_backend = 'deterministic' if backend == 'auto' else backend
+    if use_live_sdk and effective_backend == 'deterministic':
+        effective_backend = 'agy_sdk'
+
+    active_cli = cli_backend
+    if effective_backend == 'agy_cli' and active_cli is None and runner is None:
+        from .cli_backend import AgyCliBackend
+        active_cli = AgyCliBackend()
+
     started = time.monotonic()
+    effective_timeout = timeout_seconds if timeout_seconds is not None else (
+        90.0 if effective_backend == 'agy_cli' and runner is None else 20.0
+    )
 
     async def _invoke(stance: str) -> ContrastOption:
         t0 = time.monotonic()
@@ -215,17 +249,26 @@ async def run_parallel_spec_contrast(
             if not opt.elapsed_ms:
                 opt.elapsed_ms = max(1, int((time.monotonic() - t0) * 1000))
             return opt
-        if use_live_sdk:
+        if effective_backend == 'agy_cli' and active_cli is not None:
+            return await active_cli.run_contrast_stance(
+                stance, topic, context, allow_model_input=True, model=model, timeout_seconds=effective_timeout,
+            )
+        if effective_backend == 'agy_sdk':
             return await _run_sdk_contrast_stance(stance, topic, context, model=model, api_key=api_key)
         opt = _default_builder_option(topic, context) if stance == 'builder' else _default_challenger_option(topic, context)
         opt.elapsed_ms = max(1, int((time.monotonic() - t0) * 1000))
         return opt
 
-    tasks = asyncio.gather(_invoke('builder'), _invoke('challenger'))
+    tasks = [asyncio.create_task(_invoke(stance)) for stance in ('builder', 'challenger')]
     try:
-        builder, challenger = await asyncio.wait_for(tasks, timeout=20)
-    except TimeoutError:
+        builder, challenger = await asyncio.wait_for(asyncio.gather(*tasks), timeout=effective_timeout)
+    except (TimeoutError, asyncio.TimeoutError):
         raise ValueError('在线决策断面对比超时，请稍后重试') from None
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
     wall_ms = max(1, int((time.monotonic() - started) * 1000))
     serial_ms = builder.elapsed_ms + challenger.elapsed_ms
     return arbitrate_contrast(
