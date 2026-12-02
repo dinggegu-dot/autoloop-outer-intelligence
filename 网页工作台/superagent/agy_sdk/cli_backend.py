@@ -250,14 +250,26 @@ def _build_seatbelt(program: Path, staging: Path) -> str:
     def literal(path: Path) -> str:
         return json.dumps(str(path), ensure_ascii=False)
 
+    runtime = ' '.join(f'(subpath {literal(Path(path))})' for path in (
+        '/System/Library',
+        '/usr/lib',
+        '/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld',
+    ))
+    parent_metadata = ' '.join(
+        f'(literal {literal(path)})' for path in sorted(set(program.parents) | set(staging.parents) | {Path('/System')})
+    )
+    executable = f'(literal {literal(program)})'
     return '\n'.join([
         '(version 1)',
         '(deny default)',
         '(deny network* process-fork)',
-        f'(allow process-exec (literal {literal(program)}))',
-        f'(allow file-read* (literal {literal(program)}) (subpath {literal(staging)}))',
-        '(allow file-read* (subpath "/System/Library") (subpath "/usr/lib"))',
+        f'(allow process-exec {executable})',
+        f'(allow file-map-executable {executable} {runtime})',
+        f'(allow file-read-metadata {parent_metadata})',
+        f'(allow file-read* {executable} {runtime} (subpath {literal(staging)}))',
+        '(allow file-read-data (literal "/") (literal "/dev/urandom"))',
         '(allow file-read* file-write* (literal "/dev/null"))',
+        '(allow sysctl-read)',
         f'(allow file-write* (subpath {literal(staging / "tmp")}) (subpath {literal(staging / "home")}))',
     ])
 
