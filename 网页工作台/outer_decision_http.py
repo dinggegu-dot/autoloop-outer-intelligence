@@ -209,3 +209,133 @@ class DecisionBoards:
                 ))
             del self.records[key]
             return {'ok': True, 'confirmed': result}
+
+
+_AGY_PILOT_SLOTS = threading.BoundedSemaphore(1)
+
+
+def valid_agy_pilot_request(body):
+    if not isinstance(body, dict):
+        return False
+    if set(body.keys()) != {'ticket_id', 'revision', 'mode', 'allow_model_input', 'confirm_live_antigravity'}:
+        return False
+    return (
+        isinstance(body['ticket_id'], str)
+        and re.fullmatch(r'wb-[a-f0-9]{32}', body['ticket_id']) is not None
+        and type(body['revision']) is int and 0 <= body['revision'] <= 2**53 - 1
+        and body['mode'] in ('contrast', 'four_agents')
+        and body['allow_model_input'] is True
+        and body['confirm_live_antigravity'] is True
+    )
+
+
+def run_agy_live_pilot(workbench, body, *, server_port):
+    """隔离试点专属：在非 8765 隔离实例中经双钥匙确认后，用免 Key agy CLI 实跑对比或四核编排。"""
+    if not getattr(workbench, 'agy_live_pilot', False) or server_port == 8765:
+        raise Problem('当前实例未启用 Antigravity 隔离试单', 404)
+    from outer_channels import OWNER
+    from superagent.outer_intake import operator_kind
+    if operator_kind.get() != 'owner':
+        raise Problem('Antigravity 隔离试单仅限本人会话触发', 403)
+    if not valid_agy_pilot_request(body):
+        raise Problem('Antigravity 试单参数无效，需要明确授权本次模型输入与实时隔离运行')
+    ticket_id, revision, mode = body['ticket_id'], body['revision'], body['mode']
+    ticket = workbench.outer().get(ticket_id, OWNER)
+    if ticket.get('needs_model_consent'):
+        raise Problem('请先在原单核对并授权发送原话', 409)
+    _ctx, goal, acceptance = DecisionBoards.ticket_context(workbench, ticket_id, revision)
+    if not _AGY_PILOT_SLOTS.acquire(blocking=False):
+        raise Problem('已有 Antigravity 试单正在运行，请稍后重试', 409)
+    try:
+        from superagent.agy_sdk.agents import StewardAnalyzer, SuperAgentOrchestrator, synthesize_horizontal_dag
+        from superagent.agy_sdk.cli_backend import AgyCliBackend, AgyCliError
+        from superagent.agy_sdk.schemas import ShadowVerifyReport
+        from superagent.agy_sdk.spec_contrast import run_parallel_spec_contrast
+
+        cli = AgyCliBackend(live_boundary_approved=True, blocked_ports=(8765, int(server_port)))
+
+        async def _execute():
+            if mode == 'contrast':
+                contrast = await run_parallel_spec_contrast(
+                    '核心实现架构与演进路线',
+                    {
+                        'goal_text': goal,
+                        'acceptance_text': acceptance,
+                        'recon_summary': '隔离工作台试单（仅基于本单原话与验收条件）',
+                        'constraints': '优先最小改动、可回退与低风险边界',
+                    },
+                    backend='agy_cli',
+                    cli_backend=cli,
+                    allow_model_input=True,
+                    timeout_seconds=90.0,
+                )
+                return {
+                    'ok': True,
+                    'mode': 'contrast',
+                    'ticket_id': ticket_id,
+                    'revision': revision,
+                    'blocked_ports': list(cli.blocked_ports),
+                    'contrast': contrast.to_dict(),
+                }
+
+            router_receipt = await cli.run_super_router_triage(
+                goal_text=goal,
+                acceptance_text=acceptance,
+                recon_summary='隔离工作台试单',
+                allow_model_input=True,
+                timeout_seconds=90.0,
+            )
+            dag = synthesize_horizontal_dag(
+                ticket_id=ticket_id, goal_text=goal, contrast_mode='spec_slice_parallel',
+            )
+
+            async def _host_verify(d, package_results, prewarm_checks, _bridge):
+                missing = [pkg.package_id for pkg in d.packages if pkg.package_id not in package_results]
+                if missing:
+                    return ShadowVerifyReport(
+                        passed=False,
+                        prewarm_checks_ready=prewarm_checks,
+                        evidence_summary=f'缺少工作包回执：{", ".join(missing)}',
+                    )
+                for pkg in d.packages:
+                    res = package_results[pkg.package_id]
+                    pkg.validate_reported_files(res.get('artifacts_planned') or [])
+                return ShadowVerifyReport(
+                    passed=True,
+                    prewarm_checks_ready=prewarm_checks,
+                    evidence_summary=f'宿主已独立核对 {len(package_results)}/{len(d.packages)} 个工作包写域边界与结构化回执。',
+                )
+
+            orchestration = await SuperAgentOrchestrator().execute_with_agy_cli(
+                ticket_id=ticket_id,
+                goal_text=goal,
+                dag=dag,
+                allow_model_input=True,
+                cli_backend=cli,
+                worker_timeout=120.0,
+                verifier_run_fn=_host_verify,
+            )
+            steward_insights = await StewardAnalyzer.distill_insights_with_agy_cli(
+                allow_model_input=True,
+                return_annotations=[],
+                pr_audit_comments=[],
+                cli_backend=cli,
+                timeout_seconds=90.0,
+            )
+            return {
+                'ok': True,
+                'mode': 'four_agents',
+                'ticket_id': ticket_id,
+                'revision': revision,
+                'blocked_ports': list(cli.blocked_ports),
+                'super_router': router_receipt.to_dict(),
+                'orchestration': orchestration.to_dict(),
+                'steward_insights': [item.to_dict() for item in steward_insights],
+            }
+
+        try:
+            return asyncio.run(_execute())
+        except AgyCliError as error:
+            raise Problem(str(error), 503) from None
+    finally:
+        _AGY_PILOT_SLOTS.release()

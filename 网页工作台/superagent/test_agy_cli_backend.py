@@ -395,6 +395,68 @@ class AgyCliBackendTests(unittest.TestCase):
                 self.assertEqual(len(launches), 2)
         asyncio.run(run())
 
+    def test_live_seatbelt_profile_and_two_key_unlock_guards(self):
+        with self.assertRaises(ValueError):
+            AgyCliBackend(live_boundary_approved=1)
+        with self.assertRaises(ValueError):
+            AgyCliBackend(blocked_ports=(True,))
+        with self.assertRaises(ValueError):
+            AgyCliBackend(blocked_ports=(70000,))
+
+        # 即使开启 live_boundary_approved=True，关闭 Seatbelt 仍必须立即拦截
+        cli_no_sb = AgyCliBackend(use_seatbelt=False, live_boundary_approved=True)
+        with patch.object(cli_module, '_managed_process') as spawn:
+            with self.assertRaises(AgyCliError) as blocked:
+                asyncio.run(cli_no_sb.run_steward_triage(allow_model_input=True))
+            self.assertEqual(blocked.exception.code, 'sandbox_unavailable')
+            spawn.assert_not_called()
+
+        # 未通过 Google 代码签名的普通脚本必须被 _valid_agy_executable 拒绝
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = self._write_mock_agy_cli(Path(tmp))
+            self.assertIsNone(cli_module._valid_agy_executable(fake))
+
+        # 实时 Seatbelt 策略必须保持 (deny default)、仅只读钥匙串并明确封禁 8765 与试点端口
+        with cli_module._cli_staging() as tmp:
+            staging = Path(tmp)
+            fake_home = staging / 'fake_owner_home'
+            (fake_home / 'Library/Keychains').mkdir(parents=True)
+            (fake_home / 'Library/Preferences').mkdir(parents=True)
+            (fake_home / 'Library/Preferences/com.apple.security.plist').write_text('fixture', encoding='utf-8')
+            cli_module._prepare_staging(staging, link_keychain=True, owner_home=fake_home)
+            self.assertTrue((staging / 'home/Library/Keychains').is_symlink())
+            self.assertTrue((staging / 'home/Library/Preferences/com.apple.security.plist').is_symlink())
+
+            profile = cli_module._build_live_seatbelt(
+                Path('/Applications/Gemini.app/Contents/Helpers/agy'),
+                staging,
+                owner_home=fake_home,
+                blocked_ports=(8876,),
+            )
+            self.assertIn('(deny default)', profile)
+            self.assertIn('(deny network-outbound (remote tcp "localhost:8765"))', profile)
+            self.assertIn('(deny network-bind (local tcp "localhost:8765"))', profile)
+            self.assertIn('(deny network-inbound (local tcp "localhost:8765"))', profile)
+            self.assertIn('(deny network-outbound (remote tcp "localhost:8876"))', profile)
+            self.assertIn('(deny network-bind (local tcp "localhost:8876"))', profile)
+            self.assertIn('(deny network-inbound (local tcp "localhost:8876"))', profile)
+            self.assertIn('(allow network-outbound (remote tcp "*:443"))', profile)
+            self.assertIn('(deny file-write* (subpath "' + str(fake_home / 'Library/Keychains'), profile)
+            self.assertNotIn('(allow file-write* (subpath "' + str(fake_home / 'Library/Keychains'), profile)
+            self.assertNotIn(str(fake_home / 'Documents'), profile)
+            self.assertNotIn(str(fake_home / '.ssh'), profile)
+            self.assertNotIn(str(fake_home / '.codex'), profile)
+
+        # 同属 Google TeamIdentifier 但 Identifier 不是 agy/cli 的其他二进制必须被拒绝
+        with tempfile.TemporaryDirectory() as tmp:
+            other_google = self._write_mock_agy_cli(Path(tmp))
+            fake_verify = SimpleNamespace(returncode=0, stdout='', stderr='')
+            fake_inspect = SimpleNamespace(returncode=0, stdout='', stderr='Identifier=com.google.Chrome\nTeamIdentifier=EQHXZ8M8AV\n')
+            cli_module._CODESIGN_CACHE.clear()
+            with patch.object(cli_module.subprocess, 'run', side_effect=[fake_verify, fake_inspect]):
+                self.assertFalse(cli_module._verify_google_codesign(other_google))
+            cli_module._CODESIGN_CACHE.clear()
+
 
 if __name__ == '__main__':
     unittest.main()

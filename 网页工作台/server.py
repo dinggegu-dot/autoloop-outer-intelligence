@@ -80,7 +80,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.json_response({'error':'试验操作身份无法确认'},403)
         context = operator_kind.set('acceptance_test' if provided else 'owner')
         try:
-            if target.query and path in ('/api/outer/decision_board', '/api/outer/decision_board_submit'):
+            if target.query and path in ('/api/outer/decision_board', '/api/outer/decision_board_submit', '/api/outer/agy-pilot-run'):
                 raise Problem('确认决策板不接受查询参数')
             size = int(self.headers.get('Content-Length', 0))
             if not 0 < size <= 48000 or self.headers.get_content_type() != 'application/json':
@@ -176,6 +176,11 @@ class Handler(BaseHTTPRequestHandler):
                     scope = (self.server.session_token, operator_kind.get(), body['board_session'])
                     result = self.server._decision_boards.handle(workbench, scope, cmd, body)
                     return self.json_response(result)
+                if cmd == 'agy-pilot-run':
+                    if not (workbench.outer_enabled and getattr(workbench, 'agy_live_pilot', False)):
+                        raise Problem('当前实例未启用 Antigravity 隔离试单', 404)
+                    from outer_decision_http import run_agy_live_pilot
+                    return self.json_response(run_agy_live_pilot(workbench, body, server_port=self.server.server_port))
                 if cmd not in ('submit','authorize_model_input','select','get','calls','call','event','approve','pause','resume','stop','accept_artifact','return_artifact','answer_preference','extend_team_budget','lock_blind_ballot'):
                     raise Problem('接口不存在',404)
                 if not workbench.outer_enabled:
@@ -591,6 +596,7 @@ if __name__ == '__main__':
     parser.add_argument('--outer-intelligence',action='store_true',help='在隔离目标试点启用版本化智能接单')
     parser.add_argument('--outer-goal-team',action='store_true',help='只在合成隔离目录启用全 GPT 工单')
     parser.add_argument('--outer-workbench-entry',action='store_true',help='允许从普通建单表单选择目标试点')
+    parser.add_argument('--agy-live-pilot',action='store_true',help='仅在非 8765 隔离临时目录启用免 Key Antigravity CLI 四核试单接口')
     parser.add_argument('--odyssey-assets',type=Path,default=(ROOT/'assets/odyssey' if (ROOT/'assets/odyssey').is_dir() else None),help='本机原版画册目录，仅开放已知地图素材')
     parser.add_argument('--afr-root',type=Path,help='AFR v1 CLI 所在仓库绝对路径')
     parser.add_argument('--afr-python',type=Path,help='本机运行 AFR CLI 的 Python 3.11+')
@@ -643,6 +649,13 @@ if __name__ == '__main__':
     if args.outer_intelligence and (args.runtime.resolve()==(ROOT/'.runtime').resolve() or
                                     args.hub_home.resolve()==(Path.home()/'.agent-autoloop').resolve()):
         parser.error('智能接单试点需要独立工作台和中台目录')
+    if args.agy_live_pilot and (
+            not args.outer_intelligence or not args.goal_pilot or args.port == 8765
+            or args.host not in ('127.0.0.1', 'localhost', '::1')
+            or not args.runtime or not args.hub_home
+            or Path('/private/tmp') not in args.runtime.resolve().parents
+            or Path('/private/tmp') not in args.hub_home.resolve().parents):
+        parser.error('Antigravity 隔离试单仅允许在本地回环非 8765 端口与 /private/tmp 隔离目录启用')
     if args.snapshot:
         if not LEGACY_BOARD:parser.error('发行版不支持生成历史项目快照')
         (ROOT / 'snapshot.json').write_text(json.dumps(snapshot(), ensure_ascii=False, indent=2))
@@ -668,6 +681,7 @@ if __name__ == '__main__':
                                     outer_enabled=args.outer_intelligence, outer_model=outer_model,
                                     outer_workbench_entry=args.outer_workbench_entry)
         server.workbench.outer_goal_team = args.outer_goal_team
+        server.workbench.agy_live_pilot = args.agy_live_pilot
         server.dsh_bridge_token = dsh_token
         server.trial_operator_token = trial_token
         server.odyssey_assets = args.odyssey_assets.resolve() if args.odyssey_assets else None

@@ -362,6 +362,109 @@ class DecisionContractTest(unittest.TestCase):
             board = self.generate()[1]['board']
         self.assertEqual(self.confirm(board)[0], 404)
 
+    def test_agy_pilot_run_is_disabled_by_default_and_enforces_dual_consent(self):
+        route = self.prefix + 'agy-pilot-run'
+        payload = {
+            'ticket_id': self.ticket_id,
+            'revision': 4,
+            'mode': 'contrast',
+            'allow_model_input': True,
+            'confirm_live_antigravity': True,
+        }
+        # 默认未开启 --agy-live-pilot 时必须返回 404
+        self.assertEqual(self.request(route, payload)[0], 404)
+
+        # 即使误开标志，8765 正式端口也必须拒绝
+        self.server.workbench.agy_live_pilot = True
+        old_port = self.server.server_port
+        try:
+            self.server.server_port = 8765
+            wire = SyntheticConnection(
+                f'POST {route} HTTP/1.0\r\nHost: 127.0.0.1:8765\r\n'
+                f'Cookie: odyssey_session_8765=fixture-session\r\n'
+                f'Origin: http://127.0.0.1:8765\r\nX-Odyssey-CSRF: fixture-csrf\r\n'
+                f'Content-Type: application/json\r\nContent-Length: {len(json.dumps(payload))}\r\n\r\n'
+                f'{json.dumps(payload)}'.encode()
+            )
+            with patch.object(Handler, 'log_request'):
+                Handler(wire, ('127.0.0.1', 34567), self.server)
+            status_8765 = int(wire.response.getvalue().split(b'\r\n\r\n', 1)[0].split()[1])
+            self.assertEqual(status_8765, 404)
+        finally:
+            self.server.server_port = old_port
+
+        # 隔离端口上严格校对双钥匙布尔授权、查询参数、非本人与盲评工单
+        self.assertEqual(self.request(route, payload, session=False)[0], 403)
+        self.assertEqual(self.request(route + '?extra=1', payload)[0], 400)
+        self.assertEqual(self.request(route, {**payload, 'allow_model_input': False})[0], 400)
+        self.assertEqual(self.request(route, {**payload, 'allow_model_input': 1})[0], 400)
+        self.assertEqual(self.request(route, {**payload, 'confirm_live_antigravity': False})[0], 400)
+        self.assertEqual(self.request(route, {**payload, 'mode': 'unknown'})[0], 400)
+        self.assertEqual(self.request(route, {**payload, 'ticket_id': self.other_ticket})[0], 404)
+
+        # 使用合成替身确认隔离端口成功传入 blocked_ports=(8765, 18000) 且返回结构化对比结果
+        from superagent.agy_sdk.schemas import ContrastOption, SpecContrastSlice
+
+        fake_slice = SpecContrastSlice(
+            slice_id='contrast-fixture',
+            topic='核心实现架构与演进路线',
+            converged=False,
+            needs_human_decision=True,
+            recommended_option_id='opt-builder',
+            arbitration_reason='合成对比结果',
+            core_diffs=['差异 1'],
+            merged_guardrails=[],
+            options=[ContrastOption('opt-builder', 'builder', '方案 A', '最小改动', '取舍', '风险')],
+            wall_clock_ms=10,
+            serial_equivalent_ms=18,
+        )
+        seen_cli = {}
+
+        async def fake_contrast(topic, ctx, *, backend, cli_backend, allow_model_input, timeout_seconds):
+            seen_cli['backend'] = backend
+            seen_cli['allow_model_input'] = allow_model_input
+            seen_cli['live_boundary_approved'] = cli_backend.live_boundary_approved
+            seen_cli['blocked_ports'] = cli_backend.blocked_ports
+            return fake_slice
+
+        # 先确保编排模块已完成顶层导入，再局部打桩 spec_contrast，避免导入期绑定到桩对象
+        import superagent.agy_sdk.agents  # noqa: F401
+        import superagent.agy_sdk.spec_contrast as spec_contrast_mod
+
+        with patch.object(spec_contrast_mod, 'run_parallel_spec_contrast', side_effect=fake_contrast):
+            status, body = self.request(route, payload)
+        self.assertEqual(status, 200, body)
+        self.assertTrue(body['ok'])
+        self.assertEqual(body['blocked_ports'], [8765, 18000])
+        self.assertEqual(seen_cli['backend'], 'agy_cli')
+        self.assertIs(seen_cli['allow_model_input'], True)
+        self.assertIs(seen_cli['live_boundary_approved'], True)
+        self.assertEqual(seen_cli['blocked_ports'], (8765, 18000))
+
+        # 试验操作员（非本人会话）不得触发在线 Antigravity 试单
+        self.server.trial_operator_token = 'trial-secret'
+        trial_wire = SyntheticConnection(
+            f'POST {route} HTTP/1.0\r\nHost: 127.0.0.1:18000\r\n'
+            f'Cookie: odyssey_session_18000=fixture-session\r\n'
+            f'Origin: http://127.0.0.1:18000\r\nX-Odyssey-CSRF: fixture-csrf\r\n'
+            f'X-Odyssey-Trial-Operator: trial-secret\r\n'
+            f'Content-Type: application/json\r\nContent-Length: {len(json.dumps(payload))}\r\n\r\n'
+            f'{json.dumps(payload)}'.encode()
+        )
+        with patch.object(Handler, 'log_request'):
+            Handler(trial_wire, ('127.0.0.1', 34567), self.server)
+        self.assertEqual(int(trial_wire.response.getvalue().split(b'\r\n\r\n', 1)[0].split()[1]), 403)
+        self.server.trial_operator_token = ''
+
+        # 未完成原话授权的工单严禁走在线对比
+        self.update_ticket(needs_model_consent=True)
+        self.assertEqual(self.request(route, payload)[0], 409)
+        self.update_ticket(needs_model_consent=False)
+
+        # 盲评工单严禁走在线对比
+        self.update_ticket(acceptance_contract={'criteria': [{'verifier_id': 'blind-projection', 'required': True}]})
+        self.assertEqual(self.request(route, payload)[0], 409)
+
 
 if __name__ == '__main__':
     unittest.main()
