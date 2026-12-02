@@ -6,22 +6,22 @@
 
 决策板绑定工单版本和当前澄清，选项来自本机规则与固定对比示例。每轮最多 4 题、最多 2 轮。澄清许可和执行批准使用现役工单的授权流程，正式盲评照原单规则匿名展示与锁票。[确认漏斗](../../网页工作台/superagent/agy_sdk/confirmation_funnel.py) · [现役工作台实现](../../网页工作台/outer_workbench.py)
 
-## SDK 与免 API Key CLI 适配器验证范围
+## CLI 与 SDK 适配器验证范围
 
-全部四个核心 Agent 均支持通过 **Google Antigravity** 执行，按 **`agy` CLI（免 API Key，默认首选）> `google-antigravity` Python SDK > 本机确定性回退** 选择适配器。所有在线调用均强制要求显式传入 `allow_model_input=True`，默认保持关闭；CLI 子进程在 macOS 下强制套用 Seatbelt 沙箱与 `toolPermission=strict` 协议校验。[免 Key CLI 适配器](../../网页工作台/superagent/agy_sdk/cli_backend.py)
+四个角色提供独立的本机 `agy` CLI 适配入口，Python SDK 与本机编排各有自己的入口。现役派工、验收与盲评沿用工作台既有流程。[CLI 适配器](../../网页工作台/superagent/agy_sdk/cli_backend.py) · [编排实现](../../网页工作台/superagent/agy_sdk/agents.py)
 
-| 角色 | 可验证行为 | 免 Key `agy` CLI 默认角色档位与边界 |
+| 角色 | 可验证行为 | 宿主边界 |
 | --- | --- | --- |
-| Super-Router | 本机规划生成结构化决策板、工作包和依赖图，支持 `run_super_router_triage` 与并发断面对比 | 路由 `gemini-4-neon-medium`，对比 `Builder(neon-low) ‖ Challenger(neon-medium)`；在线对比要求本次模型输入授权 |
-| Capability Worker | 工作包申报写域，支持 `execute_with_agy_cli` 真并行子进程与写域冲突检查 | `gemini-4-carbon-medium`（可按包覆盖）；实际文件写入与验收由宿主授权执行器负责 |
-| Shadow Verifier | 启动预热回调、并行合流复核并输出结构化取证报告 | `gemini-4-neon-low`；严格只读，缺失独立验收证据时阻断签发 |
-| Steward | 从退回记录、审计意见和统计提炼候选规则与路由建议，支持 `distill_insights_with_agy_cli` | `gemini-4-neon-low`；候选仅供复核，配置和规则经本人确认才生效 |
+| Super-Router | 生成结构化规划建议，提供并行断面对比适配入口 | 工作台原单负责澄清许可与执行批准 |
+| Capability Worker | 接收工作包，校验依赖、并发调度与申报写域 | 宿主授权的执行器负责实际写入，按独立证据验收 |
+| Shadow Verifier | 生成结构化只读核验分析 | 宿主独立核对验收证据并决定能否签发 |
+| Steward | 从复盘材料生成候选规则和路由建议 | 候选经本人复核确认后方可生效 |
 
-适配器测试覆盖依赖排序、独立工作并行、单分支暂停与计时、免 Key `agy` CLI 并发协议防篡改，以及 SDK 配置和 hooks 接口。现役派工、验收与盲评继续使用工作台既有流程。[编排实现](../../网页工作台/superagent/agy_sdk/agents.py) · [策略实现](../../网页工作台/superagent/agy_sdk/policies.py) · [生命周期桥](../../网页工作台/superagent/agy_sdk/hooks_bridge.py) · [免 Key CLI 适配器](../../网页工作台/superagent/agy_sdk/cli_backend.py)
+CLI 适配器要求显式传入 `allow_model_input=True`。隔离配置默认拒绝私人主目录、钥匙串和外网访问，所需沙箱不可用时停止。探测到可执行文件只确认程序存在。真实的隔离账号、模型可用性与出站调用尚待验收。合成模型输出仅用于校验协议与编排行为，宿主独立验证后方可签发或生效。
 
 ## 本机验证
 
-系统 Python 3.9 可直接运行本机编排与免 API Key `agy` CLI 适配器测试（无需任何 API Key，直接复用本机 Antigravity Google 账号登录态）；如需额外验证 `google-antigravity` Python SDK，可在独立 Python 3.11/3.12 环境安装依赖：
+从工作台目录用系统 Python 运行合成测试。该检查使用替身可执行文件，覆盖 CLI 权限、结构化协议和编排。Python SDK 配置和钩子可以在已有 SDK 依赖的独立环境另行检查。
 
 ~~~sh
 cd 网页工作台

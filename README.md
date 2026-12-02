@@ -1,6 +1,6 @@
 # 目标漫游局 · Autoloop 工作台
 
-Autoloop 是一个在本机运行的任务工作台。你可以提交目标和本机只读参考，在原单补充澄清、确认模型输入许可、批准执行，再核对成果和版本差异。飞书负责提醒，收到消息后回到工作台处理原单。Google Antigravity（优先免 API Key 本机 `agy` CLI，同时兼容 AGY Python SDK）四核是可单独验证的多 Agent 编排适配器，所有在线调用均须显式授权，现役工单沿用工作台既有的派工与验收流程。
+Autoloop 是一个在本机运行的任务工作台。你可以提交目标和本机只读参考，在原单补充澄清、确认模型输入许可、批准执行，再核对成果和版本差异。飞书负责提醒，收到消息后回到工作台处理原单。Google Antigravity（AGY）四核提供可单独验证的 CLI 和 Python SDK 编排适配器，现役工单沿用工作台既有的派工与验收流程。
 
 [工单怎么跑](#从目标到交付) · [四核 Agent 设计](#agy-sdk-四核-superagent-功能设计) · [复杂确认](#复杂确认与决策断面对比) · [Router 调度](#router-层怎么规划与拆包) · [执行适配器](#执行适配器怎么验证) · [全景架构](#全景架构与审计闭环) · [Agent 小队](#agent-小队) · [使用效果](#使用效果) · [本机预览](#本机预览)
 
@@ -12,9 +12,9 @@ Autoloop 是一个在本机运行的任务工作台。你可以提交目标和�
 
 ## AGY SDK 四核 SuperAgent 功能设计
 
-可单独验证的四个 Google Antigravity 适配器（支持免 API Key 本机 `agy` CLI 与 AGY Python SDK）分别覆盖规划、工作包、独立核验与复盘分析。CLI 子进程套用 macOS Seatbelt 与严格权限，SDK 配置默认只读；在线调用须显式授权，实际写入由宿主授权的执行器负责。
+四个角色适配器覆盖规划、工作包、独立核验与复盘分析。本机 `agy` CLI 路径已通过合成测试。当前 CLI 隔离运行仅用于合成验证。在线使用仍需验证隔离账号与出站条件，并明确许可本次模型输入。工作包申报写域，实际写入由宿主授权的执行器负责。
 
-![四核 AGY SDK 适配器及默认权限边界](docs/assets/autoloop-superagent-four-agents.svg)
+![AGY CLI 与 SDK 四核适配器及原单授权边界](docs/assets/autoloop-superagent-four-agents.svg)
 
 ## 复杂确认与决策断面对比
 

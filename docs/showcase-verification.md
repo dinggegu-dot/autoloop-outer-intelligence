@@ -1,8 +1,8 @@
 # GitHub 首页展示核对
 
-六张 SVG 按桌面原单和 AGY 适配器的实际边界绘制。决策板在本机预览，选定内容填入本单澄清，核对并许可本次送模后提交，执行另行批准。飞书负责提醒。SDK、DAG 和影子核验图表示可独立验证的适配器，现役工单沿用工作台派工与验收。工作包申报写域，实际写入由宿主授权的执行器负责。
+六张 SVG 按桌面原单和 AGY 适配器的实际边界绘制。决策板在本机预览，选定内容填入本单澄清，核对并许可本次送模后提交，执行另行批准。飞书负责提醒。四核、DAG 和影子核验图表示可独立验证的适配器，现役工单沿用工作台派工与验收。工作包申报写域，实际写入由宿主授权的执行器负责。本机合成测试覆盖 CLI 协议与编排，真实账号、模型和在线调用仍待验证。
 
-源码链接指向同一 V2 工作树。[桌面澄清与模型输入许可](../网页工作台/frontend/ticket_sections.js) · [决策板和批准的服务端入口](../网页工作台/server.py) · [现役工单与批准流程](../网页工作台/outer_workbench.py) · [飞书提醒与原单入口](../网页工作台/outer_channels.py) · [本机确认漏斗](../网页工作台/superagent/agy_sdk/confirmation_funnel.py) · [AGY 配置和编排适配器](../网页工作台/superagent/agy_sdk/agents.py) · [免 Key Antigravity CLI 适配器](../网页工作台/superagent/agy_sdk/cli_backend.py) · [SDK 与合成测试](../网页工作台/superagent/test_agy_superagent.py)
+源码链接指向同一 V2 工作树。[桌面澄清与模型输入许可](../网页工作台/frontend/ticket_sections.js) · [决策板和批准的服务端入口](../网页工作台/server.py) · [现役工单与批准流程](../网页工作台/outer_workbench.py) · [飞书提醒与原单入口](../网页工作台/outer_channels.py) · [本机确认漏斗](../网页工作台/superagent/agy_sdk/confirmation_funnel.py) · [AGY 配置和编排适配器](../网页工作台/superagent/agy_sdk/agents.py) · [Antigravity CLI 适配器](../网页工作台/superagent/agy_sdk/cli_backend.py) · [CLI 合成测试](../网页工作台/superagent/test_agy_cli_backend.py) · [SDK 与合成测试](../网页工作台/superagent/test_agy_superagent.py)
 
 两张 PNG 沿用 [PR #55](https://github.com/dinggegu-dot/autoloop-outer-intelligence/pull/55) 的隔离环境合成工单与小队设置截图。早期三段流程图见[历史说明页](architecture/workbench-two-layer.md)。
 
@@ -11,7 +11,7 @@
 | 图文件 | 首页展示位置 | SHA-256 |
 | --- | --- | --- |
 | `autoloop-workflow.svg` | [从目标到交付](../README.md#从目标到交付) | `a7413b12694e45a51efa1bb6fae2aae91b7311d8b573991a28970e6d8ef2b473` |
-| `autoloop-superagent-four-agents.svg` | [AGY SDK 四核 SuperAgent 功能设计](../README.md#agy-sdk-四核-superagent-功能设计) | `4c23309dc5b0f4c8205ddb1de5dbf2964773ab83379d1191928eb41dfebf962a` |
+| `autoloop-superagent-four-agents.svg` | [AGY SDK 四核 SuperAgent 功能设计](../README.md#agy-sdk-四核-superagent-功能设计) | `b9892178f65d81ac2eccc33538091bd0994d1a6882e827ce653acab60470d783` |
 | `autoloop-confirmation-contrast.svg` | [复杂确认与决策断面对比](../README.md#复杂确认与决策断面对比) | `c4d0ef84ba6c46fb96a586a1b6bae309650d5b066aa15e849ea21ec7416c95ba` |
 | `autoloop-router.svg` | [Router 层怎么规划与拆包](../README.md#router-层怎么规划与拆包) | `7ecf7905be20823951cd3c79917804bfb50e6e72e6b5a27d4c26f27b3e419caf` |
 | `autoloop-execution.svg` | [执行适配器怎么验证](../README.md#执行适配器怎么验证) | `362d569b3c3fb7f1382cca868d4b09d09733d2e28eebf5f87a2cd7e87d9317d2` |
@@ -19,4 +19,4 @@
 | `autoloop-agent-team.png` | [Agent 小队](../README.md#agent-小队) | `8d2184168e16005c5b119caeac62bbc4802a69f15568e4c92d197ad74bac6bdb` |
 | `autoloop-workbench.png` | [使用效果](../README.md#使用效果) | `b8da6355d4809c2d9f0feee89eb2ae144c552bcc00e34d8f5786ae846f86e762` |
 
-六张 SVG 通过 XML 校验，并使用 Google Chrome 在原尺寸及 620 像素图宽核对布局、文本和箭头。两张 PNG 的摘要与仓库二进制白名单一致。
+两条分支的六张 SVG 均通过 XML 校验。Google Chrome 在原尺寸及 620 像素图宽加载八张图，SVG 文本均在画布内，四核图另经两种图宽截图核对。两张 PNG 的摘要与仓库二进制白名单一致。

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1240" width="1280" height="1240" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
-<title id="title">AGY SDK 四核 SuperAgent 功能与架构设计</title>
-<desc id="desc">AGY SDK 四个可独立验证的适配器分别覆盖规划、工作包、只读核验和候选复盘。本机决策板预览沿用工作台原单授权，现役派工由已有工作台流程处理。</desc>
+<title id="title">AGY 四核 SuperAgent 适配器设计</title>
+<desc id="desc">AGY CLI 与 SDK 适配器覆盖规划、工作包、只读核验和候选复盘。本机决策板预览沿用工作台原单授权，现役派工由已有工作台流程处理。</desc>
 <defs>
   <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L10 5L0 10Z" fill="#486674"/></marker>
   <marker id="arrow-green" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L10 5L0 10Z" fill="#176457"/></marker>
@@ -8,10 +8,10 @@
 </defs>
 <g font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
   <rect x="0" y="0" width="1280" height="1240" fill="#f3f6f7"/>
-  <text x="48" y="76" font-size="46" font-weight="700" fill="#17313e">AGY SDK 四核 SuperAgent 功能设计</text>
-  <text x="50" y="118" font-size="21.5" fill="#3d5a68">四个可独立验证的 Google Antigravity 适配器（免 Key agy CLI + SDK），原单负责授权。</text>
+  <text x="48" y="76" font-size="46" font-weight="700" fill="#17313e">AGY 四核 SuperAgent 适配器设计</text>
+  <text x="50" y="118" font-size="21.5" fill="#3d5a68">本机合成测试覆盖 agy CLI 适配器，在线送模须单独许可。</text>
   <rect x="976" y="34" width="266" height="42" rx="21" fill="#e6eef8" stroke="#9cb7d7" stroke-width="1.5"/>
-  <text x="1109" y="61" font-size="15.5" font-weight="700" fill="#28578a" text-anchor="middle">Antigravity CLI (免Key) + SDK</text>
+  <text x="1109" y="61" font-size="15.5" font-weight="700" fill="#28578a" text-anchor="middle">Antigravity CLI / SDK</text>
 
   <!-- Card 1: Super-Router -->
   <rect x="38" y="148" width="588" height="390" rx="18" fill="#ffffff" stroke="#9cb7d7" stroke-width="1.6"/>

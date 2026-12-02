@@ -22,12 +22,16 @@ SOURCE_FILES = {
     '网页工作台/outer_channels.py',
     '网页工作台/superagent/agy_sdk/confirmation_funnel.py',
     '网页工作台/superagent/agy_sdk/agents.py',
+    '网页工作台/superagent/agy_sdk/cli_backend.py',
+    '网页工作台/superagent/test_agy_cli_backend.py',
     '网页工作台/superagent/test_agy_superagent.py',
 }
 OUTDATED_CLAIMS = re.compile(
     r'双端一键|双端一致|按推荐方案直接开工|串行深度\s*[=＝]\s*2|'
     r'0\s*(?:秒|等待)|1\.1\s*[x～倍]|2x\s*→\s*1x|'
-    r'零回归|同一秒并跑|大任务比单跑更快'
+    r'零回归|同一秒并跑|大任务比单跑更快|'
+    r'免账号|无需(?:账号|登录)|复用本机 Antigravity Google 账号登录态|'
+    r'CLI（免 API Key，默认首选）|已(?:在线接通|接通真实账号)'
 )
 
 
@@ -80,6 +84,7 @@ class ShowcaseTests(unittest.TestCase):
             ROOT / 'docs/architecture/agy-superagent-v3.md',
         ]
         for path in paths:
+            self.assertIsNone(OUTDATED_CLAIMS.search(path.read_text(encoding='utf-8')))
             for target in LINKS.findall(path.read_text(encoding='utf-8')):
                 if not target.startswith(('https://', 'http://', '#')):
                     self.assertTrue((path.parent / target.split('#', 1)[0]).is_file(), target)
