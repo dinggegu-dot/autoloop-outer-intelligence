@@ -340,6 +340,9 @@ class SuperAgentOrchestrator:
         explicit_unknowns: list[dict[str, Any]] | None = None,
         contrast_runner: Any = None,
         use_live_sdk: bool = False,
+        backend: str = 'deterministic',
+        cli_backend: Any = None,
+        contrast_timeout: float | None = None,
         allow_model_input: bool = False,
         blind_mode: bool = False,
         round_index: int = 1,
@@ -356,6 +359,9 @@ class SuperAgentOrchestrator:
             explicit_unknowns=explicit_unknowns,
             contrast_runner=contrast_runner,
             use_live_sdk=use_live_sdk,
+            backend=backend,
+            cli_backend=cli_backend,
+            contrast_timeout=contrast_timeout,
             allow_model_input=allow_model_input,
             blind_mode=blind_mode,
             round_index=round_index,
@@ -378,6 +384,61 @@ class SuperAgentOrchestrator:
             decision_board=board,
             dag=dag,
             selected_models_note='工作包由宿主分派。模型按已批准的执行配置选择。',
+        )
+
+    async def execute_with_agy_cli(
+        self,
+        *,
+        ticket_id: str,
+        goal_text: str,
+        dag: WorkPackageDAG,
+        allow_model_input: bool = False,
+        confirmed_text: str = '',
+        cli_backend: Any = None,
+        worker_timeout: float = 120.0,
+    ) -> OrchestrationRunResult:
+        """通过本机免 API Key 的 Google Antigravity CLI 并行执行 Worker 1..N ‖ Shadow Verifier（须显式授权）。"""
+        if allow_model_input is not True:
+            raise ValueError('Antigravity CLI 并行执行需要本次模型输入授权')
+        from .cli_backend import AgyCliBackend
+
+        cli = cli_backend or AgyCliBackend()
+
+        async def _worker(pkg: WorkPackageNode, bridge: SuperAgentHooksBridge) -> dict[str, Any]:
+            res = await cli.run_worker_package(
+                pkg,
+                bridge,
+                goal_text=goal_text,
+                allow_model_input=True,
+                confirmed_text=confirmed_text,
+                timeout_seconds=worker_timeout,
+            )
+            blocker = str(res.get('l2_blocker') or '').strip()
+            if blocker:
+                raise BranchL2PauseRequired(pkg.package_id, blocker, [{'id': 'approve', 'label': '确认放行'}])
+            return res
+
+        async def _prewarm(d: WorkPackageDAG, bridge: SuperAgentHooksBridge) -> list[str]:
+            return await cli.run_shadow_prewarm(
+                d, bridge, goal_text=goal_text, allow_model_input=True, timeout_seconds=min(90.0, worker_timeout),
+            )
+
+        async def _verify(
+            d: WorkPackageDAG,
+            results: dict[str, dict[str, Any]],
+            checks: list[str],
+            bridge: SuperAgentHooksBridge,
+        ) -> ShadowVerifyReport:
+            return await cli.run_shadow_verify(
+                d, results, checks, bridge, goal_text=goal_text, allow_model_input=True, timeout_seconds=min(90.0, worker_timeout),
+            )
+
+        return await self.execute_dag(
+            ticket_id=ticket_id,
+            dag=dag,
+            worker_fn=_worker,
+            verifier_prewarm_fn=_prewarm,
+            verifier_run_fn=_verify,
         )
 
     async def execute_dag(
@@ -671,4 +732,70 @@ class StewardAnalyzer:
                 payload=triaged,
             ))
 
+        return insights
+
+    @staticmethod
+    async def distill_insights_with_agy_cli(
+        *,
+        allow_model_input: bool = False,
+        return_annotations: list[str] | None = None,
+        team_stats: dict[str, Any] | None = None,
+        pr_audit_comments: list[dict[str, Any]] | None = None,
+        cli_backend: Any = None,
+        timeout_seconds: float = 90.0,
+    ) -> list[StewardInsight]:
+        """使用免 API Key 的本机 agy CLI 驱动旁路 Steward 管家输出候选复盘洞察（须显式授权，采纳由本人确认）。"""
+        if allow_model_input is not True:
+            raise ValueError('Antigravity CLI 管家分析需要本次模型输入授权')
+        from .cli_backend import AgyCliBackend
+
+        cli = cli_backend or AgyCliBackend()
+        receipt = await cli.run_steward_triage(
+            allow_model_input=True,
+            return_annotations=return_annotations,
+            pr_audit_comments=pr_audit_comments,
+            team_stats=team_stats,
+            timeout_seconds=timeout_seconds,
+        )
+        out = receipt.structured_output
+        insights: list[StewardInsight] = []
+        for idx, rule_text in enumerate(out.get('candidate_rules') or [], 1):
+            text = str(rule_text or '').strip()
+            if not text:
+                continue
+            insights.append(StewardInsight(
+                insight_id=f'agy-rule-{idx}',
+                kind='repeated_feedback_rule',
+                title=f'Antigravity 管家提炼候选规则 #{idx}',
+                rationale=text,
+                evidence_count=max(2, len(return_annotations or [])),
+                suggested_action='加入默认快捷模板候选（经本人采纳才生效）',
+                auto_applicable=False,
+                payload={'rule_text': text, 'model': receipt.model, 'conversation_id': receipt.conversation_id},
+            ))
+        rec = str(out.get('routing_recommendation') or '').strip()
+        if rec:
+            insights.append(StewardInsight(
+                insight_id='agy-route-opt',
+                kind='routing_optimization',
+                title='Antigravity 管家 30 天路由建议',
+                rationale=rec,
+                evidence_count=len((team_stats or {}).get('combos') or []) or 1,
+                suggested_action='设为 Super-Router 候选路由（经本人确认）',
+                auto_applicable=False,
+                payload={'recommendation': rec, 'model': receipt.model},
+            ))
+        defects = [str(x).strip() for x in (out.get('auto_fix_defects') or []) if str(x).strip()]
+        tradeoffs = [str(x).strip() for x in (out.get('human_tradeoffs') or []) if str(x).strip()]
+        if defects or tradeoffs:
+            insights.append(StewardInsight(
+                insight_id='agy-pr-audit',
+                kind='pr_audit_triage',
+                title=f'PR 审计分流：{len(defects)} 条可分支内快修，{len(tradeoffs)} 条需你拍板',
+                rationale=f'由 Antigravity CLI ({receipt.model}) 异步旁路完成分流。',
+                evidence_count=len(defects) + len(tradeoffs),
+                suggested_action='启动分支内局部快修并重跑本地回归与隐私检查',
+                auto_applicable=bool(defects) and not tradeoffs,
+                payload={'auto_fix_defects': defects, 'human_tradeoffs': tradeoffs, 'model': receipt.model},
+            ))
         return insights

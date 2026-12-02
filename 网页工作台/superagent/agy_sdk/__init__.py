@@ -7,6 +7,14 @@ from pathlib import Path
 import sys
 from typing import Any
 
+from .cli_backend import (
+    AgyCliBackend,
+    AgyCliError,
+    AgyCliReceipt,
+    choose_model_for_role,
+    find_agy_executable,
+    list_cli_models,
+)
 from .schemas import (
     BatchedDecisionBoard,
     ConfirmedDecisionRecord,
@@ -36,7 +44,14 @@ __all__ = [
     'WorkPackageDAG',
     'WorkPackageNode',
     'AGENT_CATALOG',
+    'AgyCliBackend',
+    'AgyCliError',
+    'AgyCliReceipt',
+    'choose_model_for_role',
+    'find_agy_executable',
     'has_agy_sdk',
+    'list_cli_models',
+    'resolve_antigravity_backend',
     'sdk_runtime_status',
 ]
 
@@ -98,11 +113,24 @@ def has_agy_sdk() -> bool:
 
 def _detect_auth_modes() -> dict[str, bool]:
     return {
+        'agy_cli': find_agy_executable() is not None,
         'gemini_api_key': bool(os.environ.get('GEMINI_API_KEY') or os.environ.get('GOOGLE_API_KEY')),
         'vertex_adc': bool(os.environ.get('GOOGLE_APPLICATION_CREDENTIALS')),
         'vertex_express': bool(os.environ.get('VERTEX_EXPRESS_API_KEY')),
         'local_openai': bool(os.environ.get('AUTOLOOP_LOCAL_OPENAI_BASE_URL')),
     }
+
+
+def resolve_antigravity_backend(preferred: str = 'auto') -> str:
+    """选择当前优先的 Antigravity 执行后端：agy_cli（免 API Key）> agy_sdk > deterministic。"""
+    if preferred in ('agy_cli', 'agy_sdk', 'deterministic'):
+        return preferred
+    auth = _detect_auth_modes()
+    if auth.get('agy_cli'):
+        return 'agy_cli'
+    if has_agy_sdk() and any(auth.get(k) for k in ('gemini_api_key', 'vertex_adc', 'vertex_express', 'local_openai')):
+        return 'agy_sdk'
+    return 'deterministic'
 
 
 def _detect_venv_python() -> str | None:
@@ -115,9 +143,10 @@ def _detect_venv_python() -> str | None:
 
 
 def sdk_runtime_status() -> dict[str, Any]:
-    """返回 AGY SDK 运行时与鉴权就绪状态（绝不返回任何密钥明文）。"""
+    """返回 Antigravity (CLI + Python SDK) 运行时状态（绝不返回任何密钥明文或私密路径）。"""
     auth = _detect_auth_modes()
     installed = has_agy_sdk()
+    cli_available = bool(auth.get('agy_cli'))
     venv_python = _detect_venv_python()
     sdk_version = None
     if installed:
@@ -126,7 +155,18 @@ def sdk_runtime_status() -> dict[str, Any]:
             sdk_version = version('google-antigravity')
         except Exception:
             sdk_version = 'installed'
+    recommended = 'agy_cli' if cli_available else (
+        'agy_sdk' if (installed and any(auth.get(k) for k in ('gemini_api_key', 'vertex_adc', 'vertex_express', 'local_openai')))
+        else 'deterministic'
+    )
+    if cli_available:
+        setup_hint = '已检测到本机 Google Antigravity CLI（免 API Key 适配器可用）。当前工作台在本机整理决策板，在线调用需显式授权。'
+    elif installed:
+        setup_hint = '已检测到 SDK。当前使用本机编排，在线多 Agent 适配器需显式授权后运行。'
+    else:
+        setup_hint = '当前使用本机编排。可在本机登录 agy CLI（免 Key）或在独立 Python 3.11/3.12 环境安装 requirements-agy.txt。'
     return {
+        'agy_cli_available': cli_available,
         'sdk_installed': installed,
         'sdk_version': sdk_version,
         'python_version': f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}',
@@ -134,12 +174,9 @@ def sdk_runtime_status() -> dict[str, Any]:
         'auth_ready': False,
         'auth_config_detected': any(auth.values()),
         'active_backend': None,
+        'recommended_backend': recommended,
         'live_orchestration_enabled': False,
         'supported_backends': auth,
-        'setup_hint': (
-            '已检测到 SDK。当前使用本机编排，实时多 Agent 尚未接通。'
-            if installed
-            else '当前使用本机编排。可在独立 Python 3.11/3.12 环境安装 requirements-agy.txt 验证 SDK 配置。'
-        ),
+        'setup_hint': setup_hint,
         'agents': AGENT_CATALOG,
     }

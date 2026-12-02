@@ -182,6 +182,9 @@ async def build_decision_board(
     round_index: int = 1,
     contrast_runner: ContrastRunner | None = None,
     use_live_sdk: bool = False,
+    backend: str = 'deterministic',
+    cli_backend: Any = None,
+    contrast_timeout: float | None = None,
     allow_model_input: bool = False,
     blind_mode: bool = False,
     model: str | None = None,
@@ -189,9 +192,11 @@ async def build_decision_board(
 ) -> BatchedDecisionBoard:
     """执行五步复杂任务确认漏斗，输出单张批量结构化决策板。"""
     validate_confirmation_limits(round_index, MAX_CONFIRMATION_ROUNDS, [])
-    if type(blind_mode) is not bool or type(use_live_sdk) is not bool:
+    if (type(blind_mode) is not bool or type(use_live_sdk) is not bool
+            or backend not in ('deterministic', 'agy_cli', 'agy_sdk', 'auto')):
         raise ValueError('决策断面对比开关参数无效')
-    if use_live_sdk and (allow_model_input is not True or blind_mode):
+    wants_live = use_live_sdk or (backend in ('agy_cli', 'agy_sdk', 'auto') and contrast_runner is None)
+    if wants_live and (allow_model_input is not True or blind_mode):
         raise ValueError('在线决策断面对比需要本次模型输入授权，且仅用于普通对比')
 
     # Step 1: 静默只读侦察
@@ -238,7 +243,10 @@ async def build_decision_board(
                 },
                 runner=contrast_runner,
                 use_live_sdk=use_live_sdk,
+                backend=backend,
+                cli_backend=cli_backend,
                 allow_model_input=allow_model_input,
+                timeout_seconds=contrast_timeout,
                 model=model,
                 api_key=api_key,
             )

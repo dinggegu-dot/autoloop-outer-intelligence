@@ -9,9 +9,9 @@
 <g font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
   <rect x="0" y="0" width="1280" height="1240" fill="#f3f6f7"/>
   <text x="48" y="76" font-size="46" font-weight="700" fill="#17313e">AGY SDK 四核 SuperAgent 功能设计</text>
-  <text x="50" y="118" font-size="21.5" fill="#3d5a68">四个可独立验证的 AGY SDK 适配器。桌面原单负责澄清许可与执行批准。</text>
-  <rect x="1008" y="34" width="234" height="42" rx="21" fill="#e6eef8" stroke="#9cb7d7" stroke-width="1.5"/>
-  <text x="1125" y="61" font-size="16.5" font-weight="700" fill="#28578a" text-anchor="middle">独立测试 · 工作台授权</text>
+  <text x="50" y="118" font-size="21.5" fill="#3d5a68">四个可独立验证的 Google Antigravity 适配器（免 Key agy CLI + SDK），原单负责授权。</text>
+  <rect x="976" y="34" width="266" height="42" rx="21" fill="#e6eef8" stroke="#9cb7d7" stroke-width="1.5"/>
+  <text x="1109" y="61" font-size="15.5" font-weight="700" fill="#28578a" text-anchor="middle">Antigravity CLI (免Key) + SDK</text>
 
   <!-- Card 1: Super-Router -->
   <rect x="38" y="148" width="588" height="390" rx="18" fill="#ffffff" stroke="#9cb7d7" stroke-width="1.6"/>
