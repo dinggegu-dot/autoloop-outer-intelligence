@@ -1,75 +1,74 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1150" width="1280" height="1150" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
-<title id="title">Autoloop 的工单怎么跑</title>
-<desc id="desc">在工作台通过模板、本机只读摘录和默认小队提交并批准目标。Router 使用 SSE 通知刷新进度，飞书可提醒团队澄清，确认模型接收方和提交澄清在工作台原单完成。简单任务直接制作，复杂任务先比方案后复验，单步确定性局部失败限次快修。外层独立验收可比较允许查看的文本版本并引用原文退回，开发单推送后可复制 Codex 审计指令。</desc>
+<title id="title">Autoloop 的工单怎么跑（AGY SuperAgent 加速版）</title>
+<desc id="desc">外层 Super-Router 执行静默侦察、五步确认漏斗与按需 20 秒并发对比，一次性给出批量决策板；批准后按无冲突写入域横向并行派工，主执行 Worker 一次落盘并与影子取证 Verifier 同步并跑，交付提供多版本 Diff 与开发单 PR 审计卡，旁路管家异步沉淀经验。</desc>
 <defs>
   <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L10 5L0 10Z" fill="#486674"/></marker>
-  <marker id="arrow-green" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L10 5L0 10Z" fill="#176457"/></marker>
 </defs>
 <g font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
   <rect x="0" y="0" width="1280" height="1150" fill="#f3f6f7"/>
-  <text x="48" y="80" font-size="50" font-weight="700" fill="#17313e">Autoloop 的工单怎么跑</text>
-  <text x="50" y="128" font-size="22" font-weight="400" fill="#3d5a68">单壳工作台模板建单、SSE 实时进度流、多版本 Diff 退回，小队协作并独立验收。</text>
+  <text x="48" y="80" font-size="48" font-weight="700" fill="#17313e">Autoloop 的工单怎么跑</text>
+  <text x="50" y="126" font-size="22" font-weight="400" fill="#3d5a68">AGY SDK 四核并行编排：前段 1 次决策板确认，中段横向真并行 + 影子验真，后段异步沉淀。</text>
 
-  <!-- Section 1: 接单与授权 -->
+  <!-- Section 1 -->
   <rect x="38" y="162" width="1204" height="218" rx="18" fill="#fbfcfc" stroke="#cfdee3" stroke-width="1.4"/>
   <rect x="39" y="163" width="1202" height="58" rx="17" fill="#e6eef8"/>
   <rect x="39" y="198" width="1202" height="22" fill="#e6eef8"/>
-  <text x="62" y="201" font-size="27" font-weight="700" fill="#28578a">接单与授权</text>
-  <text x="1218" y="200" font-size="18" font-weight="400" fill="#3d5a68" text-anchor="end">快捷模板与同配置复建 · 本机只读参考文件 · 跨浏览器默认小队</text>
+  <text x="62" y="201" font-size="27" font-weight="700" fill="#28578a">阶段 1 · 外层自治接单与确认漏斗</text>
+  <text x="1218" y="200" font-size="18" fill="#3d5a68" text-anchor="end">模板与本机只读参考 · 五步漏斗 · 伞形授权 L0/L1/L2</text>
 
   <g>
     <rect x="62" y="244" width="340" height="112" rx="14" fill="#e9f0f2" stroke="#aec3cd" stroke-width="1.4"/>
-    <text x="80" y="279" font-size="24" font-weight="700" fill="#2b5062">模板建单与只读参考</text>
-    <text x="80" y="310" font-size="19" fill="#3d5a68">一键套用模板或同配置复建，</text>
-    <text x="80" y="337" font-size="19" fill="#3d5a68">选本机只读摘录与小队。</text>
+    <text x="80" y="279" font-size="23" font-weight="700" fill="#2b5062">模板建单与静默侦察</text>
+    <text x="80" y="310" font-size="18.5" fill="#3d5a68">挂本机只读参考，Super-Router</text>
+    <text x="80" y="337" font-size="18.5" fill="#3d5a68">10 秒先查明仓库与历史事实。</text>
   </g>
   <g>
     <rect x="470" y="244" width="340" height="112" rx="14" fill="#e6eef8" stroke="#9cb7d7" stroke-width="1.4"/>
-    <text x="488" y="279" font-size="24" font-weight="700" fill="#28578a">Router 登记与澄清</text>
-    <text x="488" y="310" font-size="19" fill="#3d5a68">核验发送许可与只读文件边界，</text>
-    <text x="488" y="337" font-size="19" fill="#3d5a68">飞书提醒，回原单确认澄清。</text>
+    <text x="488" y="279" font-size="23" font-weight="700" fill="#28578a">分三桶 + 20 秒并发对比</text>
+    <text x="488" y="310" font-size="18.5" fill="#3d5a68">L0 默认、L1 记假设、L2 限 ≤ 4 题，</text>
+    <text x="488" y="337" font-size="18.5" fill="#3d5a68">路线分歧并发对撞提炼 3 条差异。</text>
   </g>
   <g>
     <rect x="878" y="244" width="340" height="112" rx="14" fill="#faf2e5" stroke="#cfb18b" stroke-width="1.4"/>
-    <text x="896" y="279" font-size="24" font-weight="700" fill="#775221">批准本轮范围与授权</text>
-    <text x="896" y="310" font-size="19" fill="#3d5a68">确认交付成果、验收标准与预算，</text>
-    <text x="896" y="337" font-size="19" fill="#3d5a68">授权与角色模型配置绑定本轮。</text>
+    <text x="896" y="279" font-size="23" font-weight="700" fill="#775221">一键批量决策板开工</text>
+    <text x="896" y="310" font-size="18.5" fill="#3d5a68">桌面/飞书附骨架与预选推荐项，</text>
+    <text x="896" y="337" font-size="18.5" fill="#3d5a68">1 次点选完成确认、选路与授权。</text>
   </g>
   <polyline points="402,300 470,300" fill="none" stroke="#486674" stroke-width="2.2" marker-end="url(#arrow)"/>
   <polyline points="810,300 878,300" fill="none" stroke="#486674" stroke-width="2.2" marker-end="url(#arrow)"/>
   <polyline points="1048,356 1048,392 231,392 231,408" fill="none" stroke="#486674" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#arrow)"/>
 
-  <!-- Section 2: 制作与复验 -->
+  <!-- Section 2 -->
   <rect x="38" y="408" width="1204" height="385" rx="18" fill="#fbfcfc" stroke="#cfdee3" stroke-width="1.4"/>
   <rect x="39" y="409" width="1202" height="58" rx="17" fill="#e5f1eb"/>
   <rect x="39" y="444" width="1202" height="22" fill="#e5f1eb"/>
-  <text x="62" y="447" font-size="27" font-weight="700" fill="#176457">制作与复验</text>
-  <text x="1218" y="446" font-size="18" font-weight="400" fill="#3d5a68" text-anchor="end">SSE 通知刷新 · 局部小错限次快修 · Antigravity 沙箱自测</text>
+  <text x="62" y="447" font-size="24.5" font-weight="700" fill="#176457">阶段 2 · 横向并行执行 ‖ 影子同步取证（串行深度 = 2）</text>
+  <text x="1218" y="446" font-size="16.5" fill="#3d5a68" text-anchor="end">SSE 实时推送各并行分支 · OS 沙箱自测 · 单分支 L2 隔离</text>
 
   <g>
     <rect x="62" y="552" width="340" height="118" rx="14" fill="#e6eef8" stroke="#9cb7d7" stroke-width="1.4"/>
-    <text x="80" y="588" font-size="24" font-weight="700" fill="#28578a">判断路线并实时推送</text>
-    <text x="80" y="619" font-size="19" fill="#3d5a68">有实质取舍时走四泳道比选，</text>
-    <text x="80" y="647" font-size="19" fill="#3d5a68">SSE 提示刷新可见进度。</text>
+    <text x="80" y="588" font-size="23" font-weight="700" fill="#28578a">无冲突横向拆包 DAG</text>
+    <text x="80" y="619" font-size="18.5" fill="#3d5a68">校验写入域严格不重叠与无环，</text>
+    <text x="80" y="647" font-size="18.5" fill="#3d5a68">读 30 天统计自动分配最优模型。</text>
   </g>
   <g>
     <rect x="470" y="490" width="340" height="111" rx="14" fill="#e5f1eb" stroke="#9cbeae" stroke-width="1.4"/>
-    <text x="488" y="526" font-size="24" font-weight="700" fill="#176457">简单步骤直接做</text>
-    <text x="488" y="557" font-size="19" fill="#3d5a68">执行者直做，按配置受控自测，</text>
-    <text x="488" y="584" font-size="19" fill="#3d5a68">单步可承接完整多条验收标准。</text>
+    <text x="488" y="526" font-size="23" font-weight="700" fill="#176457">Worker 1..N 一次落盘</text>
+    <text x="488" y="557" font-size="18.5" fill="#3d5a68">独占 worktree 真并行编码落盘，</text>
+    <text x="488" y="584" font-size="18.5" fill="#3d5a68">在 OS 隔离沙箱内完成受控自测。</text>
   </g>
   <g>
     <rect x="470" y="627" width="340" height="143" rx="14" fill="#f0ebf6" stroke="#c0aed3" stroke-width="1.4"/>
-    <text x="488" y="663" font-size="24" font-weight="700" fill="#645281">复杂步骤先比方案</text>
-    <text x="488" y="694" font-size="19" fill="#3d5a68">负责人与只读顾问各提独立方案。</text>
-    <text x="488" y="722" font-size="19" fill="#3d5a68">负责人出初稿，顾问读实物审稿。</text>
-    <text x="488" y="750" font-size="19" fill="#3d5a68">需拍板时在同页原单边看稿边选。</text>
+    <text x="488" y="663" font-size="23" font-weight="700" fill="#645281">影子取证 Verifier 并跑</text>
+    <text x="488" y="694" font-size="18.5" fill="#3d5a68">与执行者同一秒并行预热用例，</text>
+    <text x="488" y="722" font-size="18.5" fill="#3d5a68">成品落地后 0 等待跑视觉/脚本</text>
+    <text x="488" y="750" font-size="18.5" fill="#3d5a68">与 Diff 核验，零额外排队耗时。</text>
   </g>
   <g>
     <rect x="878" y="552" width="340" height="118" rx="14" fill="#e5f1eb" stroke="#9cbeae" stroke-width="1.4"/>
-    <text x="896" y="588" font-size="24" font-weight="700" fill="#176457">小错快修与实物复验</text>
-    <text x="896" y="619" font-size="19" fill="#3d5a68">单步局部小错限次直退快修，</text>
-    <text x="896" y="647" font-size="19" fill="#3d5a68">负责人开实物复验后交外层。</text>
+    <text x="896" y="588" font-size="23" font-weight="700" fill="#176457">0 等待合流与靶向快修</text>
+    <text x="896" y="619" font-size="18.5" fill="#3d5a68">一次过直接入验收；若抓到实锤</text>
+    <text x="896" y="647" font-size="18.5" fill="#3d5a68">缺陷，仅重跑坏掉的那一个包。</text>
   </g>
   <polyline points="402,611 435,611 435,545 470,545" fill="none" stroke="#486674" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#arrow)"/>
   <polyline points="402,611 435,611 435,694 470,694" fill="none" stroke="#486674" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#arrow)"/>
@@ -77,43 +76,43 @@
   <polyline points="810,694 844,694 844,611 878,611" fill="none" stroke="#486674" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#arrow)"/>
   <polyline points="1048,670 1048,805 231,805 231,820" fill="none" stroke="#486674" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#arrow)"/>
 
-  <!-- Section 3: 验收、归档与续办 -->
+  <!-- Section 3 -->
   <rect x="38" y="820" width="1204" height="252" rx="18" fill="#fbfcfc" stroke="#cfdee3" stroke-width="1.4"/>
   <rect x="39" y="821" width="1202" height="58" rx="17" fill="#faf2e5"/>
   <rect x="39" y="856" width="1202" height="22" fill="#faf2e5"/>
-  <text x="62" y="859" font-size="27" font-weight="700" fill="#775221">验收、归档与续办</text>
-  <text x="1218" y="858" font-size="18" font-weight="400" fill="#3d5a68" text-anchor="end">成果、Diff 对比、机器检查和开发 PR 均绑定本版</text>
+  <text x="62" y="859" font-size="27" font-weight="700" fill="#775221">阶段 3 · 独立验收、PR 审计与旁路异步复盘</text>
+  <text x="1218" y="858" font-size="18" fill="#3d5a68" text-anchor="end">Diff 与假设账本置顶高亮 · Steward 旁路 0 秒阻塞</text>
 
   <g>
     <rect x="62" y="902" width="340" height="118" rx="14" fill="#faf2e5" stroke="#cfb18b" stroke-width="1.4"/>
-    <text x="80" y="938" font-size="24" font-weight="700" fill="#775221">独立验收与版本 Diff</text>
-    <text x="80" y="969" font-size="19" fill="#3d5a68">对照可查看版本的文本增删，</text>
-    <text x="80" y="997" font-size="19" fill="#3d5a68">勾选或引用原文片段退回返修。</text>
+    <text x="80" y="938" font-size="23" font-weight="700" fill="#775221">独立验收与版本 Diff</text>
+    <text x="80" y="969" font-size="18.5" fill="#3d5a68">对照 v1/v2 增删与 L1 假设清单，</text>
+    <text x="80" y="997" font-size="18.5" fill="#3d5a68">勾选或引用原文片段精准退回。</text>
   </g>
   <g>
     <rect x="470" y="902" width="340" height="118" rx="14" fill="#e5f1eb" stroke="#9cbeae" stroke-width="1.4"/>
-    <text x="488" y="938" font-size="24" font-weight="700" fill="#176457">原单预览、归档与 PR</text>
-    <text x="488" y="969" font-size="19" fill="#3d5a68">同页预览并按 SHA-256 下载，</text>
-    <text x="488" y="997" font-size="19" fill="#3d5a68">开发单展示 PR 状态与审计指令。</text>
+    <text x="488" y="938" font-size="23" font-weight="700" fill="#176457">原单归档与 PR 审计</text>
+    <text x="488" y="969" font-size="18.5" fill="#3d5a68">SHA-256 核验下载；开发单推后</text>
+    <text x="488" y="997" font-size="18.5" fill="#3d5a68">一键发起 Codex 集中审计。</text>
   </g>
   <g>
     <rect x="878" y="902" width="340" height="118" rx="14" fill="#f0ebf6" stroke="#c0aed3" stroke-width="1.4"/>
-    <text x="896" y="938" font-size="24" font-weight="700" fill="#645281">同单续办与经验沉淀</text>
-    <text x="896" y="969" font-size="19" fill="#3d5a68">基于最新交付版开启下一轮，</text>
-    <text x="896" y="997" font-size="19" fill="#3d5a68">30 天小队复盘记录耗时与返修。</text>
+    <text x="896" y="938" font-size="23" font-weight="700" fill="#645281">Steward 旁路沉淀经验</text>
+    <text x="896" y="969" font-size="18.5" fill="#3d5a68">后台分流审计缺陷、提炼高频退</text>
+    <text x="896" y="997" font-size="18.5" fill="#3d5a68">回规则并更新 30 天路由权重。</text>
   </g>
   <polyline points="402,961 470,961" fill="none" stroke="#486674" stroke-width="2.2" marker-end="url(#arrow)"/>
   <polyline points="810,961 878,961" fill="none" stroke="#486674" stroke-width="2.2" marker-end="url(#arrow)"/>
-  <text x="63" y="1054" font-size="18" fill="#3d5a68">按引用批注修订；开发工单推送后，可复制指令到 Codex 发起集中审计。</text>
+  <text x="63" y="1054" font-size="18" fill="#3d5a68">常规任务耗时压回单 Agent 的 1.1～1.2 倍；多模块复杂任务通过横向并行拆包可比单 Agent 更快。</text>
 
   <path d="M48 1094H1232" stroke="#cfdee3"/>
   <rect x="49" y="1112" width="15" height="15" rx="3" fill="#e6eef8" stroke="#9cb7d7" stroke-width="1.4"/>
-  <text x="74" y="1125" font-size="17" fill="#28578a">工单与调度</text>
-  <rect x="279" y="1112" width="15" height="15" rx="3" fill="#e5f1eb" stroke="#9cbeae" stroke-width="1.4"/>
-  <text x="304" y="1125" font-size="17" fill="#176457">制作、复验与归档</text>
-  <rect x="559" y="1112" width="15" height="15" rx="3" fill="#f0ebf6" stroke="#c0aed3" stroke-width="1.4"/>
-  <text x="584" y="1125" font-size="17" fill="#645281">比选、审稿与同单续办</text>
-  <rect x="869" y="1112" width="15" height="15" rx="3" fill="#faf2e5" stroke="#cfb18b" stroke-width="1.4"/>
-  <text x="894" y="1125" font-size="17" fill="#775221">授权与独立验收</text>
+  <text x="74" y="1125" font-size="17" fill="#28578a">外层自治路由与拆包</text>
+  <rect x="299" y="1112" width="15" height="15" rx="3" fill="#e5f1eb" stroke="#9cbeae" stroke-width="1.4"/>
+  <text x="324" y="1125" font-size="17" fill="#176457">横向并行落盘与归档</text>
+  <rect x="579" y="1112" width="15" height="15" rx="3" fill="#f0ebf6" stroke="#c0aed3" stroke-width="1.4"/>
+  <text x="604" y="1125" font-size="17" fill="#645281">影子取证与旁路沉淀</text>
+  <rect x="879" y="1112" width="15" height="15" rx="3" fill="#faf2e5" stroke="#cfb18b" stroke-width="1.4"/>
+  <text x="904" y="1125" font-size="17" fill="#775221">批量决策板与独立验收</text>
 </g>
 </svg>

@@ -10,6 +10,8 @@ import {
   sameBlindCandidate,
 } from './blind_visibility.js';
 import { displayBlindHistory, displayBlindReview } from './blind_review.js';
+import { outerCommandUrl } from './config.js';
+import { mountDecisionBoard } from './decision_board.js';
 import { button, copy, details, el, renderValue, textList, time } from './dom_helpers.js';
 import {
   downloadFile,
@@ -367,6 +369,53 @@ export function createTicketSectionRenderers({
         askModelInputConsent(row, '这条澄清答复会用于补齐原单条件。', '同意并提交', send);
       } else send();
     };
+    const boardHost = el('div', null, 'goal-decision-board-host');
+    parent.append(boardHost);
+    const renderBoard = (boardData, dagData = null) => {
+      mountDecisionBoard({
+        container: boardHost,
+        board: boardData,
+        dag: dagData,
+        onSubmit: async payload => {
+          try {
+            const res = await request(outerCommandUrl(config, 'decision_board_submit'), {
+              method: 'POST',
+              body: JSON.stringify(payload),
+            });
+            const formatted = res?.confirmed?.formatted_clarification_text || '';
+            if (formatted) submit(formatted);
+          } catch (error) {
+            feedback.textContent = error.message || '决策板提交失败，请在下方重试。';
+          }
+        },
+      });
+    };
+    if (row.decision_board && typeof row.decision_board === 'object') {
+      renderBoard(row.decision_board, row.superagent_dag || null);
+    } else if (request && config) {
+      const genBtn = button('用确认架构师整理批量决策板（自动预取 + 推荐预选）', async () => {
+        genBtn.disabled = true;
+        feedback.textContent = '正在静默侦察背景并整理关键分叉…';
+        try {
+          const res = await request(outerCommandUrl(config, 'decision_board'), {
+            method: 'POST',
+            body: JSON.stringify({
+              ticket_id: row.id,
+              revision: Number(row.revision || 0),
+              goal: String(row.original_request?.goal || row.original_request?.text || q.question_text || '').slice(0, 6000),
+              acceptance: String(row.original_request?.acceptance || '').slice(0, 6000),
+            }),
+          });
+          feedback.textContent = '';
+          if (res?.board) renderBoard(res.board, res.dag || null);
+        } catch (error) {
+          feedback.textContent = error.message || '暂时无法生成决策板，可直接在下方答复。';
+          genBtn.disabled = false;
+        }
+      }, 'quiet');
+      genBtn.id = 'goal-generate-decision-board';
+      boardHost.append(genBtn);
+    }
     const parsedOptions = parseClarificationOptions(q.options);
     let selectedOption = draft.data.selectedOption || '';
     if (parsedOptions.length) {

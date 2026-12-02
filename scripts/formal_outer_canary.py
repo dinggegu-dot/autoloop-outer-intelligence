@@ -72,6 +72,7 @@ FRONTEND_MODULES = (
     "ticket_templates.js",
     "local_refs.js",
     "team_stats_panel.js",
+    "decision_board.js",
 )
 ASSETS = {
     "/workbench": "index.html",
@@ -241,6 +242,25 @@ def valid_command(command, body):
         return (isinstance(body, dict) and {"path"} <= body.keys() <= {"path", "max_files"}
                 and valid_text(body.get("path"), 1000)
                 and ("max_files" not in body or (type(body["max_files"]) is int and 1 <= body["max_files"] <= 12))
+                and bounded_body(body))
+    if command == "decision_board":
+        allowed = {"ticket_id", "revision", "goal", "acceptance", "local_references", "blind_mode", "round_index"}
+        return (isinstance(body, dict) and {"goal"} <= body.keys() <= allowed
+                and valid_text(body.get("goal"), 6000)
+                and ("ticket_id" not in body or valid_text(body.get("ticket_id"), 64))
+                and ("acceptance" not in body or (isinstance(body["acceptance"], str) and len(body["acceptance"]) <= 6000))
+                and ("revision" not in body or (type(body["revision"]) is int and 0 <= body["revision"] <= 2**53 - 1))
+                and ("round_index" not in body or (type(body["round_index"]) is int and 1 <= body["round_index"] <= 2))
+                and ("blind_mode" not in body or isinstance(body["blind_mode"], bool))
+                and ("local_references" not in body or (isinstance(body["local_references"], list) and len(body["local_references"]) <= 12 and all(isinstance(r, dict) for r in body["local_references"])))
+                and bounded_body(body))
+    if command == "decision_board_submit":
+        allowed = {"board_id", "use_all_recommended", "selections", "custom_notes"}
+        return (isinstance(body, dict) and {"board_id"} <= body.keys() <= allowed
+                and valid_text(body.get("board_id"), 64)
+                and ("use_all_recommended" not in body or isinstance(body["use_all_recommended"], bool))
+                and ("selections" not in body or isinstance(body["selections"], dict))
+                and ("custom_notes" not in body or isinstance(body["custom_notes"], dict))
                 and bounded_body(body))
     fields = CONTROL_FIELDS.get(command)
     if fields is None or not isinstance(body, dict):
@@ -503,6 +523,14 @@ class OuterCanary:
             if query:
                 return handler.json_response({"error": "工单模板查询不接受额外参数"}, 400)
             return self.forward(handler, "/api/outer/templates")
+        if endpoint == "agy-status":
+            if query:
+                return handler.json_response({"error": "AGY 状态查询不接受额外参数"}, 400)
+            return self.forward(handler, "/api/outer/agy-status")
+        if endpoint == "steward-insights":
+            if query:
+                return handler.json_response({"error": "管家复盘查询不接受额外参数"}, 400)
+            return self.forward(handler, "/api/outer/steward-insights")
         if endpoint == "stream":
             try:
                 ticket_id = query_value(query, "ticket_id")

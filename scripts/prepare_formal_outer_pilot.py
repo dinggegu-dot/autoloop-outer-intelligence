@@ -53,7 +53,7 @@ def resolve_server(match):
                         'degraded_view.js','ticket_projection.js','team_defaults.js','draft_preview.js',
                         'ticket_sections.js','ticket_detail.js','home_queue.js','formal_dom.js',
                         'formal_intake.js','formal_bridge.js','sse_client.js','artifact_diff.js',
-                        'ticket_templates.js','local_refs.js','team_stats_panel.js'):
+                        'ticket_templates.js','local_refs.js','team_stats_panel.js','decision_board.js'):
                 files['/outer-ui/frontend/' + mod] = 'outer-ui/frontend/' + mod
             if getattr(self.server.workbench, 'outer_goal_team', False):
                 files['/workbench'] = 'index.html'

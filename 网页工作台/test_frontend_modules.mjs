@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createApiClient } from './frontend/api.js';
 import { computeLineDiff, diffFileEntries, formatReturnQuote, mountArtifactDiffViewer, readArtifactTextPrefix } from './frontend/artifact_diff.js';
 import { FORMAL_CANARY_CONFIG, STANDALONE_CONFIG, outerCommandUrl, taskArtifactUrl } from './frontend/config.js';
+import { formatDecisionBoardSummary, mountDecisionBoard } from './frontend/decision_board.js';
 import { renderDegradedGoalView } from './frontend/degraded_view.js';
 import { mountFormalShellDom } from './frontend/formal_dom.js';
 import { mountFormalIntake } from './frontend/formal_intake.js';
@@ -819,4 +820,74 @@ test('ticket_sections.js 结构化澄清点选解析与 Codex PR 集中审计指
   assert.match(mismatched, /github\.com\/example\/project\/pull\/55/);
   assert.doesNotMatch(mismatched, /other-project/);
   assert.equal(buildCodexAuditPrompt({ authorization: { repo: 'example/project', number: 55, head: 'pending' } }), '');
+});
+
+test('decision_board.js 渲染前置批量决策板、并发对比差异与一键全部按推荐开工', () => {
+  const previous = globalThis.document;
+  globalThis.document = { createElement: tag => makeDomNode(tag) };
+  try {
+    const container = makeDomNode('div');
+    const submitted = [];
+    const board = {
+      board_id: 'board-1234567890ab',
+      round_index: 1,
+      max_rounds: 2,
+      summary_line: '已自动查明 3 项背景 · 1 项按默认推进 · 1 项记入假设账本 · 仅剩 1 个关键决定（已预选推荐项）',
+      skeleton_preview: ['后端编排：新增独立模块', '前端界面：统一单壳卡片'],
+      auto_resolved_facts: [{ summary: '已读取 AGENTS.md 红线', source: 'AGENTS.md' }],
+      auto_defaults: [{ topic: '文案细节', default_decision: '沿用中文规范' }],
+      assumption_log: [{ topic: '历史兼容', default_decision: '字段可选' }],
+      load_bearing_questions: [
+        {
+          question_id: 'lb-arch',
+          title: '核心实现架构路线',
+          why_it_matters: '决定模块边界与后续返工代价',
+          recommended_option_id: 'opt-builder',
+          anchor_ref: '后端编排',
+          contrast_diffs: ['路线差异：增量模块 vs 全量重写'],
+          options: [
+            { id: 'opt-builder', label: '务实增量路线', description: '低风险快交付', recommended: true },
+            { id: 'opt-challenger', label: '插件抽象路线', description: '扩展性更强', recommended: false },
+          ],
+        },
+      ],
+      one_click_recommended_payload: { 'lb-arch': 'opt-builder' },
+    };
+    const dag = {
+      estimated_serial_depth: 2,
+      packages: [
+        { title: '后端模块', write_paths: ['网页工作台/superagent'] },
+        { title: '前端模块', write_paths: ['网页工作台/frontend'] },
+      ],
+    };
+    assert.match(formatDecisionBoardSummary(board), /已自动查明 3 项背景/);
+    const mounted = mountDecisionBoard({
+      container,
+      board,
+      dag,
+      onSubmit: payload => submitted.push(payload),
+    });
+    assert.ok(mounted);
+    assert.deepEqual(mounted.getSelections(), { 'lb-arch': 'opt-builder' });
+
+    const findById = (node, targetId) => {
+      if (node.id === targetId) return node;
+      for (const child of node.children || []) {
+        const hit = findById(child, targetId);
+        if (hit) return hit;
+      }
+      return null;
+    };
+    const oneClickBtn = findById(mounted.root, 'goal-decision-board-recommended');
+    assert.ok(oneClickBtn);
+    oneClickBtn.onclick();
+    assert.equal(submitted.length, 1);
+    assert.equal(submitted[0].use_all_recommended, true);
+    assert.equal(submitted[0].board_id, 'board-1234567890ab');
+    assert.deepEqual(submitted[0].selections, { 'lb-arch': 'opt-builder' });
+    assert.equal(STANDALONE_CONFIG.agyStatusEndpoint, '/api/outer/agy-status');
+    assert.equal(FORMAL_CANARY_CONFIG.agyStatusEndpoint, '/api/outer-canary/agy-status');
+  } finally {
+    globalThis.document = previous;
+  }
 });

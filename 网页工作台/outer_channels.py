@@ -356,6 +356,14 @@ def card(draft):
             lines.append(question['question_text'])
         if question.get('reason'):
             lines.append('原因：' + str(question['reason']))
+        board = draft.get('decision_board')
+        if isinstance(board, dict) and board.get('board_id'):
+            from superagent.agy_sdk.confirmation_funnel import project_decision_board_for_feishu
+            projected = project_decision_board_for_feishu(board)
+            lines.extend(projected.get('summary_lines') or [])
+            binding['decision_board_id'] = board.get('board_id')
+            if not bool(draft.get('ticket_team')) and projected.get('question_count'):
+                actions.append(('outer_board_recommended', '★ 全部按推荐方案直接开工'))
         option_cards = clarification_option_cards(question)
         needs_web_consent = bool(draft.get('ticket_team'))
         if option_cards:
