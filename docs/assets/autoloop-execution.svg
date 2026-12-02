@@ -1,160 +1,92 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1468" width="1280" height="1468" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
-<title id="title">执行层怎么把工单做完</title>
-<desc id="desc">各角色可选择当前可用的 Agent 与模型。启用受控自测的 Antigravity 角色可在隔离沙箱执行白名单命令。简单任务直接制作；复杂任务经四泳道比选、审稿、原单定方向、制作与复验。单步确定性局部失败限次快修，外层独立验收可比较允许查看的文本版本并引用原文退回。开发单可复制 Codex 审计指令。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1160" width="1280" height="1160" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
+<title id="title">执行层怎么把工单做得又快又稳（横向并行 ‖ 影子取证）</title>
+<desc id="desc">对比旧版 7~9 轮串行委员会耗时暴涨的病根，展示新版 AGY SDK 执行层：无冲突工作包在独立 worktree 横向真并行一次落盘，同时启动只读影子取证 Verifier 预热测试与视觉核验清单，落盘后 0 等待合流验真，有缺陷仅重跑责任包。</desc>
 <defs>
 <marker id="slate" markerWidth="11" markerHeight="11" refX="10" refY="5.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L11 5.5L0 11Z" fill="#4a6573"/></marker>
-<marker id="blue" markerWidth="11" markerHeight="11" refX="10" refY="5.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L11 5.5L0 11Z" fill="#275b96"/></marker>
 <marker id="green" markerWidth="11" markerHeight="11" refX="10" refY="5.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L11 5.5L0 11Z" fill="#0f6a58"/></marker>
 <marker id="repair" markerWidth="11" markerHeight="11" refX="10" refY="5.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L11 5.5L0 11Z" fill="#a44930"/></marker>
 </defs>
 <g font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
-<rect x="0" y="0" width="1280" height="1468" fill="#f5f7f8"/>
-<text x="43" y="75" font-size="49" font-weight="700" fill="#17323f">执行层怎么把工单做完</text>
-<text x="45" y="115" font-size="21.5" font-weight="400" fill="#3f5b69">简单直做、复杂四泳道比选；单步局部小错直退快修，Antigravity 支持隔离沙箱受控自测。</text>
+<rect x="0" y="0" width="1280" height="1160" fill="#f5f7f8"/>
+<text x="43" y="75" font-size="46" font-weight="700" fill="#17323f">执行层提速：横向真并行 ‖ 影子取证</text>
+<text x="45" y="115" font-size="21.5" fill="#3f5b69">废除“负责人先写初稿、执行者再重写”的串行瀑布流，让多 Agent 真正缩短而非拉长耗时。</text>
 
-<rect x="36" y="148" width="1208" height="190" rx="18" fill="#fdfefe" stroke="#cfdee2" stroke-width="1.5"/>
-<rect x="37" y="149" width="1206" height="59" rx="17" fill="#e7eff4"/>
-<rect x="37" y="180" width="1206" height="28" fill="#e7eff4"/>
-<text x="61" y="187" font-size="27" font-weight="700" fill="#244b60">简单任务 · 直接做</text>
-<text x="1217" y="186" font-size="18" fill="#3f5b69" text-anchor="end">单步可承接多条验收项 · Antigravity 按配置启用白名单自测</text>
-<path d="M345 262H447" fill="none" stroke="#4a6573" stroke-width="2.5" stroke-linecap="round" marker-end="url(#slate)"/>
-<path d="M791 262H894" fill="none" stroke="#4a6573" stroke-width="2.5" stroke-linecap="round" marker-end="url(#slate)"/>
-<g>
-  <rect x="62" y="224" width="283" height="76" rx="12" fill="#f2f6f8" stroke="#abc0cd" stroke-width="1.5"/>
-  <text x="77" y="253" font-size="22" font-weight="700" fill="#17323f">接到本轮派工</text>
-  <text x="77" y="278" font-size="16" fill="#3f5b69">沿用本轮授权、只读参考与分工</text>
-</g>
-<g>
-  <rect x="447" y="224" width="344" height="76" rx="12" fill="#f0eaf8" stroke="#ad99cb" stroke-width="1.5"/>
-  <text x="462" y="253" font-size="22" font-weight="700" fill="#684c90">执行者直做与自测</text>
-  <text x="462" y="278" font-size="16" fill="#3f5b69">制作实物并提交自测证据</text>
-</g>
-<g>
-  <rect x="894" y="224" width="322" height="76" rx="12" fill="#e8f3ee" stroke="#80b19f" stroke-width="1.5"/>
-  <text x="909" y="253" font-size="22" font-weight="700" fill="#0f6a58">交回外层独立验收</text>
-  <text x="909" y="278" font-size="16" fill="#3f5b69">合格的小错限次快修，通过后归档</text>
-</g>
+<!-- Old vs New Latency Comparison Banner -->
+<rect x="36" y="148" width="1208" height="222" rx="18" fill="#ffffff" stroke="#cfdee2" stroke-width="1.5"/>
+<rect x="37" y="149" width="1206" height="54" rx="17" fill="#eef2f5"/>
+<rect x="37" y="180" width="1206" height="23" fill="#eef2f5"/>
+<text x="61" y="185" font-size="24" font-weight="700" fill="#244b60">为什么新版快得多：串行深度对比</text>
+<text x="1217" y="184" font-size="16.5" fill="#3f5b69" text-anchor="end">把多 Agent 用在“并行干活与同步预热”，不用在“排队开会”</text>
 
-<rect x="36" y="364" width="1208" height="1068" rx="18" fill="#fdfefe" stroke="#cfdee2" stroke-width="1.5"/>
-<rect x="37" y="365" width="1206" height="59" rx="17" fill="#e3f0e9"/>
-<rect x="37" y="396" width="1206" height="28" fill="#e3f0e9"/>
-<text x="61" y="403" font-size="27" font-weight="700" fill="#195d50">复杂任务 · 四泳道方案比选与复验</text>
-<text x="1217" y="402" font-size="18" fill="#3f5b69" text-anchor="end">SSE 提示原单刷新 · 单步确定性局部失败限次快修</text>
+<rect x="62" y="222" width="1154" height="58" rx="11" fill="#fdf1ec" stroke="#d5a392" stroke-width="1.2"/>
+<text x="82" y="257" font-size="17.5" font-weight="700" fill="#9c4228">旧串行委员会（4x～6x 耗时）：</text>
+<text x="358" y="257" font-size="16.5" fill="#5c433a">接单问 → 验收 → 提案 A → 提案 B → 写初稿 → 审稿 → 列清单 → 重写一遍 → 复验 → 外验（7～9 轮串行）</text>
 
-<rect x="59" y="442" width="190" height="824" rx="12" fill="#eff3fb"/>
-<text x="154" y="478" font-size="25" font-weight="700" fill="#275b96" text-anchor="middle">你</text>
-<text x="154" y="502" font-size="15" fill="#4e6b8e" text-anchor="middle">回工作台原单拍板</text>
+<rect x="62" y="294" width="1154" height="58" rx="11" fill="#e8f5ef" stroke="#80b19f" stroke-width="1.4"/>
+<text x="82" y="329" font-size="17.5" font-weight="700" fill="#0f6a58">新 AGY 并行（1.1x / 大单更快）：</text>
+<text x="358" y="329" font-size="16.5" font-weight="700" fill="#17323f">① Super-Router 一次定板拆包  →  ② [Worker 1 ‖ Worker 2 ‖ 影子 Verifier] 真并行  →  0 等待过检交付</text>
 
-<rect x="262" y="442" width="292" height="824" rx="12" fill="#edf6f1"/>
-<text x="408" y="478" font-size="25" font-weight="700" fill="#0f6a58" text-anchor="middle">负责人</text>
-<text x="408" y="502" font-size="15" fill="#3a6e62" text-anchor="middle">默认 Sol · 判路线与复验</text>
+<!-- Main Parallel Execution Architecture -->
+<rect x="36" y="396" width="1208" height="726" rx="18" fill="#ffffff" stroke="#cfdee2" stroke-width="1.5"/>
+<rect x="37" y="397" width="1206" height="58" rx="17" fill="#e3f0e9"/>
+<rect x="37" y="432" width="1206" height="23" fill="#e3f0e9"/>
+<text x="61" y="435" font-size="26" font-weight="700" fill="#195d50">内层并发流水线 · 写入域严格隔离 + 0 等待影子合流验收</text>
+<text x="1217" y="434" font-size="17" fill="#3f5b69" text-anchor="end">SuperAgentOrchestrator (asyncio.gather)</text>
 
-<rect x="567" y="442" width="294" height="824" rx="12" fill="#faf6ee"/>
-<text x="714" y="478" font-size="25" font-weight="700" fill="#8e4e19" text-anchor="middle">只读顾问</text>
-<text x="714" y="502" font-size="15" fill="#8d6640" text-anchor="middle">默认 Astra · 独立审稿</text>
+<!-- Left Dispatch Node -->
+<rect x="62" y="596" width="214" height="164" rx="14" fill="#e7effb" stroke="#789ccc" stroke-width="1.5"/>
+<text x="80" y="636" font-size="21" font-weight="700" fill="#275b96">已批准 DAG 派工</text>
+<text x="80" y="668" font-size="15.5" fill="#3f5b69">· 校验无环与写域隔离</text>
+<text x="80" y="694" font-size="15.5" fill="#3f5b69">· 绑定 L0/L1/L2 策略</text>
+<text x="80" y="720" font-size="15.5" fill="#3f5b69">· 同一秒发全部并行槽</text>
 
-<rect x="874" y="442" width="345" height="824" rx="12" fill="#f5f1fa"/>
-<text x="1046.5" y="478" font-size="25" font-weight="700" fill="#684c90" text-anchor="middle">执行者</text>
-<text x="1046.5" y="502" font-size="15" fill="#705a91" text-anchor="middle">默认 Sol · 支持受控自测</text>
+<!-- Fan-out arrows -->
+<path d="M276 678 H326 V536 H368" fill="none" stroke="#4a6573" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#slate)"/>
+<path d="M276 678 H368" fill="none" stroke="#4a6573" stroke-width="2.5" marker-end="url(#slate)"/>
+<path d="M276 678 H326 V822 H368" fill="none" stroke="#4a6573" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#slate)"/>
+<circle cx="326" cy="678" r="4" fill="#4a6573"/>
 
-<path d="M408 614V639" fill="none" stroke="#4a6573" stroke-width="2.5" stroke-linecap="round" marker-end="url(#slate)"/>
-<path d="M532 579H714V639" fill="none" stroke="#4a6573" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#slate)"/>
-<path d="M408 709V734" fill="none" stroke="#4a6573" stroke-width="2.5" stroke-linecap="round" marker-end="url(#slate)"/>
-<path d="M714 709V769H532" fill="none" stroke="#4a6573" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#slate)"/>
-<path d="M408 804V829" fill="none" stroke="#4a6573" stroke-width="2.5" stroke-linecap="round" marker-end="url(#slate)"/>
-<path d="M532 864H585" fill="none" stroke="#4a6573" stroke-width="2.5" stroke-linecap="round" marker-end="url(#slate)"/>
-<path d="M714 899V959H532" fill="none" stroke="#4a6573" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#slate)"/>
-<path d="M284 959H236" fill="none" stroke="#275b96" stroke-width="2.5" stroke-linecap="round" marker-end="url(#blue)"/>
-<path d="M408 994V1025H1047V1056" fill="none" stroke="#4a6573" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#slate)"/>
-<path d="M154 994V1091H897" fill="none" stroke="#275b96" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#blue)"/>
-<path d="M154 1091V1183H284" fill="none" stroke="#275b96" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#blue)"/>
-<circle cx="154" cy="1091" r="3.6" fill="#275b96"/>
-<path d="M1047 1126V1138H408V1148" fill="none" stroke="#4a6573" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#slate)"/>
-<path d="M532 1183H897" fill="none" stroke="#a44930" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="7 5" marker-end="url(#repair)"/>
-<path d="M1047 1218V1243H485V1218" fill="none" stroke="#a44930" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#repair)"/>
-<path d="M354 1218V1292" fill="none" stroke="#0f6a58" stroke-width="2.5" stroke-linecap="round" marker-end="url(#green)"/>
-<path d="M532 1327H585" fill="none" stroke="#0f6a58" stroke-width="2.5" stroke-linecap="round" marker-end="url(#green)"/>
-<path d="M842 1327H897" fill="none" stroke="#0f6a58" stroke-width="2.5" stroke-linecap="round" marker-end="url(#green)"/>
+<!-- Parallel Lane 1: Worker A -->
+<rect x="370" y="482" width="376" height="108" rx="14" fill="#edf6f1" stroke="#80b19f" stroke-width="1.5"/>
+<text x="390" y="516" font-size="21" font-weight="700" fill="#0f6a58">Worker A · 后端与接口包</text>
+<text x="390" y="546" font-size="15.5" fill="#3f5b69">独占 worktree A · 一次落盘 + OS 沙箱自测</text>
+<text x="390" y="572" font-size="14.5" fill="#4b6f62">写入白名单：网页工作台/superagent, server.py</text>
 
-<g>
-  <rect x="284" y="544" width="248" height="70" rx="12" fill="#e8f3ee" stroke="#80b19f" stroke-width="1.5"/>
-  <text x="299" y="573" font-size="22.5" font-weight="700" fill="#0f6a58">接手本轮派工</text>
-  <text x="299" y="598" font-size="16" fill="#3f5b69">读原话、只读参考与验收项</text>
-</g>
-<g>
-  <rect x="284" y="639" width="248" height="70" rx="12" fill="#e8f3ee" stroke="#80b19f" stroke-width="1.5"/>
-  <text x="299" y="668" font-size="22.5" font-weight="700" fill="#0f6a58">提出一份方案</text>
-  <text x="299" y="693" font-size="16.5" fill="#3f5b69">写明依据与取舍</text>
-</g>
-<g>
-  <rect x="585" y="639" width="257" height="70" rx="12" fill="#fbf1e3" stroke="#c8a176" stroke-width="1.5"/>
-  <text x="600" y="668" font-size="22" font-weight="700" fill="#8e4e19">独立提出另一份方案</text>
-  <text x="600" y="693" font-size="16.5" fill="#3f5b69">读同一份需求和必要背景</text>
-</g>
-<g>
-  <rect x="284" y="734" width="248" height="70" rx="12" fill="#e8f3ee" stroke="#80b19f" stroke-width="1.5"/>
-  <text x="299" y="763" font-size="22" font-weight="700" fill="#0f6a58">比较方案，给出建议</text>
-  <text x="299" y="788" font-size="16.5" fill="#3f5b69">说明选哪条路和为什么</text>
-</g>
-<g>
-  <rect x="284" y="829" width="248" height="70" rx="12" fill="#e8f3ee" stroke="#80b19f" stroke-width="1.5"/>
-  <text x="299" y="858" font-size="22.5" font-weight="700" fill="#0f6a58">做初稿或样例</text>
-  <text x="299" y="883" font-size="16.5" fill="#3f5b69">留下可以打开核对的版本</text>
-</g>
-<g>
-  <rect x="585" y="829" width="257" height="70" rx="12" fill="#fbf1e3" stroke="#c8a176" stroke-width="1.5"/>
-  <text x="600" y="858" font-size="22.5" font-weight="700" fill="#8e4e19">看稿并指出问题</text>
-  <text x="600" y="883" font-size="16.5" fill="#3f5b69">反馈对应到实际文件</text>
-</g>
-<g>
-  <rect x="284" y="924" width="248" height="70" rx="12" fill="#e8f3ee" stroke="#80b19f" stroke-width="1.5"/>
-  <text x="299" y="953" font-size="22" font-weight="700" fill="#0f6a58">列出修改与保留项</text>
-  <text x="299" y="978" font-size="16.5" fill="#3f5b69">明确改什么、怎么检查</text>
-</g>
-<g>
-  <rect x="72" y="924" width="164" height="70" rx="12" fill="#e9effc" stroke="#84a8db" stroke-width="1.5"/>
-  <text x="87" y="953" font-size="21.5" font-weight="700" fill="#275b96">看稿、定方向</text>
-  <text x="87" y="978" font-size="16" fill="#3f5b69">原单内点选</text>
-</g>
-<g>
-  <rect x="897" y="1056" width="300" height="70" rx="12" fill="#f0eaf8" stroke="#ad99cb" stroke-width="1.5"/>
-  <text x="912" y="1085" font-size="22.5" font-weight="700" fill="#684c90">按清单修改、自测</text>
-  <text x="912" y="1110" font-size="16.5" fill="#3f5b69">落盘并在沙箱白名单内自测</text>
-</g>
-<g>
-  <rect x="284" y="1148" width="248" height="70" rx="12" fill="#e8f3ee" stroke="#80b19f" stroke-width="1.5"/>
-  <text x="299" y="1177" font-size="22" font-weight="700" fill="#0f6a58">打开实际版本复验</text>
-  <text x="299" y="1202" font-size="16.5" fill="#3f5b69">核对改动和保留项</text>
-</g>
-<g>
-  <rect x="897" y="1148" width="300" height="70" rx="12" fill="#fdf0ea" stroke="#cd9a87" stroke-width="1.5"/>
-  <text x="912" y="1177" font-size="22.5" font-weight="700" fill="#a44930">局部小错快修</text>
-  <text x="912" y="1202" font-size="16.5" fill="#3f5b69">限次直退快修，不惊动协调</text>
-</g>
+<!-- Parallel Lane 2: Worker B -->
+<rect x="370" y="624" width="376" height="108" rx="14" fill="#edf6f1" stroke="#80b19f" stroke-width="1.5"/>
+<text x="390" y="658" font-size="21" font-weight="700" fill="#0f6a58">Worker B · 前端与飞书包</text>
+<text x="390" y="688" font-size="15.5" fill="#3f5b69">独占 worktree B · 与 A 真并行零文件冲突</text>
+<text x="390" y="714" font-size="14.5" fill="#4b6f62">写入白名单：网页工作台/frontend, 飞书工作入口</text>
 
-<text x="154" y="913" font-size="16" font-weight="700" fill="#275b96" text-anchor="middle">需要你拍板时</text>
-<text x="715" y="1013" font-size="16.5" font-weight="700" fill="#4a6573" text-anchor="middle">团队可定方向时</text>
-<text x="323" y="1078" font-size="16.5" font-weight="700" fill="#275b96">选定方向后修改</text>
-<text x="171" y="1170" font-size="16.5" font-weight="700" fill="#275b96">沿用现稿</text>
-<text x="714" y="1170" font-size="16.5" font-weight="700" fill="#a44930" text-anchor="middle">单步局部小错快修</text>
-<text x="714" y="1231" font-size="16.5" font-weight="700" fill="#a44930" text-anchor="middle">新版回来再验</text>
-<text x="369" y="1282" font-size="16.5" font-weight="700" fill="#0f6a58">复验通过</text>
+<!-- Parallel Lane 3: Shadow Verifier -->
+<rect x="370" y="766" width="376" height="114" rx="14" fill="#f5f1fa" stroke="#ad99cb" stroke-width="1.5"/>
+<text x="390" y="800" font-size="21" font-weight="700" fill="#684c90">影子取证 Verifier（只读并跑）</text>
+<text x="390" y="830" font-size="15.5" fill="#3f5b69">同步预热边界用例、Diff 校验与视觉检查单</text>
+<text x="390" y="856" font-size="14.5" fill="#6d598a">准备耗时完全隐藏在 Worker A/B 运行时间内</text>
 
-<g>
-  <rect x="284" y="1292" width="248" height="70" rx="12" fill="#f2f6f8" stroke="#abc0cd" stroke-width="1.5"/>
-  <text x="299" y="1321" font-size="22.5" font-weight="700" fill="#17323f">交回外层</text>
-  <text x="299" y="1346" font-size="16.5" fill="#3f5b69">提交候选和复验回执</text>
-</g>
-<g>
-  <rect x="585" y="1292" width="257" height="70" rx="12" fill="#e8f3ee" stroke="#80b19f" stroke-width="1.5"/>
-  <text x="600" y="1321" font-size="22.5" font-weight="700" fill="#0f6a58">外层独立验收</text>
-  <text x="600" y="1346" font-size="16" fill="#3f5b69">多版本 Diff 对比与引用退回</text>
-</g>
-<g>
-  <rect x="897" y="1292" width="300" height="70" rx="12" fill="#13624f" stroke="#13624f" stroke-width="1.5"/>
-  <text x="912" y="1321" font-size="22.5" font-weight="700" fill="#ffffff">原单交付已验版本</text>
-  <text x="912" y="1346" font-size="16" fill="#e8f3ee">预览下载、续办或复制审计指令</text>
-</g>
-<text x="62" y="1406" font-size="17.5" fill="#3f5b69">单步确定性局部失败限次快修。跨阶段、预算或范围冲突、重复报错等按外层流程处理。</text>
+<!-- Fan-in arrows -->
+<path d="M746 536 H796 V678 H844" fill="none" stroke="#0f6a58" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#green)"/>
+<path d="M746 678 H844" fill="none" stroke="#0f6a58" stroke-width="2.5" marker-end="url(#green)"/>
+<path d="M746 822 H796 V678 H844" fill="none" stroke="#0f6a58" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#green)"/>
+<circle cx="796" cy="678" r="4" fill="#0f6a58"/>
+
+<!-- Right Join & Verify -->
+<rect x="846" y="592" width="368" height="172" rx="14" fill="#13624f" stroke="#13624f" stroke-width="1.5"/>
+<text x="866" y="632" font-size="22.5" font-weight="700" fill="#ffffff">0 等待合流验真与交付</text>
+<text x="866" y="664" font-size="16" fill="#e4f6ed">· 立即复跑预热好的客观单测与渲染核验</text>
+<text x="866" y="692" font-size="16" fill="#e4f6ed">· 置顶高亮 v1/v2 Diff 与 L1 假设账本</text>
+<text x="866" y="720" font-size="16" fill="#e4f6ed">· SHA-256 归档或生成 PR &amp; Codex 审计卡</text>
+<text x="866" y="748" font-size="15" font-weight="700" fill="#b9edd8">通过即结案 · 无需重复复查</text>
+
+<!-- Targeted Fast Repair Loop -->
+<rect x="370" y="924" width="490" height="94" rx="12" fill="#fdf0ea" stroke="#cd9a87" stroke-width="1.5"/>
+<text x="390" y="958" font-size="20" font-weight="700" fill="#a44930">靶向局部快修（仅重跑坏掉的那一包）</text>
+<text x="390" y="988" font-size="15.5" fill="#3f5b69">抓到实锤缺陷时精准定位责任包限次直退快修，不连坐已通过分支。</text>
+<path d="M1030 764 V971 H862" fill="none" stroke="#a44930" stroke-width="2.5" stroke-dasharray="7 5" stroke-linejoin="round" marker-end="url(#repair)"/>
+<path d="M370 971 H169 V762" fill="none" stroke="#a44930" stroke-width="2.5" stroke-dasharray="7 5" stroke-linejoin="round" marker-end="url(#repair)"/>
+<text x="900" y="957" font-size="15" font-weight="700" fill="#a44930">发现实锤缺陷</text>
+<text x="182" y="957" font-size="15" font-weight="700" fill="#a44930">仅重派受损工作包</text>
+
+<text x="62" y="1078" font-size="17" fill="#3f5b69">注：若某并行分支中途命中 L2 高风险门禁，仅冻结该分支弹 1 题快选卡；其余分支照常完成合流准备。</text>
 </g>
 </svg>

@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1240" width="1280" height="1240" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
+<title id="title">AGY SDK 四核 SuperAgent 功能与架构设计</title>
+<desc id="desc">基于 Google Antigravity (AGY) SDK 与 DeepSeek SuperAgent 自治思想构建四个正交精锐 Agent：外层自治评估与拆包 Super-Router、内层横向并行独占域执行 Capability Worker、同步并跑影子取证 Shadow Verifier、以及完全旁路异步的 Steward 管家；底层由确定性 SQLite 账本与 L0/L1/L2 三级伞形授权死守安全红线。</desc>
+<defs>
+  <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L10 5L0 10Z" fill="#486674"/></marker>
+  <marker id="arrow-green" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L10 5L0 10Z" fill="#176457"/></marker>
+  <marker id="arrow-purple" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L10 5L0 10Z" fill="#645281"/></marker>
+</defs>
+<g font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+  <rect x="0" y="0" width="1280" height="1240" fill="#f3f6f7"/>
+  <text x="48" y="76" font-size="46" font-weight="700" fill="#17313e">AGY SDK 四核 SuperAgent 功能设计</text>
+  <text x="50" y="118" font-size="21.5" fill="#3d5a68">融合 DeepSeek SuperAgent 自治拆包与 AGY SDK 原生策略/钩子，把串行深度从 7～9 轮压缩至 2 步。</text>
+  <rect x="1008" y="34" width="234" height="42" rx="21" fill="#e6eef8" stroke="#9cb7d7" stroke-width="1.5"/>
+  <text x="1125" y="61" font-size="16.5" font-weight="700" fill="#28578a" text-anchor="middle">AGY SDK + Codex 双引擎</text>
+
+  <!-- Card 1: Super-Router -->
+  <rect x="38" y="148" width="588" height="390" rx="18" fill="#ffffff" stroke="#9cb7d7" stroke-width="1.6"/>
+  <rect x="39" y="149" width="586" height="62" rx="17" fill="#e6eef8"/>
+  <rect x="39" y="186" width="586" height="25" fill="#e6eef8"/>
+  <text x="62" y="188" font-size="21" font-weight="700" fill="#28578a">1. 自治路由（Super-Router）</text>
+  <rect x="462" y="164" width="144" height="30" rx="15" fill="#ffffff" stroke="#9cb7d7" stroke-width="1.2"/>
+  <text x="534" y="184" font-size="14" font-weight="700" fill="#28578a" text-anchor="middle">外层入口 · 限时 20s</text>
+  <text x="64" y="246" font-size="19.5" font-weight="700" fill="#17313e">核心职责（砍掉 70% 人工追问与手调配置）</text>
+  <text x="64" y="280" font-size="17.5" fill="#3d5a68">· 静默侦察：只读扫描仓库、AGENTS.md、参考目录与历史单</text>
+  <text x="64" y="310" font-size="17.5" fill="#3d5a68">· 五步确认漏斗：可逆性分三桶，单轮上限 ≤ 4 个承重墙问题</text>
+  <text x="64" y="340" font-size="17.5" fill="#3d5a68">· 按需触发 20 秒正反并发决策断面对比，共识自动融合直走</text>
+  <text x="64" y="370" font-size="17.5" fill="#3d5a68">· 横向拆包 DAG：校验无环且写入路径严格不重叠，读统计选模</text>
+  <rect x="64" y="398" width="536" height="114" rx="12" fill="#f2f7fc" stroke="#c3d6eb" stroke-width="1.2"/>
+  <text x="82" y="427" font-size="16.5" font-weight="700" fill="#28578a">AGY SDK 原生能力映射</text>
+  <text x="82" y="455" font-size="15.5" fill="#3d5a68">LocalAgentConfig(agent_behavior=INTERACTIVE, response_schema=...)</text>
+  <text x="82" y="481" font-size="15.5" fill="#3d5a68">SubagentConfig + max_subagent_depth=2 + @hooks.on_interaction</text>
+  <text x="82" y="503" font-size="14.5" fill="#527080">预算熔断：BudgetConfig(max_model_calls=4, max_output_tokens=4000)</text>
+
+  <!-- Card 2: Capability Worker -->
+  <rect x="654" y="148" width="588" height="390" rx="18" fill="#ffffff" stroke="#9cbeae" stroke-width="1.6"/>
+  <rect x="655" y="149" width="586" height="62" rx="17" fill="#e5f1eb"/>
+  <rect x="655" y="186" width="586" height="25" fill="#e5f1eb"/>
+  <text x="678" y="188" font-size="21" font-weight="700" fill="#176457">2. 独占域执行（Capability Worker）</text>
+  <rect x="1078" y="164" width="144" height="30" rx="15" fill="#ffffff" stroke="#9cbeae" stroke-width="1.2"/>
+  <text x="1150" y="184" font-size="14" font-weight="700" fill="#176457" text-anchor="middle">1..N 路横向真并行</text>
+  <text x="680" y="246" font-size="19.5" font-weight="700" fill="#17313e">核心职责（只写一遍成品，彻底废除初稿+重写）</text>
+  <text x="680" y="280" font-size="17.5" fill="#3d5a68">· 每个无冲突工作包独占独立 git worktree 与写入目录前缀</text>
+  <text x="680" y="310" font-size="17.5" fill="#3d5a68">· 后端、前端、飞书、文档四路横向真并行，大任务比单跑更快</text>
+  <text x="680" y="340" font-size="17.5" fill="#3d5a68">· 一次落盘即在 OS 级隔离沙箱内完成受控自测并提交证据</text>
+  <text x="680" y="370" font-size="17.5" fill="#3d5a68">· 撞到意外 L2 门禁时仅暂停当前分支，其余兄弟分支照常跑</text>
+  <rect x="680" y="398" width="536" height="114" rx="12" fill="#eff7f3" stroke="#bdd9cc" stroke-width="1.2"/>
+  <text x="698" y="427" font-size="16.5" font-weight="700" fill="#176457">AGY SDK 原生能力映射</text>
+  <text x="698" y="455" font-size="15.5" fill="#3d5a68">policy.deny_all() + policy.workspace_only([worktree]) + L2 ask_user</text>
+  <text x="698" y="481" font-size="15.5" fill="#3d5a68">RunCommandConfig(enable_sandbox=True, timeout_seconds=90)</text>
+  <text x="698" y="503" font-size="14.5" fill="#446d60">进度直推：@hooks.post_tool_call 实时驱动 SSE 进度流</text>
+
+  <!-- Card 3: Shadow Verifier -->
+  <rect x="38" y="564" width="588" height="390" rx="18" fill="#ffffff" stroke="#c0aed3" stroke-width="1.6"/>
+  <rect x="39" y="565" width="586" height="62" rx="17" fill="#f0ebf6"/>
+  <rect x="39" y="602" width="586" height="25" fill="#f0ebf6"/>
+  <text x="62" y="604" font-size="21" font-weight="700" fill="#645281">3. 影子取证验收（Shadow Verifier）</text>
+  <rect x="462" y="580" width="144" height="30" rx="15" fill="#ffffff" stroke="#c0aed3" stroke-width="1.2"/>
+  <text x="534" y="600" font-size="14" font-weight="700" fill="#645281" text-anchor="middle">同步并跑 · 0 排队</text>
+  <text x="64" y="662" font-size="19.5" font-weight="700" fill="#17313e">核心职责（把质检藏进执行耗时，拦下半成品）</text>
+  <text x="64" y="696" font-size="17.5" fill="#3d5a68">· 与执行者同一秒并行启动，提前备好边界单测与检查清单</text>
+  <text x="64" y="726" font-size="17.5" fill="#3d5a68">· 成品一落盘 0 等待开验：跑脚本、核对 v1/v2 Diff 与假设账本</text>
+  <text x="64" y="756" font-size="17.5" fill="#3d5a68">· 针对 UI / SVG / 长文做渲染与结构验真，避免肉眼挑低级错</text>
+  <text x="64" y="786" font-size="17.5" fill="#3d5a68">· 抓到实锤缺陷精准定位责任工作包，触发限次局部靶向快修</text>
+  <rect x="64" y="814" width="536" height="114" rx="12" fill="#f7f3fb" stroke="#d5c6e6" stroke-width="1.2"/>
+  <text x="82" y="843" font-size="16.5" font-weight="700" fill="#645281">AGY SDK 原生能力映射</text>
+  <text x="82" y="871" font-size="15.5" fill="#3d5a68">严格只读：policy.deny(create_file / edit_file) + 受控只读验证</text>
+  <text x="82" y="897" font-size="15.5" fill="#3d5a68">@hooks.stop 强制校验验收证据摘要完整后才允许结案</text>
+  <text x="82" y="919" font-size="14.5" fill="#68587d">结构化回执：response_schema=ShadowVerifyModel</text>
+
+  <!-- Card 4: Steward -->
+  <rect x="654" y="564" width="588" height="390" rx="18" fill="#ffffff" stroke="#cfb18b" stroke-width="1.6"/>
+  <rect x="655" y="565" width="586" height="62" rx="17" fill="#faf2e5"/>
+  <rect x="655" y="602" width="586" height="25" fill="#faf2e5"/>
+  <text x="678" y="604" font-size="21" font-weight="700" fill="#775221">4. 异步自愈与复盘（Steward）</text>
+  <rect x="1078" y="580" width="144" height="30" rx="15" fill="#ffffff" stroke="#cfb18b" stroke-width="1.2"/>
+  <text x="1150" y="600" font-size="14" font-weight="700" fill="#775221" text-anchor="middle">旁路异步 · 0s 阻塞</text>
+  <text x="680" y="662" font-size="19.5" font-weight="700" fill="#17313e">核心职责（主链路 0 耗时拖累，越用越省心）</text>
+  <text x="680" y="696" font-size="17.5" fill="#3d5a68">· 运行中巡检：监听工具连续报错、卡死死循环与限流自动退避</text>
+  <text x="680" y="726" font-size="17.5" fill="#3d5a68">· PR 审计分流：推送 GitHub 后拆分明确 Bug 快修 vs 取舍拍板</text>
+  <text x="680" y="756" font-size="17.5" fill="#3d5a68">· 退回批注沉淀：同类要求出现 ≥ 2 次提炼候选默认规则等你采纳</text>
+  <text x="680" y="786" font-size="17.5" fill="#3d5a68">· 30 天路由优化：对比模型一次通过率与耗时，淘汰慢/高返修组合</text>
+  <rect x="680" y="814" width="536" height="114" rx="12" fill="#fcf8f0" stroke="#e4cfa9" stroke-width="1.2"/>
+  <text x="698" y="843" font-size="16.5" font-weight="700" fill="#775221">AGY SDK 原生能力映射</text>
+  <text x="698" y="871" font-size="15.5" fill="#3d5a68">@hooks.on_tool_error + StewardAnalyzer 后台异步复盘管道</text>
+  <text x="698" y="897" font-size="15.5" fill="#3d5a68">严格只读分析：候选规则必须经本人在「Agent 小队」点采纳才生效</text>
+  <text x="698" y="919" font-size="14.5" fill="#7e6137">对外接口：/api/outer/agy-status 与 /api/outer/steward-insights</text>
+
+  <!-- Bottom Guardrail Strip: Deterministic Kernel + Umbrella Mandate -->
+  <rect x="38" y="982" width="1204" height="222" rx="18" fill="#ffffff" stroke="#b9cdd6" stroke-width="1.6"/>
+  <rect x="39" y="983" width="1202" height="54" rx="17" fill="#e9f0f2"/>
+  <rect x="39" y="1014" width="1202" height="23" fill="#e9f0f2"/>
+  <text x="64" y="1019" font-size="24" font-weight="700" fill="#2b5062">确定性内核与三级伞形授权红线（绝不交给 Agent 自行放行）</text>
+  <text x="1216" y="1018" font-size="16.5" fill="#3d5a68" text-anchor="end">SQLite 唯一事实来源 · SHA-256 验真 · 隐私与凭据拦截</text>
+
+  <rect x="64" y="1056" width="368" height="122" rx="12" fill="#eef7f3" stroke="#9cbeae" stroke-width="1.3"/>
+  <text x="82" y="1087" font-size="20" font-weight="700" fill="#176457">L0 · 全自动免打扰</text>
+  <text x="82" y="1116" font-size="16" fill="#3d5a68">只读侦察、独占 worktree 编码、OS 沙箱</text>
+  <text x="82" y="1142" font-size="16" fill="#3d5a68">自测、单步快修与共识合并，全程 0 弹窗。</text>
+
+  <rect x="456" y="1056" width="368" height="122" rx="12" fill="#f7f4ec" stroke="#d5be96" stroke-width="1.3"/>
+  <text x="474" y="1087" font-size="20" font-weight="700" fill="#775221">L1 · 乐观默认 + 假设账本</text>
+  <text x="474" y="1116" font-size="16" fill="#3d5a68">中低风险细节按最佳实践先行推进并记账，</text>
+  <text x="474" y="1142" font-size="16" fill="#3d5a68">交付时在 Diff 旁置顶高亮，随时勾选退回。</text>
+
+  <rect x="848" y="1056" width="368" height="122" rx="12" fill="#fdf1ec" stroke="#d5a392" stroke-width="1.3"/>
+  <text x="866" y="1087" font-size="20" font-weight="700" fill="#9c4228">L2 · 强制人工门禁</text>
+  <text x="866" y="1116" font-size="16" fill="#3d5a68">破坏性命令、越权目录、新增外发接收方、</text>
+  <text x="866" y="1142" font-size="16" fill="#3d5a68">超预算与合并 main，严格冻结分支等你拍板。</text>
+</g>
+</svg>
