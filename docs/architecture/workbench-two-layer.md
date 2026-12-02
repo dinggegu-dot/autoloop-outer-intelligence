@@ -6,7 +6,7 @@
 
 这份说明对应 2026-11-25 上线的工作台与 Codex。图中是带审稿的完整路径。短任务和明确选择沿用现稿的单子会按条件走更短的路径。 [发布源码][release]
 
-[![外层接单、内层协作、外层验收三段流程图](../assets/workbench-two-layer.svg)](../assets/workbench-two-layer.svg)
+![外层接单、内层协作、外层验收三段流程图（2026-11-25 历史版）](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/903fb0c19badc8479127be882b4ff8603b53afd4/docs/assets/workbench-two-layer.svg?raw=true)
 
 - [A · 接单与批准](#a-接单与批准)
 - [B · 做好当前派工](#b-做好当前派工)

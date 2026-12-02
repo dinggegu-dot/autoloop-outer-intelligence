@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 612" width="1280" height="612" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
 <title id="title">Router 层怎么安排工单</title>
-<desc id="desc">在统一单壳层工作台提交多张工单，自动同步本机默认小队（支持 Codex 与 Google Antigravity）。Router 将工单 A 和 B 分给各自小队，B 的后续补充与决定沿订阅直达 B 单，等待期间让出执行名额给其他已批准工单。</desc>
+<desc id="desc">在统一单壳层工作台通过快捷模板、同配置复建与本机只读参考提交多张工单，Router 绑定默认小队并推送 SSE 实时进度。桌面与飞书双端支持结构化澄清点选，回复沿订阅直达对应原单，等待拍板时自动让出执行名额给其他已批准工单。</desc>
 <defs>
 <marker id="slate" markerWidth="11" markerHeight="11" refX="10" refY="5.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L11 5.5L0 11Z" fill="#4a6573"/></marker>
 <marker id="green" markerWidth="11" markerHeight="11" refX="10" refY="5.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L11 5.5L0 11Z" fill="#0f6a58"/></marker>
@@ -8,13 +8,13 @@
 <g font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
 <rect x="0" y="0" width="1280" height="612" fill="#f5f7f8"/>
 <text x="43" y="75" font-size="49" font-weight="700" fill="#17323f">Router 层怎么安排工单</text>
-<text x="45" y="115" font-size="22" font-weight="400" fill="#3f5b69">每张工单绑定自己的小队与授权，跨浏览器同步默认配置，补充和决定自动回到原单。</text>
+<text x="45" y="115" font-size="22" font-weight="400" fill="#3f5b69">模板与本机只读参考建单，SSE 实时推送进度，双端结构化澄清与回复自动直达原单。</text>
 
 <rect x="36" y="148" width="1208" height="430" rx="18" fill="#fdfefe" stroke="#cfdee2" stroke-width="1.5"/>
 <rect x="37" y="149" width="1206" height="59" rx="17" fill="#e7eff4"/>
 <rect x="37" y="180" width="1206" height="28" fill="#e7eff4"/>
-<text x="61" y="187" font-size="27" font-weight="700" fill="#244b60">外层 · Router 接单、订阅与名额调度</text>
-<text x="1217" y="186" font-size="18" font-weight="400" fill="#3f5b69" text-anchor="end">按本单确认的接收方（Codex / Google Antigravity）发送</text>
+<text x="61" y="187" font-size="27" font-weight="700" fill="#244b60">外层 · Router 接单、SSE 进度与名额调度</text>
+<text x="1217" y="186" font-size="18" font-weight="400" fill="#3f5b69" text-anchor="end">单壳工作台 + 飞书双端协同 · 接收方与只读参考均按单授权</text>
 
 <path d="M326 314H390" fill="none" stroke="#4a6573" stroke-width="2.5" stroke-linecap="round" marker-end="url(#slate)"/>
 <path d="M724 314H826" fill="none" stroke="#4a6573" stroke-width="2.5" stroke-linecap="round"/>
@@ -26,36 +26,36 @@
 
 <g>
   <rect x="62" y="274" width="264" height="80" rx="12" fill="#f2f6f8" stroke="#abc0cd" stroke-width="1.5"/>
-  <text x="77" y="305" font-size="24" font-weight="700" fill="#17323f">你提出新需求</text>
-  <text x="77" y="332" font-size="16.5" fill="#3f5b69">桌面单壳工作台新建团队工单</text>
+  <text x="77" y="305" font-size="23" font-weight="700" fill="#17323f">模板建单与只读参考</text>
+  <text x="77" y="332" font-size="15.5" fill="#3f5b69">快捷模板或复建，选本机文件</text>
 </g>
 <g>
   <rect x="390" y="274" width="334" height="80" rx="12" fill="#e7effb" stroke="#789ccc" stroke-width="1.5"/>
-  <text x="405" y="305" font-size="24" font-weight="700" fill="#275b96">Router 接单、分派</text>
-  <text x="405" y="332" font-size="16.5" fill="#3f5b69">绑定本机同步小队与发送许可</text>
+  <text x="405" y="305" font-size="23" font-weight="700" fill="#275b96">Router 接单与 SSE 推送</text>
+  <text x="405" y="332" font-size="16" fill="#3f5b69">绑定默认小队、外发许可并推实时进度</text>
 </g>
 <g>
   <rect x="914" y="220" width="302" height="80" rx="12" fill="#e8f3ee" stroke="#80b19f" stroke-width="1.5"/>
-  <text x="929" y="251" font-size="24" font-weight="700" fill="#0f6a58">工单 A · 亲子导览手册</text>
-  <text x="929" y="278" font-size="16.5" fill="#3f5b69">A 单独立小队 · 等你选方案</text>
+  <text x="929" y="251" font-size="23" font-weight="700" fill="#0f6a58">工单 A · 亲子导览手册</text>
+  <text x="929" y="278" font-size="16" fill="#3f5b69">A 单独立小队 · 发点选卡等你拍板</text>
 </g>
 <g>
   <rect x="914" y="320" width="302" height="80" rx="12" fill="#e8f3ee" stroke="#80b19f" stroke-width="1.5"/>
-  <text x="929" y="351" font-size="24" font-weight="700" fill="#0f6a58">工单 B · 发布会核对单</text>
-  <text x="929" y="378" font-size="16.5" fill="#3f5b69">B 单独立小队 · 继续推进中</text>
+  <text x="929" y="351" font-size="23" font-weight="700" fill="#0f6a58">工单 B · 发布会核对单</text>
+  <text x="929" y="378" font-size="16" fill="#3f5b69">B 单独立小队 · SSE 实时推进中</text>
 </g>
 <g>
   <rect x="62" y="392" width="264" height="80" rx="12" fill="#f2f6f8" stroke="#abc0cd" stroke-width="1.5"/>
-  <text x="77" y="423" font-size="24" font-weight="700" fill="#17323f">B 单的后续消息</text>
-  <text x="77" y="450" font-size="16.5" fill="#3f5b69">同页原单或飞书补充与拍板</text>
+  <text x="77" y="423" font-size="23" font-weight="700" fill="#17323f">双端澄清与补充</text>
+  <text x="77" y="450" font-size="16" fill="#3f5b69">桌面或飞书点选答复、补充参考</text>
 </g>
 <g>
   <rect x="390" y="392" width="334" height="80" rx="12" fill="#e8f3ee" stroke="#80b19f" stroke-width="1.5"/>
-  <text x="405" y="423" font-size="24" font-weight="700" fill="#0f6a58">按工单订阅直达</text>
-  <text x="405" y="450" font-size="16.5" fill="#3f5b69">精准送回 B 单团队，接着原进度做</text>
+  <text x="405" y="423" font-size="23" font-weight="700" fill="#0f6a58">按工单订阅直达原单</text>
+  <text x="405" y="450" font-size="16" fill="#3f5b69">精准送回 B 单小队，接着原进度续跑</text>
 </g>
 
-<text x="62" y="516" font-size="18.5" fill="#3f5b69">· 首页点开团队工单即在单壳层内展开原单与工单簿（普通工单保留各自原单视图），默认小队跨浏览器同步。</text>
-<text x="62" y="546" font-size="18.5" fill="#3f5b69">· A 单等你决定时会自动让出执行名额，已获批的 B 单有空位就能继续，互不串单、互不阻塞。</text>
+<text x="62" y="516" font-size="18" fill="#3f5b69">· 团队工单已接入 SSE 实时进度流，原单直接展示当前角色、阶段耗时与最新检查，不再 5 秒盲等。</text>
+<text x="62" y="546" font-size="18" fill="#3f5b69">· A 单发结构化点选卡等你拍板时自动让出执行名额，已获批的 B 单有空位即可续跑，互不串单。</text>
 </g>
 </svg>
