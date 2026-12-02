@@ -14,6 +14,7 @@ from .cli_backend import (
     choose_model_for_role,
     find_agy_executable,
     list_cli_models,
+    verify_live_seatbelt_probe,
 )
 from .schemas import (
     BatchedDecisionBoard,
@@ -53,6 +54,7 @@ __all__ = [
     'list_cli_models',
     'resolve_antigravity_backend',
     'sdk_runtime_status',
+    'verify_live_seatbelt_probe',
 ]
 
 AGENT_CATALOG: list[dict[str, Any]] = [
@@ -152,7 +154,7 @@ def sdk_runtime_status() -> dict[str, Any]:
         except Exception:
             sdk_version = 'installed'
     if cli_detected:
-        setup_hint = '已找到 Antigravity CLI 程序。账号和出站隔离待验证，当前工作台在本机整理决策板。'
+        setup_hint = '已找到符合当前签名要求的 Antigravity CLI。真实调用仍关闭，工作台在本机整理决策板。'
     elif installed:
         setup_hint = '已检测到 SDK。当前工作台在本机整理决策板。'
     else:

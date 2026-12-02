@@ -26,9 +26,29 @@ KINGDOM_KEYS = ('cap','cascade','sand','lake','wooded','metro','snow','seaside',
 ART_NAMES = {'world.png','ship.png','mario.png','power-moon.png','red-cappy.png'}
 ART_NAMES.update(k+'-person.png' for k in KINGDOM_KEYS)
 ART_NAMES.update(k+'-scene.'+('png' if k in ('metro','snow','luncheon') else 'jpg') for k in KINGDOM_KEYS)
+LOOPBACK_HOST = '127.0.0.1'
+AGY_PILOT_ROUTE = '/api/outer/agy-pilot-run'
 OUTER_STREAM_SLOTS = threading.BoundedSemaphore(8)
 MAX_OUTER_SNAPSHOT_BYTES = 16 * 1024 * 1024
 OUTER_ELAPSED_FIELDS = re.compile(rb'("(?:role|total)_elapsed_seconds":)[0-9]+')
+
+
+def agy_pilot_directories(runtime, hub_home):
+    if runtime is None or hub_home is None:
+        raise ValueError('隔离试单需要工作台和中台目录')
+    runtime, hub_home = runtime.resolve(), hub_home.resolve()
+    temp_root = Path('/private/tmp')
+    if (temp_root not in runtime.parents or temp_root not in hub_home.parents
+            or runtime == hub_home or runtime in hub_home.parents or hub_home in runtime.parents):
+        raise ValueError('隔离试单需要 /private/tmp 下互相独立的工作台和中台目录')
+    return runtime, hub_home
+
+
+def unique_json_object(pairs):
+    payload = dict(pairs)
+    if len(payload) != len(pairs):
+        raise ValueError('JSON 参数重复')
+    return payload
 
 
 def outer_query_value(query, field):
@@ -62,6 +82,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         target = urlsplit(self.path)
         path = target.path
+        agy_pilot = path == AGY_PILOT_ROUTE
         dsh = path.startswith('/api/outer-dsh/')
         if dsh:
             token = getattr(self.server, 'dsh_bridge_token', '')
@@ -73,6 +94,13 @@ class Handler(BaseHTTPRequestHandler):
               or self.headers.get('Origin') != 'http://' + self.headers['Host']
               or not hmac.compare_digest(self.headers.get('X-Odyssey-CSRF', '').encode(), self.server.csrf.encode())):
             return self.json_response({'error':'请从本机工作台重新打开后操作'}, 403)
+        if agy_pilot:
+            if self.client_address[0] != LOOPBACK_HOST or self.server.server_address[0] != LOOPBACK_HOST:
+                return self.json_response({'error':'Antigravity 隔离试单仅接受本机回环请求'}, 403)
+            wb = self.server.workbench
+            if (not wb.outer_enabled or not getattr(wb, 'agy_live_pilot', False)
+                    or self.server.server_port == 8765):
+                return self.json_response({'error':'当前实例未启用 Antigravity 隔离试单'}, 404)
         from superagent.outer_intake import operator_kind
         operator_secret = getattr(self.server,'trial_operator_token','')
         provided = self.headers.get('X-Odyssey-Trial-Operator', '')
@@ -80,12 +108,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.json_response({'error':'试验操作身份无法确认'},403)
         context = operator_kind.set('acceptance_test' if provided else 'owner')
         try:
+            if agy_pilot and self.path != AGY_PILOT_ROUTE:
+                raise Problem('Antigravity 隔离试单不接受附加路径参数')
             if target.query and path in ('/api/outer/decision_board', '/api/outer/decision_board_submit'):
                 raise Problem('确认决策板不接受查询参数')
             size = int(self.headers.get('Content-Length', 0))
             if not 0 < size <= 48000 or self.headers.get_content_type() != 'application/json':
                 raise Problem('请求格式无效')
-            body = json.loads(self.rfile.read(size))
+            raw_body = self.rfile.read(size)
+            body = json.loads(raw_body, object_pairs_hook=unique_json_object if agy_pilot else None)
             if not isinstance(body, dict):
                 raise Problem('请求格式无效')
             if dsh:
@@ -176,6 +207,9 @@ class Handler(BaseHTTPRequestHandler):
                     scope = (self.server.session_token, operator_kind.get(), body['board_session'])
                     result = self.server._decision_boards.handle(workbench, scope, cmd, body)
                     return self.json_response(result)
+                if agy_pilot:
+                    from outer_decision_http import run_agy_live_pilot
+                    return self.json_response(run_agy_live_pilot(workbench, body, server_port=self.server.server_port))
                 if cmd not in ('submit','authorize_model_input','select','get','calls','call','event','approve','pause','resume','stop','accept_artifact','return_artifact','answer_preference','extend_team_budget','lock_blind_ballot'):
                     raise Problem('接口不存在',404)
                 if not workbench.outer_enabled:
@@ -591,6 +625,7 @@ if __name__ == '__main__':
     parser.add_argument('--outer-intelligence',action='store_true',help='在隔离目标试点启用版本化智能接单')
     parser.add_argument('--outer-goal-team',action='store_true',help='只在合成隔离目录启用全 GPT 工单')
     parser.add_argument('--outer-workbench-entry',action='store_true',help='允许从普通建单表单选择目标试点')
+    parser.add_argument('--agy-live-pilot',action='store_true',help='在非 8765 隔离实例启用 Antigravity 试单接口校验，真实 CLI 仍关闭')
     parser.add_argument('--odyssey-assets',type=Path,default=(ROOT/'assets/odyssey' if (ROOT/'assets/odyssey').is_dir() else None),help='本机原版画册目录，仅开放已知地图素材')
     parser.add_argument('--afr-root',type=Path,help='AFR v1 CLI 所在仓库绝对路径')
     parser.add_argument('--afr-python',type=Path,help='本机运行 AFR CLI 的 Python 3.11+')
@@ -599,6 +634,13 @@ if __name__ == '__main__':
     parser.add_argument('--outer-model-timeout', type=int, metavar='SECONDS',
                         help='试点接单和验收设计单次模型时限，1 至 120 秒')
     args = parser.parse_args()
+    if args.agy_live_pilot:
+        if not args.outer_intelligence or not args.goal_pilot or args.port == 8765 or args.snapshot or args.afr_query_only:
+            parser.error('Antigravity 隔离试单需要启用非 8765 的独立智能接单目标试点')
+        try:
+            args.runtime, args.hub_home = agy_pilot_directories(args.runtime, args.hub_home)
+        except (OSError, RuntimeError, ValueError):
+            parser.error('Antigravity 隔离试单需要 /private/tmp 下互相独立的工作台和中台目录')
     afr_settings = (args.afr_root,args.afr_python,args.afr_vault)
     afr_panel = None
     if any(afr_settings):
@@ -648,7 +690,7 @@ if __name__ == '__main__':
         (ROOT / 'snapshot.json').write_text(json.dumps(snapshot(), ensure_ascii=False, indent=2))
         print('已生成脱敏展示快照')
     else:
-        server = ThreadingHTTPServer(('127.0.0.1', args.port), Handler)
+        server = ThreadingHTTPServer((LOOPBACK_HOST, args.port), Handler)
         if args.goal_pilot and (not args.runtime or not args.hub_home):
             parser.error('目标试点须显式指定工作台目录和中台目录')
         goal_contract = None
@@ -668,6 +710,7 @@ if __name__ == '__main__':
                                     outer_enabled=args.outer_intelligence, outer_model=outer_model,
                                     outer_workbench_entry=args.outer_workbench_entry)
         server.workbench.outer_goal_team = args.outer_goal_team
+        server.workbench.agy_live_pilot = args.agy_live_pilot
         server.dsh_bridge_token = dsh_token
         server.trial_operator_token = trial_token
         server.odyssey_assets = args.odyssey_assets.resolve() if args.odyssey_assets else None

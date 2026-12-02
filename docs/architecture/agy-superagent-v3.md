@@ -17,7 +17,11 @@
 | Shadow Verifier | 生成结构化只读核验分析 | 宿主独立核对验收证据并决定能否签发 |
 | Steward | 从复盘材料生成候选规则和路由建议 | 候选经本人复核确认后方可生效 |
 
-CLI 适配器要求显式传入 `allow_model_input=True`，当前入口在启动真实 CLI 前停止。用于合成验证的宿主 Seatbelt 配置使用临时主目录，拒绝访问私人主目录、钥匙串和外网。检测到程序只代表安装存在。Google CLI 可尝试使用系统钥匙串中的凭据，终端沙箱开关随平台支持情况而异。真实隔离账号、模型可用性与出站调用仍待验收。宿主必须独立验证才能签发成果。[Google CLI 认证](https://antigravity.google/docs/cli/install/) · [Google 终端沙箱](https://antigravity.google/docs/sandbox?tab=cli)
+CLI 适配器要求本次模型输入许可。真实 `agy` 的启动和模型枚举仍关闭。账号隔离和供应商出站范围需要独立验收。正常启动的 Google CLI 可能使用系统钥匙串。代码签名用于确认程序身份，HTTPS 端口只约束传输目的端口。[Google CLI 认证](https://antigravity.google/docs/cli/install/) · [Google 终端沙箱](https://antigravity.google/docs/sandbox?tab=cli)
+
+- 安装探测要求完整路径受管理员保护，拒绝可写目录、符号链接和扩展 ACL。macOS 签名检查绑定 Apple 信任链、Google 团队和指定的 `agy` 标识。[Apple 代码签名要求](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/)
+- Seatbelt 探针只使用合成目录和文件，以内核权限查询确认默认拒绝。真实钥匙串、私人主目录和现役服务均不参与探针。
+- 隔离试点只受理本机回环、非 8765 的实例，工作台和中台目录须放在 `/private/tmp` 下。试点接口检查本人会话、CSRF、当前工单和两项显式确认。真实适配器在账号和出站边界获证前拒绝执行。工作包的路径声明只用于核对写域，宿主独立取证后才可签发。
 
 ## 本机验证
 

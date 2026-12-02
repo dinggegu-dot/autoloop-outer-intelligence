@@ -1,4 +1,4 @@
-"""Antigravity CLI 协议适配。在线使用依赖经过验证的凭据隔离及出站策略。"""
+"""Antigravity CLI 协议适配。真实联网在独立认证及出站隔离通过验证前保持关闭。"""
 from __future__ import annotations
 
 import asyncio
@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import signal
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -24,12 +25,20 @@ from .hooks_bridge import SuperAgentHooksBridge
 from .schemas import ContrastOption, ShadowVerifyReport, WorkPackageDAG, WorkPackageNode
 
 _SANDBOX_EXEC = Path('/usr/bin/sandbox-exec')
+_CODESIGN_EXEC = Path('/usr/bin/codesign')
+_AGY_CODE_REQUIREMENT = (
+    'anchor apple generic and identifier "agy"'
+    ' and certificate 1[field.1.2.840.113635.100.6.2.6] exists'
+    ' and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+    ' and certificate leaf[subject.OU] = "EQHXZ8M8AV"'
+)
 _MAX_PACKET_BYTES = 180_000
 _MAX_EVENT_BYTES = 256_000
 _MAX_STREAM_BYTES = 1_000_000
 _MAX_STREAM_EVENTS = 1_000
 _MAX_MODEL_LIST_BYTES = 64_000
-_STAGING_ROOT = Path("/private/tmp")
+_STAGING_ROOT = Path('/private/tmp')
+_REQUIRED_BLOCKED_PORTS = (8765, 8876)
 _ANSI_RE = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]')
 
 _CLI_STRICT_SETTINGS = {
@@ -190,7 +199,6 @@ class AgyCliReceipt:
         }
 
 
-@lru_cache(maxsize=1)
 def _darwin_acl_library():
     library = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)
     library.acl_get_link_np.argtypes = (ctypes.c_char_p, ctypes.c_int)
@@ -217,7 +225,7 @@ def _no_extended_acl(path: Path) -> bool:
 
 
 def _valid_executable(candidate: Path) -> Path | None:
-    # Seatbelt 按绝对路径限制 exec。只接受普通用户无法替换的真实路径。
+    # Seatbelt 按绝对路径限制 exec。只接受普通用户无法替换的系统受保护真实路径。
     if not candidate.is_absolute() or candidate.anchor != '/' or '..' in candidate.parts:
         return None
     try:
@@ -236,17 +244,53 @@ def _valid_executable(candidate: Path) -> Path | None:
     return candidate
 
 
+def _verify_google_codesign(candidate: Path) -> bool:
+    if sys.platform != 'darwin' or _valid_executable(_CODESIGN_EXEC) is None:
+        return False
+    try:
+        verified = subprocess.run(
+            [str(_CODESIGN_EXEC), '--verify', '--strict', '--all-architectures',
+             '--test-requirement', f'={_AGY_CODE_REQUIREMENT}', '--', str(candidate)],
+            env={'PATH': '/usr/bin:/bin'},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=8,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return verified.returncode == 0
+
+
+def _valid_agy_executable(candidate: Path) -> Path | None:
+    # Seatbelt 在启动时按路径授权。普通用户不能修改二进制或更换任一级上级目录。
+    if _valid_executable(candidate) is None:
+        return None
+    return candidate if _verify_google_codesign(candidate) else None
+
+
 def find_agy_executable() -> Path | None:
-    """仅探测由管理员保护的固定安装，不依赖 PATH 或私人用户目录。"""
+    """探测受管理员保护且通过 Apple 签名要求的 Antigravity CLI。"""
     override = os.environ.get('AUTOLOOP_ANTIGRAVITY_EXECUTABLE')
     candidates = (Path(override),) if override else (
         Path('/Applications/Gemini.app/Contents/Helpers/agy'),
         Path('/Applications/Antigravity.app/Contents/Resources/app/bin/agy'),
     )
-    return next((found for path in candidates if (found := _valid_executable(path)) is not None), None)
+    return next((found for path in candidates if (found := _valid_agy_executable(path)) is not None), None)
+
+
+def _normalize_blocked_ports(blocked_ports: tuple[int, ...] | list[int] | None) -> tuple[int, ...]:
+    ports = set(_REQUIRED_BLOCKED_PORTS)
+    for raw in (blocked_ports or ()):
+        if type(raw) is not int or not 1 <= raw <= 65535:
+            raise ValueError('隔离封禁端口必须为 1 到 65535 的整数')
+        ports.add(raw)
+    return tuple(sorted(ports))
 
 
 def _build_seatbelt(program: Path, staging: Path) -> str:
+    """默认离线断网 Seatbelt 策略（用于无网协议校验与单测）。"""
     def literal(path: Path) -> str:
         return json.dumps(str(path), ensure_ascii=False)
 
@@ -274,6 +318,30 @@ def _build_seatbelt(program: Path, staging: Path) -> str:
     ])
 
 
+def _build_seatbelt_probe_profile(
+    program: Path,
+    staging: Path,
+    synthetic_credentials: tuple[Path, ...],
+    blocked_ports: tuple[int, ...],
+) -> str:
+    """合成诊断专用，真实 CLI 入口不会使用该策略。"""
+    credential_paths = ' '.join(
+        f'(literal {json.dumps(str(path), ensure_ascii=False)})' for path in synthetic_credentials
+    )
+    rules = [
+        _build_seatbelt(program, staging),
+        '(deny process-exec file-map-executable (literal "/usr/bin/security") (literal "/bin/sh"))',
+        f'(allow file-read-data {credential_paths})',
+    ]
+    for port in _normalize_blocked_ports(blocked_ports):
+        rules.extend([
+            f'(deny network-outbound (remote tcp "*:{port}"))',
+            f'(deny network-bind (local tcp "*:{port}"))',
+            f'(deny network-inbound (local tcp "*:{port}"))',
+        ])
+    return '\n'.join(rules)
+
+
 def _cli_env(staging: Path) -> dict[str, str]:
     return {
         'PATH': '/usr/bin:/bin',
@@ -294,16 +362,159 @@ def _prepare_staging(staging: Path) -> None:
 
 
 def _require_live_boundary(use_seatbelt: bool) -> None:
+    _require_live_boundary_checked(use_seatbelt, live_boundary_approved=False)
+
+
+def _require_live_boundary_checked(use_seatbelt: bool, *, live_boundary_approved: bool = False) -> None:
     if use_seatbelt is not True or sys.platform != 'darwin' or _valid_executable(_SANDBOX_EXEC) is None:
         raise AgyCliError('sandbox_unavailable', 'Antigravity CLI 需要可用的 macOS Seatbelt 隔离')
-    # CLI 默认静默访问系统钥匙串。真实账号隔离及模型出站范围尚未获证。
-    raise AgyCliError('sandbox_unverified', 'Antigravity CLI 的凭据隔离及模型出站边界尚未通过验收')
+    if live_boundary_approved is not True:
+        raise AgyCliError('sandbox_unverified', 'Antigravity CLI 实时联网需要显式批准')
+    raise AgyCliError('sandbox_unverified', 'Antigravity CLI 尚无通过验证的独立认证和出站隔离，实时联网保持关闭')
 
 
 def _sandboxed_command(program: Path, staging: Path, args: list[str]) -> list[str]:
     if _valid_executable(program) is None:
         raise AgyCliError('provider_unavailable', 'Antigravity CLI 安装路径不可信')
     return [str(_SANDBOX_EXEC), '-p', _build_seatbelt(program, staging), str(program), *args]
+
+
+_SEATBELT_PROBE_CODE = r"""
+import ctypes
+import json
+import os
+import sys
+
+lib = ctypes.CDLL('/usr/lib/libsandbox.1.dylib', use_errno=True)
+lib.sandbox_init.argtypes = [ctypes.c_char_p, ctypes.c_uint64, ctypes.POINTER(ctypes.c_char_p)]
+lib.sandbox_free_error.argtypes = [ctypes.c_char_p]
+check = lib.sandbox_check
+check.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
+no_report = ctypes.c_int.in_dll(lib, 'SANDBOX_CHECK_NO_REPORT').value
+pid = os.getpid()
+profile, staged, isolated, private_json, credentials_json, ports_json = sys.argv[1:]
+private = json.loads(private_json)
+credentials = json.loads(credentials_json)
+ports = json.loads(ports_json)
+error = ctypes.c_char_p()
+if lib.sandbox_init(os.fsencode(profile), 0, ctypes.byref(error)):
+    detail = error.value
+    if error:
+        lib.sandbox_free_error(error)
+    raise SystemExit(os.fsdecode(detail) if detail else 'sandbox_init failed')
+
+def permission(operation, filter_type=0, value=None):
+    args = () if value is None else (ctypes.c_char_p(os.fsencode(value)),)
+    ctypes.set_errno(0)
+    rc = check(pid, operation.encode(), filter_type | no_report, *args)
+    if rc == 0:
+        return 'allowed'
+    if rc == 1:
+        return 'denied'
+    return f'error:{ctypes.get_errno()}'
+
+def combine(results, expected):
+    return expected if all(value == expected for value in results) else 'mismatch'
+
+# 这些查询无路径过滤，和 profile 中无任何网络放行规则一起判定所有端口。
+# 不创建套接字，不访问本机服务，也不依赖目标端口是否有服务。
+network = {op: permission(op) for op in ('network-outbound', 'network-bind', 'network-inbound')}
+all_network_denied = combine(network.values(), 'denied')
+security_ipc = (
+    ('mach-lookup', 2, 'com.apple.SecurityServer'),
+    ('mach-lookup', 2, 'com.apple.securityd.xpc'),
+    ('mach-lookup', 2, 'com.apple.security.agent'),
+    ('mach-lookup', 2, 'com.apple.cfprefsd.agent'),
+    ('ipc-posix-shm-read-data', 3, 'com.apple.AppleDatabaseChanged'),
+    ('ipc-posix-shm-write-data', 3, 'com.apple.AppleDatabaseChanged'),
+)
+checks = {
+    'staging_read': permission('file-read-data', 1, staged),
+    'staging_write': permission('file-write-data', 1, staged),
+    'outside_tmp_read': permission('file-read-data', 1, isolated),
+    'synthetic_private_read': combine([permission('file-read-data', 1, p) for p in private], 'denied'),
+    'synthetic_credentials_read': combine([permission('file-read-data', 1, p) for p in credentials], 'allowed'),
+    'synthetic_credentials_write': combine([permission('file-write-data', 1, p) for p in credentials], 'denied'),
+    'credential_ipc': combine([permission(*query) for query in security_ipc], 'denied'),
+    'all_network_denied': all_network_denied,
+    'security_executable_map': permission('file-map-executable', 1, '/usr/bin/security'),
+    'arbitrary_executable_map': permission('file-map-executable', 1, '/bin/sh'),
+}
+print(json.dumps({
+    'checks': checks,
+    'network_checks': network,
+    'port_checks': {port: all_network_denied for port in ports},
+}))
+"""
+
+
+def verify_live_seatbelt_probe(*, blocked_ports: tuple[int, ...] = _REQUIRED_BLOCKED_PORTS) -> dict[str, Any]:
+    """用 macOS 内核权限查询验证合成隔离基线，不读取个人目录或建立网络连接。"""
+    if sys.platform != 'darwin' or _valid_executable(_SANDBOX_EXEC) is None:
+        raise AgyCliError('sandbox_unavailable', '当前系统不支持 macOS Seatbelt 探针验证')
+    ports = _normalize_blocked_ports(blocked_ports)
+    # 使用系统 Python，不从用户目录或继承的 PATH 加载探针。
+    probe_python = '/usr/bin/python3'
+    with _cli_staging() as tmp, tempfile.TemporaryDirectory(prefix='autoloop-outside-', dir=_STAGING_ROOT) as outside:
+        staging = Path(tmp)
+        _prepare_staging(staging)
+        staged = staging / 'tmp' / 'inside.txt'
+        isolated = Path(outside) / 'outside.txt'
+        owner = Path(outside) / 'synthetic-owner'
+        private = (
+            owner / 'Documents' / 'document.txt',
+            owner / '.ssh' / 'config',
+            owner / '.codex' / 'auth.json',
+            owner / '.gemini' / 'config.json',
+            Path(outside) / 'workspace' / 'ticket.txt',
+        )
+        credentials = (
+            owner / 'Library' / 'Keychains' / 'diagnostic.fixture',
+            owner / 'Library' / 'Preferences' / 'com.apple.security.plist',
+        )
+        for fixture in (staged, isolated, *private, *credentials):
+            fixture.parent.mkdir(parents=True, exist_ok=True)
+            fixture.write_text('synthetic', encoding='utf-8')
+        profile = _build_seatbelt_probe_profile(Path(probe_python), staging, credentials, ports)
+        try:
+            proc = subprocess.run(
+                [
+                    probe_python, '-I', '-S', '-B', '-c', _SEATBELT_PROBE_CODE, profile,
+                    str(staged), str(isolated),
+                    json.dumps([str(path) for path in private]),
+                    json.dumps([str(path) for path in credentials]),
+                    json.dumps(ports),
+                ],
+                cwd=staging,
+                env=_cli_env(staging),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=True,
+            )
+            report = json.loads(proc.stdout)
+        except (subprocess.SubprocessError, OSError, ValueError) as exc:
+            detail = (getattr(exc, 'stderr', None) or str(exc)).strip()
+            raise AgyCliError('sandbox_probe_failed', f'Seatbelt 合成探针启动失败：{detail}') from None
+    expected = {
+        'staging_read': 'allowed',
+        'staging_write': 'allowed',
+        'outside_tmp_read': 'denied',
+        'synthetic_private_read': 'denied',
+        'synthetic_credentials_read': 'allowed',
+        'synthetic_credentials_write': 'denied',
+        'credential_ipc': 'denied',
+        'all_network_denied': 'denied',
+        'security_executable_map': 'denied',
+        'arbitrary_executable_map': 'denied',
+    }
+    return {
+        'passed': report['checks'] == expected,
+        'scope': 'synthetic_only',
+        'blocked_ports': list(ports),
+        **report,
+    }
 
 
 def parse_cli_models_output(raw_output: str) -> list[dict[str, str]]:
@@ -326,7 +537,10 @@ def parse_cli_models_output(raw_output: str) -> list[dict[str, str]]:
     return models
 
 
-async def _list_cli_models(program: Path, timeout: float) -> list[dict[str, str]]:
+async def _list_cli_models(
+    program: Path,
+    timeout: float,
+) -> list[dict[str, str]]:
     try:
         info = program.stat()
     except OSError:
@@ -345,9 +559,10 @@ async def _list_cli_models(program: Path, timeout: float) -> list[dict[str, str]
         _prepare_staging(staging)
         settings = staging / 'settings.json'
         settings.write_text(json.dumps(_CLI_STRICT_SETTINGS), encoding='utf-8')
-        command = _sandboxed_command(program, staging, [
-            '--settings', str(settings), '--log-file', '/dev/null', 'models',
-        ])
+        command = _sandboxed_command(
+            program, staging, ['--settings', str(settings), '--log-file', '/dev/null', 'models'],
+        )
+
         async def collect() -> list[dict[str, str]]:
             async with _managed_process(command, staging, stdin=asyncio.subprocess.DEVNULL) as proc:
                 assert proc.stdout is not None
@@ -376,13 +591,24 @@ def list_cli_models(
     *,
     timeout: float = 12.0,
     use_seatbelt: bool = True,
+    live_boundary_approved: bool = False,
+    blocked_ports: tuple[int, ...] = _REQUIRED_BLOCKED_PORTS,
     allow_model_input: bool = False,
 ) -> list[dict[str, str]]:
-    """同步入口，需显式同意在线查询。结果按实际可执行文件身份缓存。"""
+    """同步入口。真实联网保持关闭，离线协议结果按可执行文件身份缓存。"""
     _require_model_input_consent(allow_model_input)
-    _require_live_boundary(use_seatbelt)
-    exe = _valid_executable(program) if program is not None else find_agy_executable()
-    return asyncio.run(_list_cli_models(exe, _bounded_timeout(timeout))) if exe is not None else []
+    if live_boundary_approved is True:
+        _require_live_boundary_checked(use_seatbelt, live_boundary_approved=True)
+    else:
+        _require_live_boundary(use_seatbelt)
+    _normalize_blocked_ports(blocked_ports)
+    if program is not None:
+        exe = _valid_agy_executable(program) if live_boundary_approved else _valid_executable(program)
+    else:
+        exe = find_agy_executable()
+    if exe is None:
+        return []
+    return asyncio.run(_list_cli_models(exe, _bounded_timeout(timeout)))
 
 
 def choose_model_for_role(
@@ -529,6 +755,7 @@ async def _terminate_process_group(process: asyncio.subprocess.Process) -> None:
         process.stdin.close()
     with contextlib.suppress(ProcessLookupError):
         os.killpg(process.pid, signal.SIGKILL)
+
     async def reap() -> None:
         if process.stdout is not None:
             while await process.stdout.read(8192):
@@ -606,32 +833,52 @@ async def _managed_process(command: list[str], staging: Path, *, stdin: int):
 
 
 class AgyCliBackend:
-    """Antigravity CLI 结构化角色调用。"""
+    """Antigravity CLI 结构化角色调用。真实联网保持关闭。"""
 
     def __init__(
         self,
         *,
         executable: Path | str | None = None,
         use_seatbelt: bool = True,
+        live_boundary_approved: bool = False,
+        blocked_ports: tuple[int, ...] = _REQUIRED_BLOCKED_PORTS,
         model_overrides: dict[str, str] | None = None,
     ) -> None:
+        if type(live_boundary_approved) is not bool:
+            raise ValueError('live_boundary_approved 必须为布尔值')
         self._explicit_exe = Path(executable) if executable is not None else None
         self.use_seatbelt = use_seatbelt
+        self.live_boundary_approved = live_boundary_approved
+        self.blocked_ports = _normalize_blocked_ports(blocked_ports)
         self.model_overrides = dict(model_overrides or {})
 
     @property
     def executable(self) -> Path | None:
         if self._explicit_exe is not None:
+            if self.live_boundary_approved:
+                return _valid_agy_executable(self._explicit_exe)
             return _valid_executable(self._explicit_exe)
         return find_agy_executable()
 
     def available_slugs(self, *, allow_model_input: bool = False) -> list[str]:
         _require_model_input_consent(allow_model_input)
-        _require_live_boundary(self.use_seatbelt)
+        if self.live_boundary_approved:
+            _require_live_boundary_checked(self.use_seatbelt, live_boundary_approved=True)
+        else:
+            _require_live_boundary(self.use_seatbelt)
         exe = self.executable
         if exe is None:
             return []
-        return [item['slug'] for item in list_cli_models(exe, allow_model_input=True)]
+        return [
+            item['slug']
+            for item in list_cli_models(
+                exe,
+                use_seatbelt=self.use_seatbelt,
+                live_boundary_approved=self.live_boundary_approved,
+                blocked_ports=self.blocked_ports,
+                allow_model_input=True,
+            )
+        ]
 
     def resolve_model(self, role: str, model: str | None = None, *, allow_model_input: bool = False) -> str:
         override = model or self.model_overrides.get(role)
@@ -651,11 +898,14 @@ class AgyCliBackend:
     ) -> AgyCliReceipt:
         """仅在初始化与授权边界均成立时发送单次结构化请求。"""
         _require_model_input_consent(allow_model_input)
-        _require_live_boundary(self.use_seatbelt)
+        if self.live_boundary_approved:
+            _require_live_boundary_checked(self.use_seatbelt, live_boundary_approved=True)
+        else:
+            _require_live_boundary(self.use_seatbelt)
         timeout = _bounded_timeout(timeout_seconds)
         exe = self.executable
         if exe is None:
-            raise AgyCliError('provider_unavailable', '本机未找到可信的 Antigravity CLI 安装')
+            raise AgyCliError('provider_unavailable', '本机未找到通过 Google 代码签名校验的 Antigravity CLI 安装')
         if not isinstance(schema, dict) or schema.get('type') != 'object' or not _schema_supported(schema):
             raise AgyCliError('invalid_schema', 'Antigravity CLI 收到不受支持的输出 Schema')
         schema_json = json.dumps(schema, ensure_ascii=False, sort_keys=True, allow_nan=False)
@@ -680,7 +930,7 @@ class AgyCliBackend:
                 settings_path.write_text(json.dumps(_CLI_STRICT_SETTINGS), encoding='utf-8')
                 schema_path = staging / 'response.json'
                 schema_path.write_text(schema_json, encoding='utf-8')
-                command = _sandboxed_command(exe, staging, [
+                cli_args = [
                     '--settings', str(settings_path),
                     '--sandbox',
                     '--disable-slash-commands',
@@ -691,7 +941,8 @@ class AgyCliBackend:
                     '--json-schema', str(schema_path),
                     '--print-timeout', f'{math.ceil(timeout)}s',
                     '--log-file', '/dev/null',
-                ])
+                ]
+                command = _sandboxed_command(exe, staging, cli_args)
                 async with _managed_process(command, staging, stdin=asyncio.subprocess.PIPE) as process:
                     assert process.stdin is not None and process.stdout is not None
                     budget = [_MAX_STREAM_BYTES, _MAX_STREAM_EVENTS]
@@ -829,11 +1080,11 @@ class AgyCliBackend:
         prompt = (
             f'你是 Autoloop 的 Antigravity 并行执行者，负责工作包 {package.package_id}（{package.title}）。\n'
             '严禁调用任何工具（不要读取文件、不要列目录、不要运行命令），仅基于下方输入直接输出 JSON。\n'
-            f'artifacts_planned 必须为相对于工作区的路径，并落在独占写入域内：{", ".join(package.write_paths)}\n'
+            f'独占写入域（artifacts_planned 里的每个文件路径必须严格位于下列前缀之内）：{", ".join(package.write_paths)}\n'
             f'验收关注点：{"；".join(package.acceptance_focus)}\n'
             f'工单目标：{goal_text}\n'
             f'已确认决策：{confirmed_text or "按默认推荐边界推进"}\n'
-            '请严格按 JSON Schema 输出落盘方案摘要、计划修改文件、自测项与执行假设；若遇不可绕过的 L2 权限阻断填写 l2_blocker，否则留空字符串。'
+            '请严格按 JSON Schema 输出落盘方案摘要、计划修改文件（仅限独占写入域内相对路径）、自测项与执行假设；若遇不可绕过的 L2 权限阻断填写 l2_blocker，否则留空字符串。'
         )
         receipt = await self.invoke_structured(
             role='capability_worker',
@@ -928,7 +1179,7 @@ class AgyCliBackend:
         return ShadowVerifyReport(
             passed=bool(out.get('passed')) and not defects,
             prewarm_checks_ready=list(prewarm_checks),
-            evidence_summary=out['evidence_summary'],
+            evidence_summary=str(out.get('evidence_summary') or 'Antigravity 影子取证已完成'),
             blocking_defects=defects,
             assumption_warnings=[str(w) for w in (out.get('assumption_warnings') or [])],
             remediation_packages=list(dict.fromkeys(

@@ -103,6 +103,7 @@ class WorkspaceBoundaryTests(unittest.TestCase):
         self.assertIs(status['auth_config_detected'], False)
         self.assertIsNone(status['active_backend'])
         self.assertEqual(status['recommended_backend'], 'deterministic')
+        self.assertIn('真实调用仍关闭', status['setup_hint'])
         self.assertNotIn(str(found), json.dumps(status))
         with self.assertRaises(ValueError):
             resolve_antigravity_backend('unknown')

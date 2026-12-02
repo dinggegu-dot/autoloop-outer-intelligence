@@ -78,12 +78,14 @@ class DecisionBoards:
         self.planning_slots = threading.BoundedSemaphore(4)
 
     @staticmethod
-    def ticket_context(workbench, ticket_id, revision):
+    def ticket_context(workbench, ticket_id, revision, *, require_model_consent=False):
         from outer_channels import OWNER
 
         ticket = workbench.outer().get(ticket_id, OWNER)
         if blind_ticket(ticket):
             raise Problem('此工单请在原单使用匿名评阅流程', 409)
+        if require_model_consent and ticket.get('needs_model_consent'):
+            raise Problem('请先在原单核对并授权发送原话', 409)
         question = (ticket.get('question') or {}).get('question_id')
         if ticket.get('revision') != revision or ticket.get('status') != 'AWAITING_CLARIFICATION' or not question:
             raise Problem('原工单澄清已变化，请刷新后重试', 409)
@@ -209,3 +211,123 @@ class DecisionBoards:
                 ))
             del self.records[key]
             return {'ok': True, 'confirmed': result}
+
+
+_AGY_PILOT_SLOTS = threading.BoundedSemaphore(1)
+
+
+def valid_agy_pilot_request(body):
+    if not isinstance(body, dict):
+        return False
+    if set(body.keys()) != {'ticket_id', 'revision', 'mode', 'allow_model_input', 'confirm_live_antigravity'}:
+        return False
+    return (
+        isinstance(body['ticket_id'], str)
+        and re.fullmatch(r'wb-[a-f0-9]{32}', body['ticket_id']) is not None
+        and type(body['revision']) is int and 0 <= body['revision'] <= 2**53 - 1
+        and body['mode'] in ('contrast', 'four_agents')
+        and body['allow_model_input'] is True
+        and body['confirm_live_antigravity'] is True
+    )
+
+
+def run_agy_live_pilot(workbench, body, *, server_port):
+    """校验隔离试点请求，真实 CLI 受独立的宿主门禁控制。"""
+    if not getattr(workbench, 'agy_live_pilot', False) or server_port == 8765:
+        raise Problem('当前实例未启用 Antigravity 隔离试单', 404)
+    from superagent.outer_intake import operator_kind
+    if operator_kind.get() != 'owner':
+        raise Problem('Antigravity 隔离试单仅限本人会话触发', 403)
+    if not valid_agy_pilot_request(body):
+        raise Problem('Antigravity 试单参数无效，需要明确授权本次模型输入与实时隔离运行')
+    ticket_id, revision, mode = body['ticket_id'], body['revision'], body['mode']
+    if not _AGY_PILOT_SLOTS.acquire(blocking=False):
+        raise Problem('已有 Antigravity 试单正在运行，请稍后重试', 409)
+    try:
+        from superagent.agy_sdk.agents import StewardAnalyzer, SuperAgentOrchestrator, synthesize_horizontal_dag
+        from superagent.agy_sdk.cli_backend import AgyCliBackend, AgyCliError
+        from superagent.agy_sdk.spec_contrast import run_parallel_spec_contrast
+
+        async def _execute():
+            cli = AgyCliBackend(live_boundary_approved=True, blocked_ports=(8765, int(server_port)))
+            approved = DecisionBoards.ticket_context(workbench, ticket_id, revision, require_model_consent=True)
+            _, goal, acceptance = approved
+
+            def check_current():
+                current = DecisionBoards.ticket_context(workbench, ticket_id, revision, require_model_consent=True)
+                if current != approved:
+                    raise Problem('原工单澄清已变化，请刷新后重试', 409)
+
+            if mode == 'contrast':
+                contrast = await run_parallel_spec_contrast(
+                    '核心实现架构与演进路线',
+                    {
+                        'goal_text': goal,
+                        'acceptance_text': acceptance,
+                        'recon_summary': '隔离工作台试单（仅基于本单原话与验收条件）',
+                        'constraints': '优先最小改动、可回退与低风险边界',
+                    },
+                    backend='agy_cli',
+                    cli_backend=cli,
+                    allow_model_input=True,
+                    timeout_seconds=90.0,
+                )
+                check_current()
+                return {
+                    'ok': True,
+                    'mode': 'contrast',
+                    'ticket_id': ticket_id,
+                    'revision': revision,
+                    'blocked_ports': list(cli.blocked_ports),
+                    'contrast': contrast.to_dict(),
+                }
+
+            router_receipt = await cli.run_super_router_triage(
+                goal_text=goal,
+                acceptance_text=acceptance,
+                recon_summary='隔离工作台试单',
+                allow_model_input=True,
+                timeout_seconds=90.0,
+            )
+            dag = synthesize_horizontal_dag(
+                ticket_id=ticket_id, goal_text=goal, contrast_mode='spec_slice_parallel',
+            )
+
+            check_current()
+            # 试单的工作包只生成方案，编排器须保留未通过独立验收的状态。
+            orchestration = await SuperAgentOrchestrator().execute_with_agy_cli(
+                ticket_id=ticket_id,
+                goal_text=goal,
+                dag=dag,
+                allow_model_input=True,
+                cli_backend=cli,
+                worker_timeout=120.0,
+            )
+            check_current()
+            steward_insights = await StewardAnalyzer.distill_insights_with_agy_cli(
+                allow_model_input=True,
+                return_annotations=[],
+                pr_audit_comments=[],
+                cli_backend=cli,
+                timeout_seconds=90.0,
+            )
+            check_current()
+            return {
+                'ok': True,
+                'mode': 'four_agents',
+                'ticket_id': ticket_id,
+                'revision': revision,
+                'blocked_ports': list(cli.blocked_ports),
+                'super_router': router_receipt.to_dict(),
+                'orchestration': orchestration.to_dict(),
+                'steward_insights': [item.to_dict() for item in steward_insights],
+            }
+
+        try:
+            return asyncio.run(_execute())
+        except AgyCliError as error:
+            raise Problem(str(error), 503) from None
+        except TimeoutError:
+            raise Problem('Antigravity 隔离试单超时', 503) from None
+    finally:
+        _AGY_PILOT_SLOTS.release()

@@ -395,6 +395,60 @@ class AgyCliBackendTests(unittest.TestCase):
                 self.assertEqual(len(launches), 2)
         asyncio.run(run())
 
+    def test_live_seatbelt_probe_policy_and_runtime_stays_closed(self):
+        with self.assertRaises(ValueError):
+            AgyCliBackend(live_boundary_approved=1)
+        with self.assertRaises(ValueError):
+            AgyCliBackend(blocked_ports=(True,))
+        with self.assertRaises(ValueError):
+            AgyCliBackend(blocked_ports=(70000,))
+
+        # 即使开启 live_boundary_approved=True，关闭 Seatbelt 仍必须立即拦截
+        cli_no_sb = AgyCliBackend(use_seatbelt=False, live_boundary_approved=True)
+        with patch.object(cli_module, '_managed_process') as spawn:
+            with self.assertRaises(AgyCliError) as blocked:
+                asyncio.run(cli_no_sb.run_steward_triage(allow_model_input=True))
+            self.assertEqual(blocked.exception.code, 'sandbox_unavailable')
+            spawn.assert_not_called()
+
+        # 未通过 Google 代码签名的普通脚本必须被 _valid_agy_executable 拒绝
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = self._write_mock_agy_cli(Path(tmp))
+            self.assertIsNone(cli_module._valid_agy_executable(fake))
+
+        cli = AgyCliBackend(live_boundary_approved=True)
+        with (
+            patch.object(cli_module.sys, 'platform', 'darwin'),
+            patch.object(cli_module, '_valid_executable', return_value=Path('/usr/bin/sandbox-exec')),
+            patch.object(cli_module, '_managed_process') as spawn,
+            patch.object(cli_module, 'find_agy_executable') as find,
+        ):
+            for invoke in (
+                lambda: cli.available_slugs(allow_model_input=True),
+                lambda: cli_module.list_cli_models(live_boundary_approved=True, allow_model_input=True),
+                lambda: asyncio.run(cli.run_steward_triage(allow_model_input=True)),
+            ):
+                with self.assertRaises(AgyCliError) as blocked:
+                    invoke()
+                self.assertEqual(blocked.exception.code, 'sandbox_unverified')
+            spawn.assert_not_called()
+            find.assert_not_called()
+
+        staging = Path('/private/tmp/staging-fixture')
+        keychain = Path('/private/tmp/isolated-fixture/Keychains/diagnostic.fixture')
+        profile = cli_module._build_seatbelt_probe_profile(
+            Path('/usr/bin/python3'), staging, (keychain,), (38654,),
+        )
+        self.assertIn('(deny default)', profile)
+        self.assertIn('(deny network* process-fork)', profile)
+        self.assertNotIn('(allow network', profile)
+        self.assertNotIn('(allow mach-lookup', profile)
+        self.assertIn(f'(allow file-read-data (literal "{keychain}"))', profile)
+        for port in (8765, 8876, 38654):
+            self.assertIn(f'(deny network-outbound (remote tcp "*:{port}"))', profile)
+            self.assertIn(f'(deny network-bind (local tcp "*:{port}"))', profile)
+            self.assertIn(f'(deny network-inbound (local tcp "*:{port}"))', profile)
+
 
 if __name__ == '__main__':
     unittest.main()
