@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1468" width="1280" height="1468" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
 <title id="title">执行层怎么把工单做完</title>
-<desc id="desc">每个角色支持独立选择 Codex 或 Google Antigravity 及推理强度。简单任务由执行者直接制作与自测，支持单步覆盖全部多条验收标准。复杂任务按四条泳道比选方案、出初稿、审稿、用户定方向、执行修改与复验返修，最终交回外层独立验收并交付。</desc>
+<desc id="desc">各角色可选择当前可用的 Agent 与模型。启用受控自测的 Antigravity 角色可在隔离沙箱执行白名单命令。简单任务直接制作；复杂任务经四泳道比选、审稿、原单定方向、制作与复验。单步确定性局部失败限次快修，外层独立验收可比较允许查看的文本版本并引用原文退回。开发单可复制 Codex 审计指令。</desc>
 <defs>
 <marker id="slate" markerWidth="11" markerHeight="11" refX="10" refY="5.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L11 5.5L0 11Z" fill="#4a6573"/></marker>
 <marker id="blue" markerWidth="11" markerHeight="11" refX="10" refY="5.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L11 5.5L0 11Z" fill="#275b96"/></marker>
@@ -10,52 +10,52 @@
 <g font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
 <rect x="0" y="0" width="1280" height="1468" fill="#f5f7f8"/>
 <text x="43" y="75" font-size="49" font-weight="700" fill="#17323f">执行层怎么把工单做完</text>
-<text x="45" y="115" font-size="22" font-weight="400" fill="#3f5b69">每个角色可按本机默认或本单设置自由搭配 Codex / Antigravity；简单直做，复杂先比方案再落地。</text>
+<text x="45" y="115" font-size="21.5" font-weight="400" fill="#3f5b69">简单直做、复杂四泳道比选；单步局部小错直退快修，Antigravity 支持隔离沙箱受控自测。</text>
 
 <rect x="36" y="148" width="1208" height="190" rx="18" fill="#fdfefe" stroke="#cfdee2" stroke-width="1.5"/>
 <rect x="37" y="149" width="1206" height="59" rx="17" fill="#e7eff4"/>
 <rect x="37" y="180" width="1206" height="28" fill="#e7eff4"/>
 <text x="61" y="187" font-size="27" font-weight="700" fill="#244b60">简单任务 · 直接做</text>
-<text x="1217" y="186" font-size="18" fill="#3f5b69" text-anchor="end">单一交付物支持一步承接本单全部多条验收项</text>
+<text x="1217" y="186" font-size="18" fill="#3f5b69" text-anchor="end">单步可承接多条验收项 · Antigravity 按配置启用白名单自测</text>
 <path d="M345 262H447" fill="none" stroke="#4a6573" stroke-width="2.5" stroke-linecap="round" marker-end="url(#slate)"/>
 <path d="M791 262H894" fill="none" stroke="#4a6573" stroke-width="2.5" stroke-linecap="round" marker-end="url(#slate)"/>
 <g>
   <rect x="62" y="224" width="283" height="76" rx="12" fill="#f2f6f8" stroke="#abc0cd" stroke-width="1.5"/>
-  <text x="77" y="253" font-size="22.5" font-weight="700" fill="#17323f">接到本轮派工</text>
-  <text x="77" y="278" font-size="16.5" fill="#3f5b69">沿用本轮已批准的范围与分工</text>
+  <text x="77" y="253" font-size="22" font-weight="700" fill="#17323f">接到本轮派工</text>
+  <text x="77" y="278" font-size="16" fill="#3f5b69">沿用本轮授权、只读参考与分工</text>
 </g>
 <g>
   <rect x="447" y="224" width="344" height="76" rx="12" fill="#f0eaf8" stroke="#ad99cb" stroke-width="1.5"/>
-  <text x="462" y="253" font-size="22.5" font-weight="700" fill="#684c90">执行者直接制作、自测</text>
-  <text x="462" y="278" font-size="16.5" fill="#3f5b69">提交候选文件与完整自测证据</text>
+  <text x="462" y="253" font-size="22" font-weight="700" fill="#684c90">执行者直做与自测</text>
+  <text x="462" y="278" font-size="16" fill="#3f5b69">制作实物并提交自测证据</text>
 </g>
 <g>
   <rect x="894" y="224" width="322" height="76" rx="12" fill="#e8f3ee" stroke="#80b19f" stroke-width="1.5"/>
-  <text x="909" y="253" font-size="22.5" font-weight="700" fill="#0f6a58">交回外层独立验收</text>
-  <text x="909" y="278" font-size="16.5" fill="#3f5b69">机器检查与签收均在原单归档</text>
+  <text x="909" y="253" font-size="22" font-weight="700" fill="#0f6a58">交回外层独立验收</text>
+  <text x="909" y="278" font-size="16" fill="#3f5b69">合格的小错限次快修，通过后归档</text>
 </g>
 
 <rect x="36" y="364" width="1208" height="1068" rx="18" fill="#fdfefe" stroke="#cfdee2" stroke-width="1.5"/>
 <rect x="37" y="365" width="1206" height="59" rx="17" fill="#e3f0e9"/>
 <rect x="37" y="396" width="1206" height="28" fill="#e3f0e9"/>
 <text x="61" y="403" font-size="27" font-weight="700" fill="#195d50">复杂任务 · 四泳道方案比选与复验</text>
-<text x="1217" y="402" font-size="18" fill="#3f5b69" text-anchor="end">角色模型均可在「Agent 小队」按需定制</text>
+<text x="1217" y="402" font-size="18" fill="#3f5b69" text-anchor="end">SSE 提示原单刷新 · 单步确定性局部失败限次快修</text>
 
 <rect x="59" y="442" width="190" height="824" rx="12" fill="#eff3fb"/>
 <text x="154" y="478" font-size="25" font-weight="700" fill="#275b96" text-anchor="middle">你</text>
-<text x="154" y="502" font-size="15" fill="#4e6b8e" text-anchor="middle">同页原单决策</text>
+<text x="154" y="502" font-size="15" fill="#4e6b8e" text-anchor="middle">回工作台原单拍板</text>
 
 <rect x="262" y="442" width="292" height="824" rx="12" fill="#edf6f1"/>
 <text x="408" y="478" font-size="25" font-weight="700" fill="#0f6a58" text-anchor="middle">负责人</text>
-<text x="408" y="502" font-size="15" fill="#3a6e62" text-anchor="middle">默认 Sol · 可替换</text>
+<text x="408" y="502" font-size="15" fill="#3a6e62" text-anchor="middle">默认 Sol · 判路线与复验</text>
 
 <rect x="567" y="442" width="294" height="824" rx="12" fill="#faf6ee"/>
 <text x="714" y="478" font-size="25" font-weight="700" fill="#8e4e19" text-anchor="middle">只读顾问</text>
-<text x="714" y="502" font-size="15" fill="#8d6640" text-anchor="middle">默认 Astra · 可替换</text>
+<text x="714" y="502" font-size="15" fill="#8d6640" text-anchor="middle">默认 Astra · 独立审稿</text>
 
 <rect x="874" y="442" width="345" height="824" rx="12" fill="#f5f1fa"/>
 <text x="1046.5" y="478" font-size="25" font-weight="700" fill="#684c90" text-anchor="middle">执行者</text>
-<text x="1046.5" y="502" font-size="15" fill="#705a91" text-anchor="middle">默认 Sol · 可选 Antigravity</text>
+<text x="1046.5" y="502" font-size="15" fill="#705a91" text-anchor="middle">默认 Sol · 支持受控自测</text>
 
 <path d="M408 614V639" fill="none" stroke="#4a6573" stroke-width="2.5" stroke-linecap="round" marker-end="url(#slate)"/>
 <path d="M532 579H714V639" fill="none" stroke="#4a6573" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#slate)"/>
@@ -79,7 +79,7 @@
 <g>
   <rect x="284" y="544" width="248" height="70" rx="12" fill="#e8f3ee" stroke="#80b19f" stroke-width="1.5"/>
   <text x="299" y="573" font-size="22.5" font-weight="700" fill="#0f6a58">接手本轮派工</text>
-  <text x="299" y="598" font-size="16.5" fill="#3f5b69">读原话，核对范围和验收项</text>
+  <text x="299" y="598" font-size="16" fill="#3f5b69">读原话、只读参考与验收项</text>
 </g>
 <g>
   <rect x="284" y="639" width="248" height="70" rx="12" fill="#e8f3ee" stroke="#80b19f" stroke-width="1.5"/>
@@ -114,12 +114,12 @@
 <g>
   <rect x="72" y="924" width="164" height="70" rx="12" fill="#e9effc" stroke="#84a8db" stroke-width="1.5"/>
   <text x="87" y="953" font-size="21.5" font-weight="700" fill="#275b96">看稿、定方向</text>
-  <text x="87" y="978" font-size="16.5" fill="#3f5b69">同页原单选方案</text>
+  <text x="87" y="978" font-size="16" fill="#3f5b69">原单内点选</text>
 </g>
 <g>
   <rect x="897" y="1056" width="300" height="70" rx="12" fill="#f0eaf8" stroke="#ad99cb" stroke-width="1.5"/>
   <text x="912" y="1085" font-size="22.5" font-weight="700" fill="#684c90">按清单修改、自测</text>
-  <text x="912" y="1110" font-size="16.5" fill="#3f5b69">提交可以核对的候选版本</text>
+  <text x="912" y="1110" font-size="16.5" fill="#3f5b69">落盘并在沙箱白名单内自测</text>
 </g>
 <g>
   <rect x="284" y="1148" width="248" height="70" rx="12" fill="#e8f3ee" stroke="#80b19f" stroke-width="1.5"/>
@@ -128,15 +128,15 @@
 </g>
 <g>
   <rect x="897" y="1148" width="300" height="70" rx="12" fill="#fdf0ea" stroke="#cd9a87" stroke-width="1.5"/>
-  <text x="912" y="1177" font-size="22.5" font-weight="700" fill="#a44930">本步返修</text>
-  <text x="912" y="1202" font-size="16.5" fill="#3f5b69">修好后交负责人再验</text>
+  <text x="912" y="1177" font-size="22.5" font-weight="700" fill="#a44930">局部小错快修</text>
+  <text x="912" y="1202" font-size="16.5" fill="#3f5b69">限次直退快修，不惊动协调</text>
 </g>
 
 <text x="154" y="913" font-size="16" font-weight="700" fill="#275b96" text-anchor="middle">需要你拍板时</text>
 <text x="715" y="1013" font-size="16.5" font-weight="700" fill="#4a6573" text-anchor="middle">团队可定方向时</text>
 <text x="323" y="1078" font-size="16.5" font-weight="700" fill="#275b96">选定方向后修改</text>
 <text x="171" y="1170" font-size="16.5" font-weight="700" fill="#275b96">沿用现稿</text>
-<text x="714" y="1170" font-size="16.5" font-weight="700" fill="#a44930" text-anchor="middle">有权限时返修</text>
+<text x="714" y="1170" font-size="16.5" font-weight="700" fill="#a44930" text-anchor="middle">单步局部小错快修</text>
 <text x="714" y="1231" font-size="16.5" font-weight="700" fill="#a44930" text-anchor="middle">新版回来再验</text>
 <text x="369" y="1282" font-size="16.5" font-weight="700" fill="#0f6a58">复验通过</text>
 
@@ -148,13 +148,13 @@
 <g>
   <rect x="585" y="1292" width="257" height="70" rx="12" fill="#e8f3ee" stroke="#80b19f" stroke-width="1.5"/>
   <text x="600" y="1321" font-size="22.5" font-weight="700" fill="#0f6a58">外层独立验收</text>
-  <text x="600" y="1346" font-size="16.5" fill="#3f5b69">按本轮标准核对，按需签收</text>
+  <text x="600" y="1346" font-size="16" fill="#3f5b69">多版本 Diff 对比与引用退回</text>
 </g>
 <g>
   <rect x="897" y="1292" width="300" height="70" rx="12" fill="#13624f" stroke="#13624f" stroke-width="1.5"/>
   <text x="912" y="1321" font-size="22.5" font-weight="700" fill="#ffffff">原单交付已验版本</text>
-  <text x="912" y="1346" font-size="16.5" fill="#e8f3ee">从同页原单预览、下载与续办</text>
+  <text x="912" y="1346" font-size="16" fill="#e8f3ee">预览下载、续办或复制审计指令</text>
 </g>
-<text x="62" y="1406" font-size="17.5" fill="#3f5b69">每个角色均可在「Agent 小队」或本单弹窗按需选用 Codex 或 Google Antigravity，执行产物统一归档回原单。</text>
+<text x="62" y="1406" font-size="17.5" fill="#3f5b69">单步确定性局部失败限次快修。跨阶段、预算或范围冲突、重复报错等按外层流程处理。</text>
 </g>
 </svg>

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1700" viewBox="0 0 1280 1700" role="img" aria-labelledby="figtitle desc" xml:lang="zh-CN">
-<title id="figtitle">Autoloop 两层结构与默认小队协同</title>
-<desc id="desc">外层由 Router 调度并跨浏览器同步本机默认小队。新任务按名额分派，各自绑定内层团队；订阅自动将后续消息送回统一单壳原单。简单任务直接实施与验收，复杂任务展开四泳道比选、初稿审稿、用户定方向、执行、复验返修与独立验收。开发工单按既有授权独立审查、自动检查并合并发布。</desc>
+<title id="figtitle">Autoloop 两层协同全景与开发审计流</title>
+<desc id="desc">Router 接单、同步默认小队与 30 天统计，通过 SSE 通知刷新进度。团队澄清可由飞书提醒，需回工作台确认并提交。内层简单任务直做并按配置自测，复杂任务经四泳道比选、审稿、原单定方向、限次快修与外层独立验收。开发工单在本地回归和隐私检查通过后推送 GitHub，可从原单复制审计指令到 Codex。合并与发布按授权处理。</desc>
 <defs>
 <marker id="arr-edge" markerUnits="userSpaceOnUse" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" orient="auto"><path d="M1 1 L11 6 L1 11 Z" fill="#4d6775"/></marker>
 <marker id="arr-green" markerUnits="userSpaceOnUse" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" orient="auto"><path d="M1 1 L11 6 L1 11 Z" fill="#116a58"/></marker>
@@ -9,8 +9,8 @@
 </defs>
 <g font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
 <rect x="0" y="0" width="1280" height="1700" fill="#f8fafb"/>
-<text x="42" y="68" font-size="46" font-weight="700" fill="#193442">Autoloop 的两层分工</text>
-<text x="44" y="106" font-size="22" fill="#465f6a">单壳层工作台与跨浏览器默认小队协同，外层调度多张工单，内层团队协作验收。</text>
+<text x="42" y="68" font-size="46" font-weight="700" fill="#193442">Autoloop 两层协同全景</text>
+<text x="44" y="106" font-size="21.5" fill="#465f6a">单壳工作台整合模板建单、SSE 实时流、多版本 Diff 与 30 天复盘；外层调度，内层协作验收。</text>
 <rect x="1038" y="34" width="204" height="42" rx="21" fill="#edf2f5" stroke="#ccdbe2" stroke-width="1.5"/>
 <text x="1140" y="62" font-size="17" font-weight="700" fill="#405969" text-anchor="middle">Codex + Antigravity</text>
 
@@ -18,7 +18,7 @@
 <rect x="37" y="134" width="1206" height="59" rx="16" fill="#e8f0f6"/>
 <rect x="37" y="172" width="1206" height="21" fill="#e8f0f6"/>
 <text x="60" y="172" font-size="27" font-weight="700" fill="#284d63">外层  ·  Router 安排任务</text>
-<text x="1218" y="171" font-size="18" fill="#465f6a" text-anchor="end">新工单分派并同步本机默认小队，原工单按订阅续接</text>
+<text x="1218" y="171" font-size="18" fill="#465f6a" text-anchor="end">模板与本机只读参考建单 · SSE 实时进度 · 订阅直达原单</text>
 <path d="M299 238 H354" fill="none" stroke="#4d6775" stroke-width="2.6" stroke-linecap="round" marker-end="url(#arr-edge)"/>
 <path d="M299 349 H354" fill="none" stroke="#116a58" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="7 5" marker-end="url(#arr-green)"/>
 <path d="M698 238 H810 M810 221 V301" fill="none" stroke="#4d6775" stroke-width="2.6" stroke-linecap="round"/>
@@ -29,19 +29,19 @@
 
 <rect x="62" y="206" width="237" height="64" rx="11" fill="#f5f8fa" stroke="#abc1ce" stroke-width="1.5"/>
 <text x="77" y="233" font-size="22" font-weight="700" fill="#193442">你提出新需求</text>
-<text x="77" y="257" font-size="16" fill="#465f6a">单壳层工作台或飞书提交</text>
+<text x="77" y="257" font-size="15.5" fill="#465f6a">模板建单，选用只读摘录</text>
 
 <rect x="356" y="206" width="342" height="64" rx="11" fill="#e8f1fc" stroke="#7396c4" stroke-width="1.5"/>
 <text x="371" y="233" font-size="22" font-weight="700" fill="#285c9b">Router 接单、分派</text>
-<text x="371" y="257" font-size="16" fill="#465f6a">核验接收方许可，按空位派单</text>
+<text x="371" y="257" font-size="16" fill="#465f6a">核验接收方与只读范围，通知刷新</text>
 
 <rect x="62" y="317" width="237" height="64" rx="11" fill="#f5f8fa" stroke="#abc1ce" stroke-width="1.5"/>
 <text x="77" y="344" font-size="21" font-weight="700" fill="#193442">B 的后续消息</text>
-<text x="77" y="368" font-size="16" fill="#465f6a">同页补充、选方向或评审意见</text>
+<text x="77" y="368" font-size="15.5" fill="#465f6a">原单确认澄清或 Diff 退回</text>
 
 <rect x="356" y="317" width="342" height="64" rx="11" fill="#e8f5ef" stroke="#78ad98" stroke-width="1.5"/>
 <text x="371" y="344" font-size="22" font-weight="700" fill="#116a58">按工单订阅直达</text>
-<text x="371" y="368" font-size="16" fill="#465f6a">消息回到 B 单，接着原进度做</text>
+<text x="371" y="368" font-size="16" fill="#465f6a">回复与引用批注直达 B 单小队</text>
 
 <rect x="899" y="193" width="298" height="61" rx="11" fill="#ebf5f0" stroke="#81b39f" stroke-width="1.5"/>
 <text x="914" y="220" font-size="21" font-weight="700" fill="#116a58">工单 A · 导览手册</text>
@@ -51,19 +51,19 @@
 <text x="914" y="300" font-size="21" font-weight="700" fill="#116a58">工单 B · 修报名表</text>
 <text x="914" y="324" font-size="16" fill="#465f6a">B 的内层团队，下方展开</text>
 
-<text x="62" y="415" font-size="18" fill="#465f6a">一张工单等你拍板时让出执行名额，其他已获批工单继续推进；首页同页展开原单与工单簿。</text>
+<text x="62" y="415" font-size="18" fill="#465f6a">等你拍板时自动让出执行名额；「Agent 小队」同步默认分工并统计近 30 天组合效果。</text>
 
 <rect x="36" y="457" width="1208" height="99" rx="14" fill="#edf4f1" stroke="#cfdfda"/>
 <text x="60" y="493" font-size="22" font-weight="700" fill="#195f50">负责人先看任务</text>
-<text x="278" y="491" font-size="20.5" fill="#193442">简单任务　→　执行者直接做、自测（支持单步多验收项）　→　本单验收</text>
-<text x="278" y="531" font-size="20.5" fill="#193442">有实质取舍　→　负责人和只读顾问各提一案　→　按下图推进</text>
+<text x="278" y="491" font-size="20" fill="#193442">简单任务　→　执行者直做，按配置自测　→　本单验收</text>
+<text x="278" y="531" font-size="20" fill="#193442">有实质取舍　→　负责人与只读顾问各提一案　→　四泳道比选、快修与复验</text>
 
 <g transform="translate(0,112)">
 <rect x="36" y="464" width="1208" height="971" rx="17" fill="#ffffff" stroke="#d4e1e5" stroke-width="1.5"/>
 <rect x="37" y="465" width="1206" height="59" rx="16" fill="#e5f1eb"/>
 <rect x="37" y="503" width="1206" height="21" fill="#e5f1eb"/>
 <text x="60" y="503" font-size="27" font-weight="700" fill="#195f50">内层  ·  复杂任务的审稿路线</text>
-<text x="1218" y="502" font-size="18" fill="#465f6a" text-anchor="end">每张工单各有独立小队，支持按角色切换模型与强度</text>
+<text x="1218" y="502" font-size="18" fill="#465f6a" text-anchor="end">单步确定性局部失败限次快修 · SSE 提示刷新</text>
 
 <rect x="60" y="541" width="208" height="756" rx="11" fill="#f1f5fb"/>
 <text x="164" y="577" font-size="23" font-weight="700" fill="#285c9b" text-anchor="middle">你</text>
@@ -75,7 +75,7 @@
 <text x="743" y="577" font-size="22" font-weight="700" fill="#93521e" text-anchor="middle">只读顾问 · 默认 Astra</text>
 
 <rect x="902" y="541" width="318" height="756" rx="11" fill="#f6f3fa"/>
-<text x="1061" y="577" font-size="22" font-weight="700" fill="#6a4e93" text-anchor="middle">执行者 · Sol / Antigravity</text>
+<text x="1061" y="577" font-size="22" font-weight="700" fill="#6a4e93" text-anchor="middle">执行者 · 默认 Sol</text>
 
 <path d="M432 674 V699" fill="none" stroke="#4d6775" stroke-width="2.6" stroke-linecap="round" marker-end="url(#arr-edge)"/>
 <path d="M559 642 H742 V699" fill="none" stroke="#4d6775" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-edge)"/>
@@ -95,7 +95,7 @@
 <text x="175" y="1206" font-size="16" font-weight="700" fill="#285c9b">沿用现稿</text>
 <path d="M1061 1161 V1180 H432 V1192" fill="none" stroke="#4d6775" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-edge)"/>
 <path d="M559 1225 H926" fill="none" stroke="#a44b32" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="7 5" marker-end="url(#arr-rust)"/>
-<text x="674" y="1215" font-size="16" font-weight="700" fill="#a44b32">发现本步问题</text>
+<text x="688" y="1215" font-size="16" font-weight="700" fill="#a44b32">局部小错快修</text>
 <path d="M1061 1257 V1280 H494 V1259" fill="none" stroke="#a44b32" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#arr-rust)"/>
 <text x="687" y="1272" font-size="16" font-weight="700" fill="#a44b32">新版回来再验</text>
 <path d="M382 1257 V1335" fill="none" stroke="#116a58" stroke-width="2.6" stroke-linecap="round" marker-end="url(#arr-green)"/>
@@ -103,7 +103,7 @@
 
 <rect x="306" y="611" width="253" height="63" rx="11" fill="#ebf5f0" stroke="#81b39f" stroke-width="1.5"/>
 <text x="321" y="638" font-size="22" font-weight="700" fill="#116a58">接手整张工单</text>
-<text x="321" y="662" font-size="16.5" fill="#465f6a">读原话与补充，明确验收条件</text>
+<text x="321" y="662" font-size="16" fill="#465f6a">读原话、只读参考与验收项</text>
 
 <rect x="306" y="700" width="253" height="61" rx="11" fill="#ebf5f0" stroke="#81b39f" stroke-width="1.5"/>
 <text x="321" y="727" font-size="22" font-weight="700" fill="#116a58">提出一份方案</text>
@@ -131,51 +131,51 @@
 
 <rect x="74" y="981" width="181" height="64" rx="11" fill="#eaf1ff" stroke="#85a9dd" stroke-width="1.5"/>
 <text x="89" y="1008" font-size="21" font-weight="700" fill="#285c9b">看稿、定方向</text>
-<text x="89" y="1032" font-size="16" fill="#465f6a">需要你拍板时</text>
+<text x="89" y="1032" font-size="16" fill="#465f6a">原单内点选</text>
 
 <rect x="929" y="1097" width="264" height="64" rx="11" fill="#f1ecfa" stroke="#ae97ca" stroke-width="1.5"/>
 <text x="944" y="1124" font-size="21" font-weight="700" fill="#6a4e93">按清单修改、自测</text>
-<text x="944" y="1148" font-size="16" fill="#465f6a">提交一个可核对的候选版本</text>
+<text x="944" y="1148" font-size="16" fill="#465f6a">按配置启用白名单自测</text>
 
 <rect x="306" y="1193" width="253" height="64" rx="11" fill="#ebf5f0" stroke="#81b39f" stroke-width="1.5"/>
 <text x="321" y="1220" font-size="21.5" font-weight="700" fill="#116a58">打开实际版本复验</text>
 <text x="321" y="1244" font-size="16.5" fill="#465f6a">核对改动与保留项</text>
 
 <rect x="929" y="1193" width="264" height="64" rx="11" fill="#fff1eb" stroke="#cb9885" stroke-width="1.5"/>
-<text x="944" y="1220" font-size="22" font-weight="700" fill="#a44b32">本步返修</text>
-<text x="944" y="1244" font-size="16.5" fill="#465f6a">修好后交负责人再验</text>
+<text x="944" y="1220" font-size="22" font-weight="700" fill="#a44b32">单步小错快修</text>
+<text x="944" y="1244" font-size="16" fill="#465f6a">限次直退，修好再交复验</text>
 
 <path d="M559 1369 H616" fill="none" stroke="#116a58" stroke-width="2.6" stroke-linecap="round" marker-end="url(#arr-green)"/>
 <path d="M866 1369 H926" fill="none" stroke="#116a58" stroke-width="2.6" stroke-linecap="round" marker-end="url(#arr-green)"/>
 
 <rect x="306" y="1336" width="253" height="64" rx="11" fill="#ebf5f0" stroke="#81b39f" stroke-width="1.5"/>
 <text x="321" y="1363" font-size="21" font-weight="700" fill="#116a58">本单独立验收</text>
-<text x="321" y="1387" font-size="15.5" fill="#465f6a">按约定核对，必要时请你签收</text>
+<text x="321" y="1387" font-size="15.5" fill="#465f6a">比较可查看文本，引用批注</text>
 
 <rect x="619" y="1336" width="247" height="64" rx="11" fill="#126752" stroke="#126752" stroke-width="1.5"/>
 <text x="634" y="1363" font-size="22" font-weight="700" fill="#ffffff">交付已验版本</text>
-<text x="634" y="1387" font-size="16" fill="#e4f6ed">从原工单查看或下载</text>
+<text x="634" y="1387" font-size="16" fill="#e4f6ed">预览下载、续办与复盘归档</text>
 
 <rect x="929" y="1336" width="264" height="64" rx="11" fill="#e8f1fc" stroke="#7396c4" stroke-width="1.5"/>
 <text x="944" y="1363" font-size="21" font-weight="700" fill="#285c9b">回报 Router</text>
-<text x="944" y="1387" font-size="16" fill="#465f6a">登记结果，更新工单状态</text>
+<text x="944" y="1387" font-size="16" fill="#465f6a">刷新 SSE 状态与 30 天统计</text>
 
 <rect x="36" y="1453" width="1208" height="109" rx="17" fill="#ffffff" stroke="#d4e1e5" stroke-width="1.5"/>
 <rect x="37" y="1454" width="1206" height="59" rx="16" fill="#eef1f5"/>
 <rect x="37" y="1492" width="1206" height="21" fill="#eef1f5"/>
-<text x="60" y="1492" font-size="28" font-weight="700" fill="#344e5c">开发工单的上线流程</text>
-<text x="1218" y="1491" font-size="18" fill="#465f6a" text-anchor="end">仅在本单已获相应授权时执行</text>
-<text x="92" y="1545" font-size="19" font-weight="700" fill="#193442">开合并请求</text>
-<text x="295" y="1545" font-size="19" font-weight="700" fill="#193442">独立审查</text>
-<text x="499" y="1545" font-size="19" font-weight="700" fill="#193442">自动检查</text>
-<text x="713" y="1545" font-size="19" font-weight="700" fill="#193442">合并</text>
-<text x="901" y="1545" font-size="19" font-weight="700" fill="#193442">发布</text>
-<text x="1077" y="1545" font-size="19" font-weight="700" fill="#193442">核实线上结果</text>
-<path d="M211 1539 H270" fill="none" stroke="#4d6775" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-edge)"/>
-<path d="M395 1539 H471" fill="none" stroke="#4d6775" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-edge)"/>
-<path d="M592 1539 H679" fill="none" stroke="#4d6775" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-edge)"/>
-<path d="M773 1539 H864" fill="none" stroke="#4d6775" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-edge)"/>
-<path d="M957 1539 H1046" fill="none" stroke="#4d6775" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-edge)"/>
+<text x="60" y="1492" font-size="26" font-weight="700" fill="#344e5c">开发工单的推送与 Codex 集中审计</text>
+<text x="1218" y="1491" font-size="18" fill="#465f6a" text-anchor="end">推送前跑回归与隐私检查，审计及发布按授权执行</text>
+<text x="156" y="1545" font-size="17.5" font-weight="700" fill="#193442" text-anchor="middle">本地回归与隐私检查</text>
+<text x="358" y="1545" font-size="17.5" font-weight="700" fill="#193442" text-anchor="middle">推送分支与 PR</text>
+<text x="548" y="1545" font-size="17.5" font-weight="700" fill="#193442" text-anchor="middle">复制审计指令</text>
+<text x="743" y="1545" font-size="17.5" font-weight="700" fill="#193442" text-anchor="middle">集中修复与复验</text>
+<text x="933" y="1545" font-size="17.5" font-weight="700" fill="#193442" text-anchor="middle">获授权后合并</text>
+<text x="1124" y="1545" font-size="17.5" font-weight="700" fill="#193442" text-anchor="middle">按授权发布与复核</text>
+<path d="M249 1539 H287" fill="none" stroke="#4d6775" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-edge)"/>
+<path d="M428 1539 H466" fill="none" stroke="#4d6775" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-edge)"/>
+<path d="M629 1539 H667" fill="none" stroke="#4d6775" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-edge)"/>
+<path d="M819 1539 H857" fill="none" stroke="#4d6775" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-edge)"/>
+<path d="M1009 1539 H1047" fill="none" stroke="#4d6775" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-edge)"/>
 </g>
 </g>
 </svg>

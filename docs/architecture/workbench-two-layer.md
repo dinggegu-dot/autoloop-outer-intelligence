@@ -1,12 +1,12 @@
 # 一张工单，两层分工 · 历史版本
 
-本页保存上一版的实现。当前工作台通过 Router 分派整单，在本单团队内选择直接制作或比较方案。[当前版本分工与验收](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/8ef5fa5bddd2ab31fba8459317d804eb93c1c49b/docs/product/router-ticket-teams.md)
+本页保存上一版的实现。当前工作台通过 Router 分派整单，在本单团队内选择直接制作或比较方案。[当前版本分工与验收](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/1d218e50a8fde5a97de0d02dee81ec089f3370b3/docs/product/router-ticket-teams.md)
 
 你希望几件事同时推进，又不想在两个 AI 之间搬运方案和修改意见。Autoloop 用一张原工单保存目标、批准、文件版本和验收结果。外层负责整单的授权、调度、跨阶段返工和交付。内层的 Codex 团队只接手当前派工，把来回讨论变成带版本的方案、修改清单和回执。
 
 这份说明对应 2026-11-25 上线的工作台与 Codex。图中是带审稿的完整路径。短任务和明确选择沿用现稿的单子会按条件走更短的路径。 [发布源码][release]
 
-[![外层接单、内层协作、外层验收三段流程图](../assets/workbench-two-layer.svg)](../assets/workbench-two-layer.svg)
+![外层接单、内层协作、外层验收三段流程图（2026-11-25 历史版）](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/33d15613ffd4b4fe029a72302494658be057d1c9/docs/assets/workbench-two-layer.svg?raw=true)
 
 - [A · 接单与批准](#a-接单与批准)
 - [B · 做好当前派工](#b-做好当前派工)
