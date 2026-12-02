@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 import threading
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, PropertyMock, patch
 from uuid import uuid4
 
 import formal_outer_canary
@@ -534,15 +534,17 @@ class DecisionContractTest(unittest.TestCase):
             self.assertEqual(contrast.await_count, 1)
 
     def test_agy_pilot_provider_refusal_is_503_for_both_modes(self):
-        from superagent.agy_sdk.cli_backend import AgyCliBackend, AgyCliError
+        from superagent.agy_sdk.cli_backend import AgyCliBackend
 
         self.server.workbench.agy_live_pilot = True
-        failure = AgyCliError('sandbox_unverified', '合成隔离边界待确认')
-        with patch.object(AgyCliBackend, 'run_contrast_stance', side_effect=failure), \
-                patch.object(AgyCliBackend, 'run_super_router_triage', side_effect=failure):
+        with patch.object(AgyCliBackend, 'executable', new_callable=PropertyMock,
+                          side_effect=AssertionError('隔离闸门须在查找 CLI 之前关闭')) as executable:
             for mode in ('contrast', 'four_agents'):
                 route, payload = self.agy_pilot_request(mode)
-                self.assertEqual(self.request(route, payload), (503, {'error': str(failure)}))
+                status, result = self.request(route, payload)
+                self.assertEqual(status, 503, result)
+                self.assertIn('隔离', result['error'])
+            executable.assert_not_called()
 
     def test_agy_pilot_four_roles_cannot_self_certify_planned_files(self):
         from superagent.agy_sdk.cli_backend import AgyCliBackend
