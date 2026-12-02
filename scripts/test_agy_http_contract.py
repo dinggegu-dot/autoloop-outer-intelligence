@@ -4,6 +4,7 @@ import io
 from importlib.util import module_from_spec, spec_from_file_location
 from http.client import HTTPResponse
 import os
+import runpy
 import json
 from pathlib import Path
 import sys
@@ -11,7 +12,7 @@ from tempfile import TemporaryDirectory
 import threading
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import formal_outer_canary
@@ -50,7 +51,7 @@ class DecisionContractTest(unittest.TestCase):
         self.store = Store(Path(scratch.name))
         wb = Workbench(store=self.store, hub=object(), outer_enabled=True)
         self.server = SimpleNamespace(
-            workbench=wb, server_port=18000, session_token='fixture-session',
+            workbench=wb, server_address=('127.0.0.1', 18000), server_port=18000, session_token='fixture-session',
             csrf='fixture-csrf', task_actions=threading.Lock(),
         )
         self.generation = {
@@ -83,17 +84,17 @@ class DecisionContractTest(unittest.TestCase):
             ticket = {**json.loads(row[0]), **changes}
             db.execute('UPDATE outer_tickets SET body=? WHERE id=?', (json.dumps(ticket), self.ticket_id))
 
-    def request(self, route, payload=None, *, session=True, csrf='fixture-csrf'):
+    def request(self, route, payload=None, *, session=True, csrf='fixture-csrf', peer='127.0.0.1'):
         cookie = 'Cookie: odyssey_session_18000=fixture-session\r\n' if session else ''
         headers = f'Host: 127.0.0.1:18000\r\n{cookie}'
-        body = b'' if payload is None else json.dumps(payload).encode()
+        body = payload if isinstance(payload, bytes) else b'' if payload is None else json.dumps(payload).encode()
         method = 'GET' if payload is None else 'POST'
         if payload is not None:
             headers += (f'Origin: http://127.0.0.1:18000\r\nX-Odyssey-CSRF: {csrf}\r\n'
                         f'Content-Type: application/json\r\nContent-Length: {len(body)}\r\n')
         wire = SyntheticConnection(f'{method} {route} HTTP/1.0\r\n{headers}\r\n'.encode('latin1') + body)
         with patch.object(Handler, 'log_request'):
-            Handler(wire, ('127.0.0.1', 34567), self.server)
+            Handler(wire, (peer, 34567), self.server)
         headers, response = wire.response.getvalue().split(b'\r\n\r\n', 1)
         return int(headers.split()[1]), json.loads(response)
 
@@ -362,15 +363,17 @@ class DecisionContractTest(unittest.TestCase):
             board = self.generate()[1]['board']
         self.assertEqual(self.confirm(board)[0], 404)
 
-    def test_agy_pilot_run_is_disabled_by_default_and_enforces_dual_consent(self):
-        route = self.prefix + 'agy-pilot-run'
-        payload = {
+    def agy_pilot_request(self, mode='contrast'):
+        return self.prefix + 'agy-pilot-run', {
             'ticket_id': self.ticket_id,
             'revision': 4,
-            'mode': 'contrast',
+            'mode': mode,
             'allow_model_input': True,
             'confirm_live_antigravity': True,
         }
+
+    def test_agy_pilot_run_is_disabled_by_default_and_enforces_dual_consent(self):
+        route, payload = self.agy_pilot_request()
         # 默认未开启 --agy-live-pilot 时必须返回 404
         self.assertEqual(self.request(route, payload)[0], 404)
 
@@ -395,14 +398,21 @@ class DecisionContractTest(unittest.TestCase):
 
         # 隔离端口上严格校对双钥匙布尔授权、查询参数、非本人与盲评工单
         self.assertEqual(self.request(route, payload, session=False)[0], 403)
+        self.assertEqual(self.request(route, payload, peer='192.0.2.1')[0], 403)
+        with patch.object(self.server, 'server_address', ('0.0.0.0', 18000)):
+            self.assertEqual(self.request(route, payload)[0], 403)
+        self.assertEqual(self.request(route, payload, csrf='wrong')[0], 403)
         self.assertEqual(self.request(route + '?extra=1', payload)[0], 400)
+        duplicate = json.dumps(payload).encode()[:-1] + b', "confirm_live_antigravity": true}'
+        self.assertEqual(self.request(route, duplicate)[0], 400)
         self.assertEqual(self.request(route, {**payload, 'allow_model_input': False})[0], 400)
         self.assertEqual(self.request(route, {**payload, 'allow_model_input': 1})[0], 400)
         self.assertEqual(self.request(route, {**payload, 'confirm_live_antigravity': False})[0], 400)
+        self.assertEqual(self.request(route, {**payload, 'confirm_live_antigravity': 1})[0], 400)
         self.assertEqual(self.request(route, {**payload, 'mode': 'unknown'})[0], 400)
         self.assertEqual(self.request(route, {**payload, 'ticket_id': self.other_ticket})[0], 404)
 
-        # 使用合成替身确认隔离端口成功传入 blocked_ports=(8765, 18000) 且返回结构化对比结果
+        # 使用合成替身核对正式端口和隔离端口均被阻止，并返回结构化对比结果
         from superagent.agy_sdk.schemas import ContrastOption, SpecContrastSlice
 
         fake_slice = SpecContrastSlice(
@@ -435,11 +445,11 @@ class DecisionContractTest(unittest.TestCase):
             status, body = self.request(route, payload)
         self.assertEqual(status, 200, body)
         self.assertTrue(body['ok'])
-        self.assertEqual(body['blocked_ports'], [8765, 18000])
+        self.assertEqual(body['blocked_ports'], list(seen_cli['blocked_ports']))
         self.assertEqual(seen_cli['backend'], 'agy_cli')
         self.assertIs(seen_cli['allow_model_input'], True)
         self.assertIs(seen_cli['live_boundary_approved'], True)
-        self.assertEqual(seen_cli['blocked_ports'], (8765, 18000))
+        self.assertTrue({8765, 18000} <= set(seen_cli['blocked_ports']))
 
         # 试验操作员（非本人会话）不得触发在线 Antigravity 试单
         self.server.trial_operator_token = 'trial-secret'
@@ -464,6 +474,101 @@ class DecisionContractTest(unittest.TestCase):
         # 盲评工单严禁走在线对比
         self.update_ticket(acceptance_contract={'criteria': [{'verifier_id': 'blind-projection', 'required': True}]})
         self.assertEqual(self.request(route, payload)[0], 409)
+
+
+    def test_agy_pilot_startup_requires_distinct_canonical_scratch_directories(self):
+        class ReachedBind(Exception):
+            pass
+
+        with TemporaryDirectory(dir='/private/tmp') as scratch:
+            base = Path(scratch)
+            runtime, hub = base / 'runtime', base / 'hub'
+            linked = base / 'outside'
+            linked.symlink_to(Path('/usr'))
+            options = ['--agy-live-pilot', '--outer-intelligence', '--goal-pilot']
+
+            def attempt(port, runtime_path, hub_path):
+                argv = [str(BOARD / 'server.py'), *options, '--port', str(port),
+                        '--runtime', str(runtime_path), '--hub-home', str(hub_path)]
+                with patch.object(sys, 'argv', argv):
+                    runpy.run_path(argv[0], run_name='__main__')
+
+            with patch('http.server.ThreadingHTTPServer', side_effect=ReachedBind) as bind:
+                with self.assertRaises(ReachedBind):
+                    attempt(18000, runtime, hub)
+                self.assertEqual(bind.call_args.args[0], ('127.0.0.1', 18000))
+                bind.reset_mock()
+                for port, rt, hh in (
+                    (8765, runtime, hub), (18000, linked, hub), (18000, runtime, runtime),
+                    (18000, runtime, runtime / 'hub'), (18000, runtime, Path('/private/tmp')),
+                ):
+                    with self.subTest(port=port, runtime=rt, hub=hh), patch('sys.stderr', new=io.StringIO()):
+                        with self.assertRaises(SystemExit) as raised:
+                            attempt(port, rt, hh)
+                        self.assertEqual(raised.exception.code, 2)
+                bind.assert_not_called()
+
+    def test_agy_pilot_rechecks_authorization_and_serializes_requests(self):
+        route, payload = self.agy_pilot_request()
+        self.server.workbench.agy_live_pilot = True
+        start, release = threading.Event(), threading.Event()
+
+        async def pending_contrast(*_args, **_kwargs):
+            start.set()
+            if not release.wait(timeout=3):
+                raise AssertionError('试单未释放')
+            return None  # 工单变化应先于模型结果序列化。
+
+        with patch('superagent.agy_sdk.spec_contrast.run_parallel_spec_contrast',
+                   new=AsyncMock(side_effect=pending_contrast)) as contrast:
+            with ThreadPoolExecutor() as pool:
+                first = pool.submit(self.request, route, payload)
+                try:
+                    self.assertTrue(start.wait(timeout=3))
+                    self.assertEqual(self.request(route, payload)[0], 409)
+                    self.update_ticket(needs_model_consent=True)
+                finally:
+                    release.set()
+                self.assertEqual(first.result(timeout=3)[0], 409)
+            self.assertEqual(self.request(route, payload)[0], 409)
+            self.assertEqual(contrast.await_count, 1)
+
+    def test_agy_pilot_provider_refusal_is_503_for_both_modes(self):
+        from superagent.agy_sdk.cli_backend import AgyCliBackend, AgyCliError
+
+        self.server.workbench.agy_live_pilot = True
+        failure = AgyCliError('sandbox_unverified', '合成隔离边界待确认')
+        with patch.object(AgyCliBackend, 'run_contrast_stance', side_effect=failure), \
+                patch.object(AgyCliBackend, 'run_super_router_triage', side_effect=failure):
+            for mode in ('contrast', 'four_agents'):
+                route, payload = self.agy_pilot_request(mode)
+                self.assertEqual(self.request(route, payload), (503, {'error': str(failure)}))
+
+    def test_agy_pilot_four_roles_cannot_self_certify_planned_files(self):
+        from superagent.agy_sdk.cli_backend import AgyCliBackend
+        from superagent.agy_sdk.schemas import ShadowVerifyReport
+
+        route, payload = self.agy_pilot_request('four_agents')
+        self.server.workbench.agy_live_pilot = True
+        response = SimpleNamespace(to_dict=lambda: {'fixture': True}, structured_output={})
+
+        async def plan(pkg, *_args, **_kwargs):
+            return {'artifacts_planned': [pkg.write_paths[0]], 'l2_blocker': ''}
+
+        with patch.object(AgyCliBackend, 'run_super_router_triage', return_value=response), \
+                patch.object(AgyCliBackend, 'run_worker_package', side_effect=plan), \
+                patch.object(AgyCliBackend, 'run_shadow_prewarm', return_value=['合成检查']), \
+                patch.object(AgyCliBackend, 'run_shadow_verify', return_value=ShadowVerifyReport(
+                    passed=True, evidence_summary='模型同意计划文件。')) as verify, \
+                patch.object(AgyCliBackend, 'run_steward_triage', return_value=response):
+            status, result = self.request(route, payload)
+        self.assertEqual(status, 200, result)
+        verify.assert_awaited_once()
+        orchestration = result['orchestration']
+        self.assertTrue(orchestration['package_results'])
+        self.assertFalse(orchestration['shadow_report']['passed'])
+        self.assertIn('缺少宿主', orchestration['shadow_report']['evidence_summary'])
+        self.assertEqual(orchestration['status'], 'needs_fast_repair')
 
 
 if __name__ == '__main__':
