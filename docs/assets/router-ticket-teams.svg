@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1700" viewBox="0 0 1280 1700" role="img" aria-labelledby="figtitle desc" xml:lang="zh-CN">
 <title id="figtitle">Autoloop 两层协同全景与开发审计流</title>
-<desc id="desc">外层由 Router 接单、同步默认小队与 30 天效果统计，通过 SSE 实时推送进度并支持模板建单、本机只读参考与双端结构化澄清。内层简单任务直做与沙箱受控自测，复杂任务展开四泳道比选、初稿审稿、用户定方向、执行、单步小错快修与外层独立验收（含多版本 Diff 与引用退回）。开发工单在本地回归与隐私检查通过后推送 GitHub，由原单发起 Codex 集中审计并合并发布。</desc>
+<desc id="desc">Router 接单、同步默认小队与 30 天统计，通过 SSE 通知刷新进度。团队澄清可由飞书提醒，需回工作台确认并提交。内层简单任务直做并按配置自测，复杂任务经四泳道比选、审稿、原单定方向、限次快修与外层独立验收。开发工单在本地回归和隐私检查通过后推送 GitHub，可从原单复制审计指令到 Codex。合并与发布按授权处理。</desc>
 <defs>
 <marker id="arr-edge" markerUnits="userSpaceOnUse" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" orient="auto"><path d="M1 1 L11 6 L1 11 Z" fill="#4d6775"/></marker>
 <marker id="arr-green" markerUnits="userSpaceOnUse" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" orient="auto"><path d="M1 1 L11 6 L1 11 Z" fill="#116a58"/></marker>
@@ -29,15 +29,15 @@
 
 <rect x="62" y="206" width="237" height="64" rx="11" fill="#f5f8fa" stroke="#abc1ce" stroke-width="1.5"/>
 <text x="77" y="233" font-size="22" font-weight="700" fill="#193442">你提出新需求</text>
-<text x="77" y="257" font-size="15.5" fill="#465f6a">模板/只读参考或飞书提交</text>
+<text x="77" y="257" font-size="15.5" fill="#465f6a">模板建单，选用只读摘录</text>
 
 <rect x="356" y="206" width="342" height="64" rx="11" fill="#e8f1fc" stroke="#7396c4" stroke-width="1.5"/>
 <text x="371" y="233" font-size="22" font-weight="700" fill="#285c9b">Router 接单、分派</text>
-<text x="371" y="257" font-size="16" fill="#465f6a">核验接收方与只读范围，推 SSE 进度</text>
+<text x="371" y="257" font-size="16" fill="#465f6a">核验接收方与只读范围，通知刷新</text>
 
 <rect x="62" y="317" width="237" height="64" rx="11" fill="#f5f8fa" stroke="#abc1ce" stroke-width="1.5"/>
 <text x="77" y="344" font-size="21" font-weight="700" fill="#193442">B 的后续消息</text>
-<text x="77" y="368" font-size="15.5" fill="#465f6a">双端结构化澄清或 Diff 退回</text>
+<text x="77" y="368" font-size="15.5" fill="#465f6a">原单确认澄清或 Diff 退回</text>
 
 <rect x="356" y="317" width="342" height="64" rx="11" fill="#e8f5ef" stroke="#78ad98" stroke-width="1.5"/>
 <text x="371" y="344" font-size="22" font-weight="700" fill="#116a58">按工单订阅直达</text>
@@ -55,7 +55,7 @@
 
 <rect x="36" y="457" width="1208" height="99" rx="14" fill="#edf4f1" stroke="#cfdfda"/>
 <text x="60" y="493" font-size="22" font-weight="700" fill="#195f50">负责人先看任务</text>
-<text x="278" y="491" font-size="20" fill="#193442">简单任务　→　执行者直做与沙箱受控自测（支持单步多验收项）　→　本单验收</text>
+<text x="278" y="491" font-size="20" fill="#193442">简单任务　→　执行者直做，按配置自测　→　本单验收</text>
 <text x="278" y="531" font-size="20" fill="#193442">有实质取舍　→　负责人与只读顾问各提一案　→　四泳道比选、快修与复验</text>
 
 <g transform="translate(0,112)">
@@ -63,7 +63,7 @@
 <rect x="37" y="465" width="1206" height="59" rx="16" fill="#e5f1eb"/>
 <rect x="37" y="503" width="1206" height="21" fill="#e5f1eb"/>
 <text x="60" y="503" font-size="27" font-weight="700" fill="#195f50">内层  ·  复杂任务的审稿路线</text>
-<text x="1218" y="502" font-size="18" fill="#465f6a" text-anchor="end">单步小错直退快修，跨阶段/超预算再升格协调 · SSE 实时同步</text>
+<text x="1218" y="502" font-size="18" fill="#465f6a" text-anchor="end">单步确定性局部失败限次快修 · SSE 提示刷新</text>
 
 <rect x="60" y="541" width="208" height="756" rx="11" fill="#f1f5fb"/>
 <text x="164" y="577" font-size="23" font-weight="700" fill="#285c9b" text-anchor="middle">你</text>
@@ -75,7 +75,7 @@
 <text x="743" y="577" font-size="22" font-weight="700" fill="#93521e" text-anchor="middle">只读顾问 · 默认 Astra</text>
 
 <rect x="902" y="541" width="318" height="756" rx="11" fill="#f6f3fa"/>
-<text x="1061" y="577" font-size="22" font-weight="700" fill="#6a4e93" text-anchor="middle">执行者 · Sol / Antigravity</text>
+<text x="1061" y="577" font-size="22" font-weight="700" fill="#6a4e93" text-anchor="middle">执行者 · 默认 Sol</text>
 
 <path d="M432 674 V699" fill="none" stroke="#4d6775" stroke-width="2.6" stroke-linecap="round" marker-end="url(#arr-edge)"/>
 <path d="M559 642 H742 V699" fill="none" stroke="#4d6775" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr-edge)"/>
@@ -131,11 +131,11 @@
 
 <rect x="74" y="981" width="181" height="64" rx="11" fill="#eaf1ff" stroke="#85a9dd" stroke-width="1.5"/>
 <text x="89" y="1008" font-size="21" font-weight="700" fill="#285c9b">看稿、定方向</text>
-<text x="89" y="1032" font-size="16" fill="#465f6a">同页或飞书点选</text>
+<text x="89" y="1032" font-size="16" fill="#465f6a">原单内点选</text>
 
 <rect x="929" y="1097" width="264" height="64" rx="11" fill="#f1ecfa" stroke="#ae97ca" stroke-width="1.5"/>
 <text x="944" y="1124" font-size="21" font-weight="700" fill="#6a4e93">按清单修改、自测</text>
-<text x="944" y="1148" font-size="16" fill="#465f6a">支持隔离沙箱受控自测验证</text>
+<text x="944" y="1148" font-size="16" fill="#465f6a">按配置启用白名单自测</text>
 
 <rect x="306" y="1193" width="253" height="64" rx="11" fill="#ebf5f0" stroke="#81b39f" stroke-width="1.5"/>
 <text x="321" y="1220" font-size="21.5" font-weight="700" fill="#116a58">打开实际版本复验</text>
@@ -143,14 +143,14 @@
 
 <rect x="929" y="1193" width="264" height="64" rx="11" fill="#fff1eb" stroke="#cb9885" stroke-width="1.5"/>
 <text x="944" y="1220" font-size="22" font-weight="700" fill="#a44b32">单步小错快修</text>
-<text x="944" y="1244" font-size="16" fill="#465f6a">不惊动协调，修好再交复验</text>
+<text x="944" y="1244" font-size="16" fill="#465f6a">限次直退，修好再交复验</text>
 
 <path d="M559 1369 H616" fill="none" stroke="#116a58" stroke-width="2.6" stroke-linecap="round" marker-end="url(#arr-green)"/>
 <path d="M866 1369 H926" fill="none" stroke="#116a58" stroke-width="2.6" stroke-linecap="round" marker-end="url(#arr-green)"/>
 
 <rect x="306" y="1336" width="253" height="64" rx="11" fill="#ebf5f0" stroke="#81b39f" stroke-width="1.5"/>
 <text x="321" y="1363" font-size="21" font-weight="700" fill="#116a58">本单独立验收</text>
-<text x="321" y="1387" font-size="15.5" fill="#465f6a">提供 v1/v2 Diff 与原文批注</text>
+<text x="321" y="1387" font-size="15.5" fill="#465f6a">比较可查看文本，引用批注</text>
 
 <rect x="619" y="1336" width="247" height="64" rx="11" fill="#126752" stroke="#126752" stroke-width="1.5"/>
 <text x="634" y="1363" font-size="22" font-weight="700" fill="#ffffff">交付已验版本</text>
@@ -164,13 +164,13 @@
 <rect x="37" y="1454" width="1206" height="59" rx="16" fill="#eef1f5"/>
 <rect x="37" y="1492" width="1206" height="21" fill="#eef1f5"/>
 <text x="60" y="1492" font-size="26" font-weight="700" fill="#344e5c">开发工单的推送与 Codex 集中审计</text>
-<text x="1218" y="1491" font-size="18" fill="#465f6a" text-anchor="end">推送前跑本地回归与隐私检查，推后由 Codex 集中审计</text>
+<text x="1218" y="1491" font-size="18" fill="#465f6a" text-anchor="end">推送前跑回归与隐私检查，审计及发布按授权执行</text>
 <text x="156" y="1545" font-size="17.5" font-weight="700" fill="#193442" text-anchor="middle">本地回归与隐私检查</text>
 <text x="358" y="1545" font-size="17.5" font-weight="700" fill="#193442" text-anchor="middle">推送分支与 PR</text>
-<text x="548" y="1545" font-size="17.5" font-weight="700" fill="#193442" text-anchor="middle">发起 Codex 审计</text>
+<text x="548" y="1545" font-size="17.5" font-weight="700" fill="#193442" text-anchor="middle">复制审计指令</text>
 <text x="743" y="1545" font-size="17.5" font-weight="700" fill="#193442" text-anchor="middle">集中修复与复验</text>
-<text x="933" y="1545" font-size="17.5" font-weight="700" fill="#193442" text-anchor="middle">通过检查并合并</text>
-<text x="1124" y="1545" font-size="17.5" font-weight="700" fill="#193442" text-anchor="middle">发布与线上复核</text>
+<text x="933" y="1545" font-size="17.5" font-weight="700" fill="#193442" text-anchor="middle">获授权后合并</text>
+<text x="1124" y="1545" font-size="17.5" font-weight="700" fill="#193442" text-anchor="middle">按授权发布与复核</text>
 <path d="M249 1539 H287" fill="none" stroke="#4d6775" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-edge)"/>
 <path d="M428 1539 H466" fill="none" stroke="#4d6775" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-edge)"/>
 <path d="M629 1539 H667" fill="none" stroke="#4d6775" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#arr-edge)"/>
