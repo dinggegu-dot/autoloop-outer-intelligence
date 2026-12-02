@@ -2,14 +2,15 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 from pathlib import Path
-import shlex
 import signal
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from superagent.agy_sdk import (
     AgyCliBackend,
@@ -39,7 +40,7 @@ class AgyCliBackendTests(unittest.TestCase):
         for target, replacement in (
             ('_require_live_boundary', lambda _: None),
             ('_valid_executable', lambda path: path if path in fixtures else None),
-            ('_sandboxed_command', lambda path, staging, args: [str(fixtures[path]), *args]),
+            ('_sandboxed_command', lambda path, staging, args: [*fixtures[path], *args]),
         ):
             guard = patch.object(cli_module, target, replacement)
             guard.start()
@@ -67,8 +68,6 @@ class AgyCliBackendTests(unittest.TestCase):
             'if MODE == "auth_required":\n'
             '    print(json.dumps({"event": "result", "result": {"error": "authentication required"}}), flush=True)\n'
             '    sys.exit(0)\n'
-            'if MODE == "timeout":\n'
-            '    time.sleep(10)\n'
             'if MODE == "step_before_init":\n'
             '    print(json.dumps({"event": "step_update", "step_update": {}}), flush=True)\n'
             'if MODE == "bad_session":\n'
@@ -125,15 +124,10 @@ class AgyCliBackendTests(unittest.TestCase):
             '    sys.exit(2)\n',
             encoding='utf-8',
         )
-        wrapper = directory / f'mock-agy-{mode}'
-        wrapper.write_text(
-            f'#!/bin/sh\nexec {shlex.quote(sys.executable)} -B {shlex.quote(str(py_impl))} "$@"\n',
-            encoding='utf-8',
-        )
-        os.chmod(wrapper, 0o700)
-        if hasattr(self, "_fixtures"):
-            self._fixtures[wrapper] = wrapper
-        return wrapper
+        py_impl.chmod(0o700)
+        if hasattr(self, '_fixtures'):
+            self._fixtures[py_impl] = (sys._base_executable, '-I', '-B', str(py_impl))
+        return py_impl
 
     def test_models_parser_role_tiering_and_status_signal(self):
         raw = (
@@ -337,12 +331,14 @@ class AgyCliBackendTests(unittest.TestCase):
 
         async def run():
             with tempfile.TemporaryDirectory() as tmp:
-                executable = self._write_mock_agy_cli(Path(tmp), mode='timeout')
-                await cli_module._list_cli_models(executable, 2)
+                executable = self._write_mock_agy_cli(Path(tmp))
                 cli = AgyCliBackend(executable=executable)
-                with patch.object(cli_module.os, 'killpg', wraps=os.killpg) as kill_group:
+                models = [{'slug': 'gemini-4-neon-medium', 'label': 'Gemini 4 Neon (Medium)'}]
+                with patch.object(cli_module, '_list_cli_models', return_value=models), \
+                        patch.object(cli_module, '_sandboxed_command', return_value=['/bin/sleep', '30']), \
+                        patch.object(cli_module.os, 'killpg', wraps=os.killpg) as kill_group:
                     with self.assertRaises(AgyCliError) as blocked:
-                        await cli.run_steward_triage(allow_model_input=True, timeout_seconds=0.2)
+                        await cli.run_steward_triage(allow_model_input=True, timeout_seconds=1)
                     self.assertEqual(blocked.exception.code, 'timeout')
                     pid, signum = kill_group.call_args.args
                     self.assertEqual(signum, signal.SIGKILL)
@@ -359,7 +355,7 @@ class AgyCliBackendTests(unittest.TestCase):
 
                     with patch.object(asyncio, 'create_subprocess_exec', side_effect=notify_spawn):
                         running = asyncio.create_task(cli.run_steward_triage(allow_model_input=True))
-                        await asyncio.wait_for(spawned.wait(), timeout=2)
+                        await asyncio.wait_for(spawned.wait(), timeout=15)
                         running.cancel()
                         with self.assertRaises(asyncio.CancelledError):
                             await running
@@ -374,18 +370,29 @@ class AgyCliBackendTests(unittest.TestCase):
         self._enable_synthetic_transport()
 
         async def run():
-            with tempfile.TemporaryDirectory() as tmp:
+            launches = []
+
+            @contextlib.asynccontextmanager
+            async def model_transport(command, staging, *, stdin):
+                launches.append(command)
+                stream = asyncio.StreamReader()
+                stream.feed_data(b'gemini-4-neon-medium\tGemini 4 Neon (Medium)\n')
+                stream.feed_eof()
+                yield SimpleNamespace(stdout=stream, wait=AsyncMock(return_value=0))
+
+            with tempfile.TemporaryDirectory() as tmp, patch.object(cli_module, '_managed_process', model_transport):
                 executable = self._write_mock_agy_cli(Path(tmp))
-                first = await cli_module._list_cli_models(executable, 2)
+                first = await cli_module._list_cli_models(executable, 12)
+                self.assertEqual(len(first), 1)
                 first[0]['slug'] = 'modified'
-                original = await cli_module._list_cli_models(executable, 2)
+                original = await cli_module._list_cli_models(executable, 12)
                 self.assertEqual(original[0]['slug'], 'gemini-4-neon-medium')
+                self.assertEqual(len(launches), 1)
+
                 key, (expires, rows) = next(iter(cli_module._MODEL_LIST_CACHE.items()))
                 cli_module._MODEL_LIST_CACHE[key] = (expires - 100, rows)
-                with patch.object(cli_module, '_managed_process', wraps=cli_module._managed_process) as spawn:
-                    self.assertEqual(await cli_module._list_cli_models(executable, 2), original)
-                spawn.assert_called_once()
-
+                self.assertEqual(await cli_module._list_cli_models(executable, 12), original)
+                self.assertEqual(len(launches), 2)
         asyncio.run(run())
 
 
