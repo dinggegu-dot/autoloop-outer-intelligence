@@ -1,36 +1,29 @@
 # Autoloop × AGY SDK 四核 SuperAgent 架构说明
 
-本次升级把 DeepSeek SuperAgent 的「外层伞形自治 + 横向无冲突拆包」思想，与 **Google Antigravity (AGY) SDK（`google-antigravity`）** 的原生策略、预算熔断、结构化输出和生命周期钩子深度融合，核心解决两个长期痛点：
+原单进入澄清时，桌面可生成本机批量决策板和工作包依赖图（DAG）预览。选定答案后，界面把结果填入当前澄清。用户应核对草稿并明确同意本次澄清送模，再提交澄清和另行批准执行。飞书发送提醒，回到桌面原单完成这些操作。[原单交互](../../网页工作台/frontend/ticket_sections.js) · [工作台入口](../../网页工作台/server.py)
 
-1. **多 Agent 执行耗时暴涨**：废除旧版 7～9 轮串行开会与“负责人写初稿 → 执行者重写”双重落盘，切换为 **「横向无冲突并行 Worker ‖ 同步预热影子取证 Verifier」**，串行深度压缩为 **2 步**。
-2. **复杂任务确认繁琐与对比方案过重**：引入 **「五步前置确认漏斗 + 20 秒并发决策断面对比」**，静默自查先消化 60% 事实，可逆项默认先行，仅把 ≤ 4 个承重墙级分叉打成一张桌面/飞书一致的批量决策板，支持一键「全部按推荐方案直接开工」。
+## 现役流程
 
-## 四个核心 Agent 与代码映射
+决策板绑定工单版本和当前澄清，选项来自本机规则与固定对比示例。每轮最多 4 题、最多 2 轮。澄清许可和执行批准使用现役工单的授权流程，正式盲评照原单规则匿名展示与锁票。[确认漏斗](../../网页工作台/superagent/agy_sdk/confirmation_funnel.py) · [现役工作台实现](../../网页工作台/outer_workbench.py)
 
-| Agent | 源码入口 | 核心职责 | AGY SDK 原生能力 |
-| --- | --- | --- | --- |
-| **1. Super-Router（自治评估与拆包）** | `网页工作台/superagent/agy_sdk/confirmation_funnel.py`、`recon.py`、`spec_contrast.py` | 静默侦察背景、五步确认漏斗、20 秒正反并发对比、无冲突横向拆包 DAG | `LocalAgentConfig(agent_behavior=INTERACTIVE, response_schema=...)`、`SubagentConfig`、`@hooks.on_interaction` |
-| **2. Capability Worker（1..N 并行执行）** | `网页工作台/superagent/agy_sdk/agents.py`、`policies.py` | 独占 worktree 与写入路径前缀，一次性落盘并在 OS 隔离沙箱内自测 | `policy.deny_all()` + `policy.workspace_only()` + `RunCommandConfig(enable_sandbox=True)` + `BudgetConfig` |
-| **3. Shadow Verifier（影子取证验收）** | `网页工作台/superagent/agy_sdk/agents.py`、`hooks_bridge.py` | 与执行者同一秒并行预热用例，成品落盘 0 等待核验脚本/视觉/Diff，精准定位责任包快修 | 只读策略 + `@hooks.stop` 证据门禁 + `response_schema=ShadowVerifyModel` |
-| **4. Steward（旁路异步管家）** | `网页工作台/superagent/agy_sdk/agents.py` | 100% 跑在主交付链路之外：巡检卡死、分流 PR 审计意见、沉淀高频退回批注为候选规则 | `@hooks.on_tool_error` + `StewardAnalyzer`（仅经本人采纳才生效） |
+## SDK 适配器与验证范围
 
-## 确定性红线（绝不交给 Agent 放行）
+| 角色 | 可验证行为 | 边界 |
+| --- | --- | --- |
+| Super-Router | 本机规划生成结构化决策板、声明的工作包和依赖图 | SDK 默认限于只读规划，在线断面对比单独调用并要求本次模型输入授权 |
+| Capability Worker | 工作包申报写域，调度测试检查并行写域冲突和文件回执 | SDK 配置默认只读，在隔离环境验证。实际写入由宿主授权的执行器负责 |
+| Shadow Verifier | 启动预热回调、接收结果并记录结构化核验结果 | SDK 工具为只读核验，合成回调覆盖合流行为 |
+| Steward | 从合成的退回记录、审计意见和统计生成候选分析 | 候选仅供复核，配置和规则由本人确认 |
 
-- **L0 全自动免打扰**：授权目录只读侦察、独占 worktree 编码与 OS 沙箱自测、单步快修、共识合并。
-- **L1 乐观默认 + 假设账本**：中低风险细节按默认先行并记入 `assumption_log`，交付时在 Diff 旁置顶高亮供复核。
-- **L2 强制人工门禁**：破坏性命令、越权目录、新增外发接收方、超预算、合并 `main`，由 `policies.py` 强制冻结单分支等你拍板（兄弟分支照常并行跑完）。
+适配器测试覆盖依赖排序、独立工作并行、单分支暂停与计时，以及 SDK 配置和 hooks 接口。现役派工、验收与盲评继续使用工作台既有流程。合成测试的计时仅说明该测试输入和环境下的调度表现。[编排实现](../../网页工作台/superagent/agy_sdk/agents.py) · [策略实现](../../网页工作台/superagent/agy_sdk/policies.py) · [生命周期桥](../../网页工作台/superagent/agy_sdk/hooks_bridge.py)
 
-## 本机启用真实 AGY SDK 运行
+## 本机验证
 
-核心回归与离线编排在系统 Python 3.9 可直接运行；如需连接实时 AGY SDK 运行多 Agent，建议在独立 Python 3.11 / 3.12 虚拟环境安装依赖：
+已有对应依赖的隔离环境可从工作台目录运行以下检查。测试分别覆盖本机逻辑和已安装 SDK 的配置与钩子，使用合成输入。
 
 ~~~sh
-uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python -r requirements-agy.txt
+cd 网页工作台
+python -m unittest superagent.test_agy_superagent superagent.test_agy_orchestration_boundaries
 ~~~
 
-支持三种鉴权/运行方式（凭据仅留本机，严禁提交进仓库）：
-
-1. **Gemini API Key（默认推荐）**：前往 <https://aistudio.google.com/app/api-keys> 获取 Key，设置本机环境变量 `GEMINI_API_KEY`（或写入已被 `.gitignore` 忽略的本机 `.env`）。
-2. **Gemini Enterprise Agent Platform（原 Vertex AI）**：Express Mode 配置 `vertex=True` 与 API Key；Standard Mode 本机执行 `gcloud auth application-default login` 后配置 `project` 与 `location`。
-3. **本机离线模型（隐私不出本机）**：通过 `LiteRTAgentConfig`（如本机 Gemma 4 26B）或 `LocalOpenAIAgentConfig`（如本机 Ollama / LM Studio）运行。
+依赖版本见 [SDK 依赖](../../requirements-agy.txt)。正式工作台的启动、授权与回退见 [试点启动](../operations/pilot.md) 和 [正式升级与回退](../operations/formal-outer-canary.md)。

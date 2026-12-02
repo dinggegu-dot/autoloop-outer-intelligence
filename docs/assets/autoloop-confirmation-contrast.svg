@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1240" width="1280" height="1240" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
-<title id="title">五步复杂任务确认漏斗与 20 秒并发决策断面对比</title>
-<desc id="desc">上半部分展示五步前置确认漏斗：静默只读侦察、可逆性三桶分级、20 秒具象骨架预览、桌面与飞书一致的一键批量决策板、以及执行中单分支非阻塞 L2 门禁。下半部分展示升级后的三档精准对比机制：常规任务直走、复杂分歧并发 20 秒正反决策断面对比并自动收口共识、盲评退居双 worktree 并行专项通道。</desc>
+<title id="title">本机复杂任务确认漏斗与决策断面对比</title>
+<desc id="desc">桌面本机使用规则和固定对比示例预览决策板。选择填入本单澄清，送模与执行分别确认。在线对比适配器需本次输入授权。正式盲评使用独立锁票流程。</desc>
 <defs>
   <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L10 5L0 10Z" fill="#486674"/></marker>
   <marker id="arrow-green" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L10 5L0 10Z" fill="#176457"/></marker>
@@ -9,22 +9,22 @@
 <g font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
   <rect x="0" y="0" width="1280" height="1240" fill="#f3f6f7"/>
   <text x="48" y="76" font-size="45" font-weight="700" fill="#17313e">复杂确认漏斗 &amp; 并发决策断面对比</text>
-  <text x="50" y="118" font-size="21.5" fill="#3d5a68">把「接单追问 + 合同审批 + 方案选方向」三次打断融合成唯一一次 30 秒结构化点选，且彻底废除双写初稿。</text>
+  <text x="50" y="118" font-size="21.5" fill="#3d5a68">桌面原单在本机预览推荐项。选择填入澄清草稿，送模和执行分别确认。</text>
 
   <!-- Section 1: Five-Step Confirmation Funnel -->
   <rect x="38" y="148" width="1204" height="536" rx="18" fill="#ffffff" stroke="#cfdee3" stroke-width="1.5"/>
   <rect x="39" y="149" width="1202" height="58" rx="17" fill="#e6eef8"/>
   <rect x="39" y="184" width="1202" height="23" fill="#e6eef8"/>
-  <text x="64" y="187" font-size="26" font-weight="700" fill="#28578a">一、五步前置确认漏斗（把 15 个未知压缩成 1 张 3 秒点选板）</text>
+  <text x="64" y="187" font-size="26" font-weight="700" fill="#28578a">一、桌面原单的本机确认流程</text>
   <text x="1216" y="186" font-size="16.5" fill="#3d5a68" text-anchor="end">单轮上限 ≤ 4 题 · 硬上限 ≤ 2 轮</text>
 
   <!-- Step 1 -->
   <rect x="64" y="232" width="248" height="168" rx="14" fill="#eef4fa" stroke="#9cb7d7" stroke-width="1.4"/>
-  <text x="82" y="264" font-size="20" font-weight="700" fill="#28578a">1. 静默侦察（10s）</text>
-  <text x="82" y="294" font-size="15.5" fill="#3d5a68">只读扫仓库、AGENTS.md、</text>
-  <text x="82" y="318" font-size="15.5" fill="#3d5a68">参考目录、历史退回偏好与</text>
-  <text x="82" y="342" font-size="15.5" fill="#3d5a68">30 天统计；先查明 60% 事</text>
-  <text x="82" y="366" font-size="15.5" fill="#3d5a68">实，附出处绝不问废话。</text>
+  <text x="82" y="264" font-size="20" font-weight="700" fill="#28578a">1. 从原单读取</text>
+  <text x="82" y="294" font-size="15.5" fill="#3d5a68">使用本单目标和验收要求，</text>
+  <text x="82" y="318" font-size="15.5" fill="#3d5a68">按本机规则识别可能</text>
+  <text x="82" y="342" font-size="15.5" fill="#3d5a68">影响范围和后续工作的</text>
+  <text x="82" y="366" font-size="15.5" fill="#3d5a68">关键待确认项。</text>
   <path d="M312 316 H350" fill="none" stroke="#486674" stroke-width="2.4" marker-end="url(#arrow)"/>
 
   <!-- Step 2: Three buckets -->
@@ -33,86 +33,86 @@
   <rect x="368" y="276" width="290" height="32" rx="8" fill="#e5f1eb"/>
   <text x="380" y="297" font-size="14.5" font-weight="700" fill="#176457">L0 自动默认：可逆细节直接采用</text>
   <rect x="368" y="316" width="290" height="32" rx="8" fill="#faf2e5"/>
-  <text x="380" y="337" font-size="14.5" font-weight="700" fill="#775221">L1 假设账本：先做，Diff 置顶复核</text>
+  <text x="380" y="337" font-size="14.5" font-weight="700" fill="#775221">L1 假设账本：记录建议假设</text>
   <rect x="368" y="356" width="290" height="32" rx="8" fill="#fdf0ea"/>
-  <text x="380" y="377" font-size="14.5" font-weight="700" fill="#a44930">L2 承重墙分叉：仅 2～4 题上决策板</text>
+  <text x="380" y="377" font-size="14.5" font-weight="700" fill="#a44930">L2 关键分叉：每轮最多 4 题</text>
   <path d="M674 316 H712" fill="none" stroke="#486674" stroke-width="2.4" marker-end="url(#arrow)"/>
 
   <!-- Step 3 -->
   <rect x="714" y="232" width="234" height="168" rx="14" fill="#f0ebf6" stroke="#c0aed3" stroke-width="1.4"/>
-  <text x="732" y="264" font-size="20" font-weight="700" fill="#645281">3. 骨架 + 对比合体</text>
-  <text x="732" y="294" font-size="15.5" fill="#3d5a68">20 秒先出影响模块与</text>
-  <text x="732" y="318" font-size="15.5" fill="#3d5a68">页面/接口骨架；路线分</text>
-  <text x="732" y="342" font-size="15.5" fill="#3d5a68">叉联动下方并发对比，</text>
-  <text x="732" y="366" font-size="15.5" fill="#3d5a68">直接变成 A/B 选项。</text>
+  <text x="732" y="264" font-size="20" font-weight="700" fill="#645281">3. 预览与方案</text>
+  <text x="732" y="294" font-size="15.5" fill="#3d5a68">先看预计涉及的模块，</text>
+  <text x="732" y="318" font-size="15.5" fill="#3d5a68">复杂路线可出现两个</text>
+  <text x="732" y="342" font-size="15.5" fill="#3d5a68">本机固定方案示例，</text>
+  <text x="732" y="366" font-size="15.5" fill="#3d5a68">并列显示主要差异。</text>
   <path d="M948 316 H986" fill="none" stroke="#486674" stroke-width="2.4" marker-end="url(#arrow)"/>
 
   <!-- Step 4 -->
   <rect x="988" y="232" width="228" height="168" rx="14" fill="#e5f1eb" stroke="#80b19f" stroke-width="1.5"/>
-  <text x="1006" y="264" font-size="20" font-weight="700" fill="#176457">4. 一键批量决策板</text>
-  <text x="1006" y="294" font-size="15.5" fill="#3d5a68">桌面与飞书同步卡片：</text>
-  <text x="1006" y="318" font-size="15.5" fill="#3d5a68">每题预选推荐项 + 1 句</text>
-  <text x="1006" y="342" font-size="15.5" fill="#3d5a68">后果对比 + 顶部一键</text>
-  <text x="1006" y="366" font-size="15.5" font-weight="700" fill="#176457">「全部按推荐直接开工」</text>
+  <text x="1006" y="264" font-size="20" font-weight="700" fill="#176457">4. 选定澄清内容</text>
+  <text x="1006" y="294" font-size="15.5" fill="#3d5a68">桌面原单预选推荐项，</text>
+  <text x="1006" y="318" font-size="15.5" fill="#3d5a68">可逐项修改或写补充。</text>
+  <text x="1006" y="342" font-size="15.5" fill="#3d5a68">确认结果先填入草稿，</text>
+  <text x="1006" y="366" font-size="15.5" font-weight="700" fill="#176457">检查后再许可送模。</text>
 
   <!-- Step 5 bottom bar inside Section 1 -->
   <rect x="64" y="426" width="1152" height="232" rx="14" fill="#f7fafb" stroke="#cfe0e6" stroke-width="1.3"/>
-  <text x="86" y="460" font-size="21" font-weight="700" fill="#17313e">5. 决策板示例与执行中「单分支非阻塞确认」</text>
+  <text x="86" y="460" font-size="21" font-weight="700" fill="#17313e">5. 决策板示例与原单授权</text>
 
   <!-- Mock Decision Board Preview -->
   <rect x="86" y="478" width="668" height="158" rx="11" fill="#ffffff" stroke="#b9d0dc" stroke-width="1.3"/>
-  <text x="106" y="506" font-size="15.5" font-weight="700" fill="#28578a">已自动查明 8 项背景 · 5 项按默认推进 · 仅剩 2 个关键分叉（已预选推荐项）</text>
+  <text x="106" y="506" font-size="15.5" font-weight="700" fill="#28578a">示例：已给出推荐项与关键取舍，实际内容以工单预览为准。</text>
   <rect x="106" y="518" width="628" height="44" rx="8" fill="#eef7f3" stroke="#9cbeae" stroke-width="1.1"/>
-  <text x="120" y="538" font-size="14.5" font-weight="700" fill="#176457">① 核心架构路线（对比 3 处差异）  [● 推荐：增量模块零回归]   [○ 备选：独立抽象层]</text>
-  <text x="120" y="556" font-size="13.5" fill="#3d5a68">后果对比：增量路线交付快 2 倍且零旧口退化；抽象层长期扩展强但联调面更大</text>
+  <text x="120" y="538" font-size="14.5" font-weight="700" fill="#176457">① 核心架构路线  [● 推荐：增量模块]  [○ 备选：独立抽象层]</text>
+  <text x="120" y="556" font-size="13.5" fill="#3d5a68">增量路线沿用现有结构。独立抽象层便于扩展，涉及更多联调。</text>
   <rect x="106" y="572" width="232" height="44" rx="9" fill="#176457"/>
-  <text x="222" y="599" font-size="15.5" font-weight="700" fill="#ffffff" text-anchor="middle">★ 全部按推荐方案直接开工</text>
+  <text x="222" y="599" font-size="15.5" font-weight="700" fill="#ffffff" text-anchor="middle">采用本轮推荐选项</text>
   <rect x="354" y="572" width="166" height="44" rx="9" fill="#ffffff" stroke="#aec3cd" stroke-width="1.2"/>
-  <text x="437" y="599" font-size="15" font-weight="700" fill="#2b5062" text-anchor="middle">按当前选择提交</text>
-  <text x="536" y="599" font-size="14.5" fill="#527080">支持桌面单壳 &amp; 飞书双端</text>
+  <text x="437" y="599" font-size="15" font-weight="700" fill="#2b5062" text-anchor="middle">采用当前选择</text>
+  <text x="536" y="599" font-size="14.5" fill="#527080">从桌面原单操作</text>
 
   <!-- Branch-Isolated L2 Pause Preview -->
   <rect x="774" y="478" width="420" height="158" rx="11" fill="#fffaf3" stroke="#dec8a8" stroke-width="1.3"/>
-  <text x="794" y="508" font-size="17" font-weight="700" fill="#775221">执行中途撞到意外分叉怎么办？</text>
-  <text x="794" y="538" font-size="15" fill="#3d5a68">· Worker A 命中 L2 门禁 → 仅冻结 A 分支弹 1 题卡</text>
-  <text x="794" y="566" font-size="15" fill="#3d5a68">· Worker B / C 兄弟包 → 照常横向并行跑完不卡死</text>
-  <text x="794" y="594" font-size="15" fill="#3d5a68">· 非破坏性小歧义 → 记入假设账本，交付 Diff 复核</text>
-  <text x="794" y="620" font-size="14.5" font-weight="700" fill="#8e4e19">通过 AGY SDK @hooks.on_interaction 原生桥接</text>
+  <text x="794" y="508" font-size="17" font-weight="700" fill="#775221">提交和批准是两步操作</text>
+  <text x="794" y="538" font-size="15" fill="#3d5a68">· 确认会把选择填入原单澄清草稿</text>
+  <text x="794" y="566" font-size="15" fill="#3d5a68">· 核对内容，并同意本次澄清送入模型</text>
+  <text x="794" y="594" font-size="15" fill="#3d5a68">· 提交澄清，待原单另行批准执行</text>
+  <text x="794" y="620" font-size="14.5" font-weight="700" fill="#8e4e19">飞书只发提醒，返回桌面继续</text>
 
   <!-- Section 2: Targeted Parallel Spec-Slice Contrast -->
   <rect x="38" y="712" width="1204" height="492" rx="18" fill="#ffffff" stroke="#cfdee3" stroke-width="1.5"/>
   <rect x="39" y="713" width="1202" height="58" rx="17" fill="#e5f1eb"/>
   <rect x="39" y="748" width="1202" height="23" fill="#e5f1eb"/>
-  <text x="64" y="751" font-size="26" font-weight="700" fill="#176457">二、旧对比方案升级：三档精准对抗（20 秒并发决策断面对比）</text>
-  <text x="1216" y="750" font-size="16.5" fill="#3d5a68" text-anchor="end">只对真分歧比断面，绝不写两遍成品</text>
+  <text x="64" y="751" font-size="26" font-weight="700" fill="#176457">二、方案对比的三种入口</text>
+  <text x="1216" y="750" font-size="16.5" fill="#3d5a68" text-anchor="end">本机规则、在线适配器与正式盲评</text>
 
   <!-- Tier 1: Routine Skip -->
   <rect x="64" y="796" width="248" height="380" rx="14" fill="#f3f8f6" stroke="#9cbeae" stroke-width="1.4"/>
-  <text x="82" y="832" font-size="17.5" font-weight="700" fill="#176457">档位 1 · 常规任务 (~70%)</text>
-  <text x="82" y="864" font-size="16" font-weight="700" fill="#17313e">跳过方案对比</text>
-  <text x="82" y="896" font-size="15.5" fill="#3d5a68">直接进主执行 ‖ 影子取证</text>
-  <text x="82" y="922" font-size="15.5" fill="#3d5a68">高速通道，一次性落盘并</text>
-  <text x="82" y="948" font-size="15.5" fill="#3d5a68">秒级过检。</text>
+  <text x="82" y="832" font-size="17.5" font-weight="700" fill="#176457">本机规则 · 常规场景</text>
+  <text x="82" y="864" font-size="16" font-weight="700" fill="#17313e">按规则整理待确认项</text>
+  <text x="82" y="896" font-size="15.5" fill="#3d5a68">从原单生成本机预览，</text>
+  <text x="82" y="922" font-size="15.5" fill="#3d5a68">简单场景只列默认项</text>
+  <text x="82" y="948" font-size="15.5" fill="#3d5a68">和必要的确认问题。</text>
   <rect x="82" y="984" width="212" height="68" rx="10" fill="#ffffff" stroke="#bdd9cc" stroke-width="1.2"/>
-  <text x="188" y="1014" font-size="16" font-weight="700" fill="#176457" text-anchor="middle">端到端耗时</text>
-  <text x="188" y="1040" font-size="19" font-weight="700" fill="#17313e" text-anchor="middle">≈ 单 Agent 1.1x</text>
-  <text x="82" y="1090" font-size="14.5" fill="#527080">旧版盲目开会：4x ～ 6x</text>
-  <text x="82" y="1116" font-size="14.5" fill="#527080">新版零冗余排队，免打扰。</text>
+  <text x="188" y="1014" font-size="16" font-weight="700" fill="#176457" text-anchor="middle">本机预览</text>
+  <text x="188" y="1040" font-size="19" font-weight="700" fill="#17313e" text-anchor="middle">固定示例</text>
+  <text x="82" y="1090" font-size="14.5" fill="#527080">随原单版本重新核对。</text>
+  <text x="82" y="1116" font-size="14.5" fill="#527080">模型调用走原单许可。</text>
 
   <!-- Tier 2: Parallel Spec-Slice Contrast -->
   <rect x="334" y="796" width="644" height="380" rx="14" fill="#fbfcfc" stroke="#9cb7d7" stroke-width="1.5"/>
-  <text x="354" y="832" font-size="20" font-weight="700" fill="#28578a">档位 2 · 复杂取舍 (~25%)：20 秒并发决策断面对比</text>
+  <text x="354" y="832" font-size="20" font-weight="700" fill="#28578a">在线断面对比 · 独立 SDK 适配器</text>
 
   <!-- Two parallel proposers -->
   <rect x="354" y="856" width="256" height="104" rx="11" fill="#e6eef8" stroke="#789ccc" stroke-width="1.4"/>
   <text x="370" y="885" font-size="18" font-weight="700" fill="#28578a">务实落地派（Builder）</text>
-  <text x="370" y="912" font-size="14.5" fill="#3d5a68">最小改动、零回归、最快交付</text>
-  <text x="370" y="936" font-size="14.5" fill="#527080">限 ≤ 400 字结构化断面卡</text>
+  <text x="370" y="912" font-size="14.5" fill="#3d5a68">从改动范围和交付成本给选项</text>
+  <text x="370" y="936" font-size="14.5" fill="#527080">返回结构化断面</text>
 
   <rect x="354" y="984" width="256" height="104" rx="11" fill="#f0ebf6" stroke="#ad99cb" stroke-width="1.4"/>
   <text x="370" y="1013" font-size="18" font-weight="700" fill="#645281">高上限挑战派（Challenger）</text>
-  <text x="370" y="1040" font-size="14.5" fill="#3d5a68">信息隔离、专挑暗坑与具体反例</text>
-  <text x="370" y="1064" font-size="14.5" fill="#527080">与 Builder asyncio.gather 并发</text>
+  <text x="370" y="1040" font-size="14.5" fill="#3d5a68">从扩展性、风险和反例给选项</text>
+  <text x="370" y="1064" font-size="14.5" fill="#527080">可与 Builder 并发</text>
 
   <!-- Arrows to Arbitrator -->
   <path d="M610 908 H644 V972 H670" fill="none" stroke="#486674" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#arrow)"/>
@@ -122,25 +122,25 @@
   <rect x="672" y="886" width="286" height="176" rx="12" fill="#fffaf0" stroke="#cfb18b" stroke-width="1.5"/>
   <text x="690" y="918" font-size="19" font-weight="700" fill="#775221">分歧裁判（Arbitrator）</text>
   <rect x="688" y="934" width="254" height="50" rx="8" fill="#e5f1eb"/>
-  <text x="700" y="955" font-size="14.5" font-weight="700" fill="#176457">共识 → 自动融合避坑点直走</text>
-  <text x="700" y="975" font-size="13.5" fill="#3d5a68">0 人工打扰，直接交执行者落盘</text>
+  <text x="700" y="955" font-size="14.5" font-weight="700" fill="#176457">共识 → 汇总风险提示</text>
+  <text x="700" y="975" font-size="13.5" fill="#3d5a68">保留推荐项供预览复核</text>
   <rect x="688" y="996" width="254" height="52" rx="8" fill="#fdf0ea"/>
-  <text x="700" y="1017" font-size="14.5" font-weight="700" fill="#a44930">真分歧 → 提炼 ≤ 3 条差异</text>
-  <text x="700" y="1037" font-size="13.5" fill="#3d5a68">挂入决策板一键点选后只写一遍</text>
+  <text x="700" y="1017" font-size="14.5" font-weight="700" fill="#a44930">分歧 → 提炼至多 3 条差异</text>
+  <text x="700" y="1037" font-size="13.5" fill="#3d5a68">供决策板呈现选项</text>
 
-  <text x="354" y="1136" font-size="14.5" font-weight="700" fill="#28578a">关键收益：耗时 ≈ 20 秒（两路并发取最大值）；彻底告别负责人写初稿与执行者重写。</text>
+  <text x="354" y="1136" font-size="14.5" font-weight="700" fill="#28578a">桌面预览使用本机规则。在线适配器须取得本次模型输入授权。</text>
 
   <!-- Tier 3: Opt-in Parallel Blind Review -->
   <rect x="1000" y="796" width="216" height="380" rx="14" fill="#f7f4fb" stroke="#c0aed3" stroke-width="1.4"/>
-  <text x="1016" y="832" font-size="16.5" font-weight="700" fill="#645281">档位 3 · 专项盲评 (~5%)</text>
-  <text x="1018" y="864" font-size="15.5" font-weight="700" fill="#17313e">高主观 / 模型横评</text>
-  <text x="1018" y="896" font-size="15" fill="#3d5a68">手动开启，双 worktree</text>
-  <text x="1018" y="922" font-size="15" fill="#3d5a68">100% 真并行执行。</text>
+  <text x="1016" y="832" font-size="16.5" font-weight="700" fill="#645281">正式盲评 · 原单</text>
+  <text x="1018" y="864" font-size="15.5" font-weight="700" fill="#17313e">按原单规则呈现</text>
+  <text x="1018" y="896" font-size="15" fill="#3d5a68">锁票前匿名展示，</text>
+  <text x="1018" y="922" font-size="15" fill="#3d5a68">锁票后按规则核对。</text>
   <rect x="1018" y="954" width="180" height="72" rx="10" fill="#ffffff" stroke="#d5c6e6" stroke-width="1.2"/>
-  <text x="1108" y="985" font-size="15" font-weight="700" fill="#645281" text-anchor="middle">并行耗时</text>
-  <text x="1108" y="1012" font-size="18" font-weight="700" fill="#17313e" text-anchor="middle">2x → 1x</text>
-  <text x="1018" y="1064" font-size="14.5" fill="#527080">结果自动回流 30 天</text>
-  <text x="1018" y="1090" font-size="14.5" fill="#527080">小队统计账本，反哺</text>
-  <text x="1018" y="1116" font-size="14.5" fill="#527080">Super-Router 选模。</text>
+  <text x="1108" y="985" font-size="15" font-weight="700" fill="#645281" text-anchor="middle">锁票前</text>
+  <text x="1108" y="1012" font-size="18" font-weight="700" fill="#17313e" text-anchor="middle">匿名</text>
+  <text x="1018" y="1064" font-size="14.5" fill="#527080">计时和两路来源</text>
+  <text x="1018" y="1090" font-size="14.5" fill="#527080">按正式盲评规则</text>
+  <text x="1018" y="1116" font-size="14.5" fill="#527080">核对对应回执。</text>
 </g>
 </svg>
