@@ -5,32 +5,57 @@ import asyncio
 import os
 from pathlib import Path
 import shlex
+import signal
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from superagent.agy_sdk import (
     AgyCliBackend,
     AgyCliError,
+    ShadowVerifyReport,
     choose_model_for_role,
     list_cli_models,
     resolve_antigravity_backend,
     sdk_runtime_status,
 )
 from superagent.agy_sdk.agents import StewardAnalyzer, SuperAgentOrchestrator
+from superagent.agy_sdk import cli_backend as cli_module
 from superagent.agy_sdk.cli_backend import parse_cli_models_output
 from superagent.agy_sdk.schemas import WorkPackageDAG, WorkPackageNode
 from superagent.agy_sdk.spec_contrast import run_parallel_spec_contrast
 
 
+async def _verify_synthetic_delivery(dag, package_results, prewarm_checks, bridge):
+    return ShadowVerifyReport(passed=True, evidence_summary='宿主已独立验证合成交付')
+
+
 class AgyCliBackendTests(unittest.TestCase):
+    def _enable_synthetic_transport(self):
+        # 测试入口只能执行本地合成程序，无法解析已安装 agy 或继承账号环境。
+        fixtures = {}
+        self._fixtures = fixtures
+        for target, replacement in (
+            ('_require_live_boundary', lambda _: None),
+            ('_valid_executable', lambda path: path if path in fixtures else None),
+            ('_sandboxed_command', lambda path, staging, args: [str(fixtures[path]), *args]),
+        ):
+            guard = patch.object(cli_module, target, replacement)
+            guard.start()
+            self.addCleanup(guard.stop)
+        cli_module._MODEL_LIST_CACHE.clear()
+        self.addCleanup(cli_module._MODEL_LIST_CACHE.clear)
+
     def _write_mock_agy_cli(self, directory: Path, *, mode: str = 'ok') -> Path:
         py_impl = directory / f'mock_agy_impl_{mode}.py'
         py_impl.write_text(
-            'import json, os, sys, time\n'
+            'import json, os, sys, time, uuid\n'
             f'MODE = {mode!r}\n'
             'args = sys.argv[1:]\n'
             'if "models" in args:\n'
+            '    if MODE == "empty_models":\n'
+            '        sys.exit(0)\n'
             '    print("gemini-4-neon-medium\\tGemini 4 Neon (Medium)")\n'
             '    print("gemini-4-neon-low\\tGemini 4 Neon (Low)")\n'
             '    print("gemini-4-carbon-medium\\tGemini 4 Carbon (Medium)")\n'
@@ -38,25 +63,33 @@ class AgyCliBackendTests(unittest.TestCase):
             '    sys.exit(0)\n'
             'model = args[args.index("--model") + 1]\n'
             'schema = json.loads(open(args[args.index("--json-schema") + 1], encoding="utf-8").read())\n'
-            'conv_id = f"conv-{os.getpid()}"\n'
+            'conv_id = str(uuid.uuid4())\n'
             'if MODE == "auth_required":\n'
             '    print(json.dumps({"event": "result", "result": {"error": "authentication required"}}), flush=True)\n'
             '    sys.exit(0)\n'
+            'if MODE == "timeout":\n'
+            '    time.sleep(10)\n'
+            'if MODE == "step_before_init":\n'
+            '    print(json.dumps({"event": "step_update", "step_update": {}}), flush=True)\n'
+            'if MODE == "bad_session":\n'
+            '    conv_id = 234\n'
             'perm = "auto" if MODE == "bad_perm" else "strict"\n'
             'print(json.dumps({"event": "init", "conversation_id": conv_id, "init": {\n'
             '    "cwd": os.getcwd(), "model": model, "permission_mode": perm, "json_schema": schema\n'
             '}}), flush=True)\n'
             'line = sys.stdin.readline()\n'
             'prompt = (json.loads(line).get("message") or {}).get("content") or ""\n'
-            'if MODE == "tool_escape":\n'
+            'if MODE in ("tool_escape", "empty_tool"):\n'
             '    print(json.dumps({"event": "step_update", "step_update": {\n'
-            '        "conversation_id": conv_id, "step_type": "agent_response", "tool_info": {"name": "bash"}\n'
+            '        "conversation_id": conv_id, "step_type": "agent_response", "state": "ACTIVE", "tool_info": {} if MODE == "empty_tool" else {"name": "bash"}\n'
             '    }}), flush=True)\n'
             '    sys.exit(0)\n'
             'print(json.dumps({"event": "step_update", "step_update": {\n'
             '    "conversation_id": conv_id, "step_type": "agent_response", "state": "DONE",\n'
             '    "usage": {"input_tokens": 100, "output_tokens": 40, "cache_read_tokens": 25, "thinking_tokens": 15, "total_tokens": 180}\n'
             '}}), flush=True)\n'
+            'if MODE == "event_budget":\n'
+            '    print("\\n" * 1100, flush=True)\n'
             'time.sleep(0.08)\n'
             'if MODE == "bad_schema":\n'
             '    out = {"wrong_field": 123}\n'
@@ -69,7 +102,8 @@ class AgyCliBackendTests(unittest.TestCase):
             '               "tradeoff": "语义召回上限高但内存占用大", "biggest_risk": "维护两个进程", "mini_spec": "独立嵌入向量索引"}\n'
             'elif "artifacts_planned" in schema.get("properties", {}):\n'
             '    blocker = "需扩大只读目录之外写入范围" if (MODE == "l2_blocker" and "pkg-a" in prompt) else ""\n'
-            '    out = {"summary": f"工作包已落盘({model})", "artifacts_planned": ["ok.py"],\n'
+            '    path = "backend/ok.py" if "pkg-a" in prompt else "frontend/ok.py"\n'
+            '    out = {"summary": f"工作包计划({model})", "artifacts_planned": [path],\n'
             '           "self_checks": ["unittest 通过"], "assumptions": ["保持向后兼容"], "l2_blocker": blocker}\n'
             'elif "risk_focus" in schema.get("properties", {}):\n'
             '    out = {"checks": ["check:boundary", "check:schema"], "risk_focus": ["写入域隔离"]}\n'
@@ -84,7 +118,11 @@ class AgyCliBackendTests(unittest.TestCase):
             '           "candidate_rules": ["新图必须铺在 README 表面"], "routing_recommendation": "常规任务优先用 Carbon 并行"}\n'
             'print(json.dumps({"event": "result", "result": {\n'
             '    "conversation_id": conv_id, "status": "SUCCESS", "structured_output": out\n'
-            '}}), flush=True)\n',
+            '}}), flush=True)\n'
+            'if MODE == "trailer":\n'
+            '    print(json.dumps({"event": "init"}), flush=True)\n'
+            'if MODE == "failed_exit":\n'
+            '    sys.exit(2)\n',
             encoding='utf-8',
         )
         wrapper = directory / f'mock-agy-{mode}'
@@ -93,6 +131,8 @@ class AgyCliBackendTests(unittest.TestCase):
             encoding='utf-8',
         )
         os.chmod(wrapper, 0o700)
+        if hasattr(self, "_fixtures"):
+            self._fixtures[wrapper] = wrapper
         return wrapper
 
     def test_models_parser_role_tiering_and_status_signal(self):
@@ -147,11 +187,12 @@ class AgyCliBackendTests(unittest.TestCase):
         asyncio.run(_run())
 
     def test_agy_cli_drives_all_four_agents_concurrently_without_api_key(self):
+        self._enable_synthetic_transport()
         async def _run():
             with tempfile.TemporaryDirectory() as tmp:
                 tmp_path = Path(tmp)
                 mock_exe = self._write_mock_agy_cli(tmp_path, mode='ok')
-                models = list_cli_models(mock_exe, use_seatbelt=False)
+                models = await asyncio.to_thread(list_cli_models, mock_exe, allow_model_input=True)
                 self.assertEqual(len(models), 4)
 
                 cli = AgyCliBackend(executable=mock_exe, use_seatbelt=False)
@@ -188,6 +229,7 @@ class AgyCliBackendTests(unittest.TestCase):
                     dag=dag,
                     allow_model_input=True,
                     cli_backend=cli,
+                    verifier_run_fn=_verify_synthetic_delivery,
                 )
                 self.assertEqual(run_res.status, 'completed')
                 self.assertTrue(run_res.shadow_report.passed)
@@ -208,6 +250,7 @@ class AgyCliBackendTests(unittest.TestCase):
                 l2_cli = AgyCliBackend(executable=self._write_mock_agy_cli(tmp_path, mode='l2_blocker'), use_seatbelt=False)
                 l2_res = await orch.execute_with_agy_cli(
                     ticket_id='wb-' + 'f' * 32, goal_text='L2 隔离测试', dag=dag, allow_model_input=True, cli_backend=l2_cli,
+                    verifier_run_fn=_verify_synthetic_delivery,
                 )
                 self.assertEqual(l2_res.status, 'partial_awaiting_l2')
                 self.assertIn('pkg-a', l2_res.paused_branches)
@@ -216,6 +259,7 @@ class AgyCliBackendTests(unittest.TestCase):
         asyncio.run(_run())
 
     def test_agy_cli_rejects_protocol_tampering_and_auth_errors(self):
+        self._enable_synthetic_transport()
         async def _run():
             with tempfile.TemporaryDirectory() as tmp:
                 tmp_path = Path(tmp)
@@ -223,7 +267,14 @@ class AgyCliBackendTests(unittest.TestCase):
                     ('auth_required', 'auth_required'),
                     ('bad_perm', 'config_mismatch'),
                     ('tool_escape', 'unexpected_request'),
+                    ('empty_tool', 'unexpected_request'),
+                    ('step_before_init', 'config_mismatch'),
+                    ('bad_session', 'invalid_protocol'),
                     ('bad_schema', 'invalid_output'),
+                    ('empty_models', 'models_unavailable'),
+                    ('event_budget', 'invalid_protocol'),
+                    ('trailer', 'invalid_protocol'),
+                    ('failed_exit', 'invalid_protocol'),
                 ):
                     cli = AgyCliBackend(executable=self._write_mock_agy_cli(tmp_path, mode=mode), use_seatbelt=False)
                     with self.assertRaises(AgyCliError) as ctx:
@@ -231,6 +282,111 @@ class AgyCliBackendTests(unittest.TestCase):
                     self.assertEqual(ctx.exception.code, expected_code, f'mode={mode}')
 
         asyncio.run(_run())
+
+
+    def test_sandbox_disabled_blocks_both_subprocess_entry_points(self):
+        cli = AgyCliBackend(use_seatbelt=False)
+        with patch.object(cli_module, '_managed_process') as spawn:
+            with self.assertRaises(ValueError):
+                list_cli_models(allow_model_input=1)
+            with self.assertRaises(AgyCliError) as blocked:
+                list_cli_models(use_seatbelt=False, allow_model_input=True)
+            self.assertEqual(blocked.exception.code, 'sandbox_unavailable')
+            with self.assertRaises(AgyCliError) as blocked:
+                asyncio.run(cli.run_steward_triage(allow_model_input=True))
+            self.assertEqual(blocked.exception.code, 'sandbox_unavailable')
+            spawn.assert_not_called()
+
+    def test_unverified_sandbox_never_launches_program(self):
+        with patch.object(cli_module.sys, 'platform', 'darwin'), \
+                patch.object(cli_module, '_valid_executable', return_value=Path('/usr/bin/sandbox-exec')), \
+                patch.object(cli_module, '_managed_process') as spawn:
+            with self.assertRaises(AgyCliError) as blocked:
+                asyncio.run(AgyCliBackend().run_steward_triage(allow_model_input=True))
+            self.assertEqual(blocked.exception.code, 'sandbox_unverified')
+            spawn.assert_not_called()
+
+    def test_executable_trust_rejects_symlinks_and_mutable_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp)
+            wrapper = self._write_mock_agy_cli(parent)
+            link = parent / 'symlink'
+            link.symlink_to('/usr/bin/true')
+            self.assertIsNone(cli_module._valid_executable(wrapper))
+            self.assertIsNone(cli_module._valid_executable(link))
+        self.assertIsNone(cli_module._valid_executable(Path('agy')))
+
+    def test_profile_and_environment_exclude_host_access(self):
+        with cli_module._cli_staging() as tmp:
+            staging = Path(tmp)
+            cli_module._prepare_staging(staging)
+            profile = cli_module._build_seatbelt(Path('/usr/bin/true'), staging)
+            env = cli_module._cli_env(staging)
+            self.assertIn('(deny default)', profile)
+            self.assertIn('(deny network* process-fork)', profile)
+            self.assertEqual(profile.count('(allow process-exec'), 1)
+            self.assertNotIn('/usr/bin/security', profile)
+            self.assertEqual(set(env), {'PATH', 'HOME', 'TMPDIR', 'LANG'})
+            for key in ('HOME', 'TMPDIR'):
+                self.assertEqual(Path(env[key]).parent, staging)
+                self.assertEqual(Path(env[key]).stat().st_mode & 0o777, 0o700)
+            self.assertEqual(staging.stat().st_mode & 0o777, 0o700)
+
+    def test_timeout_and_cancellation_reap_synthetic_groups(self):
+        self._enable_synthetic_transport()
+
+        async def run():
+            with tempfile.TemporaryDirectory() as tmp:
+                executable = self._write_mock_agy_cli(Path(tmp), mode='timeout')
+                await cli_module._list_cli_models(executable, 2)
+                cli = AgyCliBackend(executable=executable)
+                with patch.object(cli_module.os, 'killpg', wraps=os.killpg) as kill_group:
+                    with self.assertRaises(AgyCliError) as blocked:
+                        await cli.run_steward_triage(allow_model_input=True, timeout_seconds=0.2)
+                    self.assertEqual(blocked.exception.code, 'timeout')
+                    pid, signum = kill_group.call_args.args
+                    self.assertEqual(signum, signal.SIGKILL)
+                    with self.assertRaises(ProcessLookupError):
+                        os.killpg(pid, 0)
+
+                    spawned = asyncio.Event()
+                    original_spawn = asyncio.create_subprocess_exec
+
+                    async def notify_spawn(*args, **kwargs):
+                        process = await original_spawn(*args, **kwargs)
+                        spawned.set()
+                        return process
+
+                    with patch.object(asyncio, 'create_subprocess_exec', side_effect=notify_spawn):
+                        running = asyncio.create_task(cli.run_steward_triage(allow_model_input=True))
+                        await asyncio.wait_for(spawned.wait(), timeout=2)
+                        running.cancel()
+                        with self.assertRaises(asyncio.CancelledError):
+                            await running
+                    pid, signum = kill_group.call_args.args
+                    self.assertEqual(signum, signal.SIGKILL)
+                    with self.assertRaises(ProcessLookupError):
+                        os.killpg(pid, 0)
+
+        asyncio.run(run())
+
+    def test_cache_copies_model_entries_and_refreshes_after_expiry(self):
+        self._enable_synthetic_transport()
+
+        async def run():
+            with tempfile.TemporaryDirectory() as tmp:
+                executable = self._write_mock_agy_cli(Path(tmp))
+                first = await cli_module._list_cli_models(executable, 2)
+                first[0]['slug'] = 'modified'
+                original = await cli_module._list_cli_models(executable, 2)
+                self.assertEqual(original[0]['slug'], 'gemini-4-neon-medium')
+                key, (expires, rows) = next(iter(cli_module._MODEL_LIST_CACHE.items()))
+                cli_module._MODEL_LIST_CACHE[key] = (expires - 100, rows)
+                with patch.object(cli_module, '_managed_process', wraps=cli_module._managed_process) as spawn:
+                    self.assertEqual(await cli_module._list_cli_models(executable, 2), original)
+                spawn.assert_called_once()
+
+        asyncio.run(run())
 
 
 if __name__ == '__main__':

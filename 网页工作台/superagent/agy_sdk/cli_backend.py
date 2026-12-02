@@ -1,37 +1,35 @@
-"""免 API Key 的 Google Antigravity (`agy` CLI) 异步并发执行适配器。
-
-核心能力与边界：
-1. 直接复用本机 macOS 钥匙串中的 Antigravity Google 账号登录态，无需任何 GEMINI_API_KEY；
-2. 复用 goal_antigravity 的 Seatbelt OS 隔离策略与 strict 权限配置，隔绝私人目录与凭据；
-3. 每次调用均强制要求调用方显式传入 allow_model_input=True（默认关闭，未授权绝不外发）；
-4. 使用 asyncio.create_subprocess_exec 实现真并发：
-   - 并发决策断面对比（Builder ‖ Challenger 同时拉起两个隔离 agy 子进程）；
-   - 横向并行 Capability Workers ‖ 影子取证 Verifier 同步并跑；
-   - 通过 stream-json 将阶段完成事件推给 SuperAgentHooksBridge。
-"""
+"""Antigravity CLI 协议适配。在线使用依赖经过验证的凭据隔离及出站策略。"""
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import ctypes
+import errno
 from dataclasses import dataclass, field
+from functools import lru_cache
 import json
+import math
 import os
 from pathlib import Path
 import re
-import shutil
 import signal
 import stat
-import subprocess
 import sys
 import tempfile
 import time
 from typing import Any
+from uuid import UUID
 
 from .hooks_bridge import SuperAgentHooksBridge
 from .schemas import ContrastOption, ShadowVerifyReport, WorkPackageDAG, WorkPackageNode
 
 _SANDBOX_EXEC = Path('/usr/bin/sandbox-exec')
 _MAX_PACKET_BYTES = 180_000
+_MAX_EVENT_BYTES = 256_000
+_MAX_STREAM_BYTES = 1_000_000
+_MAX_STREAM_EVENTS = 1_000
+_MAX_MODEL_LIST_BYTES = 64_000
+_STAGING_ROOT = Path("/private/tmp")
 _ANSI_RE = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]')
 
 _CLI_STRICT_SETTINGS = {
@@ -161,7 +159,7 @@ STEWARD_TRIAGE_JSON_SCHEMA: dict[str, Any] = {
     'required': ['auto_fix_defects', 'human_tradeoffs', 'candidate_rules', 'routing_recommendation'],
 }
 
-_MODEL_LIST_CACHE: dict[str, tuple[float, list[dict[str, str]]]] = {}
+_MODEL_LIST_CACHE: dict[tuple[Path, int, int, int], tuple[float, tuple[tuple[str, str], ...]]] = {}
 
 
 class AgyCliError(RuntimeError):
@@ -192,84 +190,108 @@ class AgyCliReceipt:
         }
 
 
-def _owner_home() -> Path:
+@lru_cache(maxsize=1)
+def _darwin_acl_library():
+    library = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)
+    library.acl_get_link_np.argtypes = (ctypes.c_char_p, ctypes.c_int)
+    library.acl_get_link_np.restype = ctypes.c_void_p
+    library.acl_free.argtypes = (ctypes.c_void_p,)
+    library.acl_free.restype = ctypes.c_int
+    return library
+
+
+def _no_extended_acl(path: Path) -> bool:
+    if sys.platform != 'darwin':
+        return False
     try:
-        import pwd
-        return Path(pwd.getpwuid(os.getuid()).pw_dir)
-    except Exception:
-        return Path.home()
+        library = _darwin_acl_library()
+        ctypes.set_errno(0)
+        # ACL_TYPE_EXTENDED。即使是只包含拒绝项的 ACL 也需要管理员核验。
+        acl = library.acl_get_link_np(os.fsencode(path), 0x100)
+        if not acl:
+            return ctypes.get_errno() == errno.ENOENT
+        library.acl_free(acl)
+    except OSError:
+        return False
+    return False
 
 
 def _valid_executable(candidate: Path) -> Path | None:
-    try:
-        if not candidate.is_absolute() or not candidate.is_file() or not os.access(candidate, os.X_OK):
-            return None
-        info = candidate.stat()
-    except OSError:
-        return None
-    if info.st_uid not in (0, os.getuid()) or (info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)):
+    # Seatbelt 按绝对路径限制 exec。只接受普通用户无法替换的真实路径。
+    if not candidate.is_absolute() or candidate.anchor != '/' or '..' in candidate.parts:
         return None
     try:
-        return candidate.resolve()
+        for parent in reversed(candidate.parents):
+            info = parent.lstat()
+            if (not stat.S_ISDIR(info.st_mode) or info.st_uid != 0
+                    or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH) or not _no_extended_acl(parent)):
+                return None
+        info = candidate.lstat()
     except OSError:
         return None
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0
+            or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH | stat.S_ISUID | stat.S_ISGID)
+            or not _no_extended_acl(candidate) or not os.access(candidate, os.X_OK)):
+        return None
+    return candidate
 
 
 def find_agy_executable() -> Path | None:
-    """安全探测本机 Google Antigravity CLI 可执行文件（优先使用已认证路径）。"""
+    """仅探测由管理员保护的固定安装，不依赖 PATH 或私人用户目录。"""
     override = os.environ.get('AUTOLOOP_ANTIGRAVITY_EXECUTABLE')
-    if override:
-        return _valid_executable(Path(override))
-    home = _owner_home()
-    candidates = [
-        home / '.local/share/autoloop/antigravity/agy',
-        home / '.local/bin/agy',
+    candidates = (Path(override),) if override else (
         Path('/Applications/Gemini.app/Contents/Helpers/agy'),
         Path('/Applications/Antigravity.app/Contents/Resources/app/bin/agy'),
-    ]
-    which_hit = shutil.which('agy')
-    if which_hit:
-        candidates.append(Path(which_hit))
-    for path in candidates:
-        found = _valid_executable(path)
-        if found is not None:
-            return found
-    return None
+    )
+    return next((found for path in candidates if (found := _valid_executable(path)) is not None), None)
 
 
-def _build_seatbelt(program: Path, staging: Path, private_dirs: tuple[Path, ...] = ()) -> str:
-    home = _owner_home()
-    blocked = [home / '.gemini' / name for name in (
-        'agents', 'extensions', 'skills', 'AGENTS.md', 'GEMINI.md', 'settings.json',
-    )] + [home / name for name in ('.agents', 'AGENTS.md', 'GEMINI.md')]
-    blocked += [home / '.gemini/config' / name for name in (
-        'agents', 'plugins', 'skills', 'hooks.json', 'mcp_config.json', 'rules', 'sidecars',
-    )]
-    blocked += [home / '.gemini/antigravity-cli' / name for name in (
-        'settings.json', 'hooks.json', 'mcp_config.json', 'plugins', 'skills', 'rules', 'agents',
-    )]
-    blocked += [home / name for name in (
-        'Documents', 'Desktop', 'Downloads', '.codex', '.ssh', '.aws', '.agent-autoloop',
-        'Library/Application Support/Autoloop',
-    )]
+def _build_seatbelt(program: Path, staging: Path) -> str:
+    def literal(path: Path) -> str:
+        return json.dumps(str(path), ensure_ascii=False)
+
     return '\n'.join([
-        '(version 1)', '(allow default)',
-        '(deny process-exec)',
-        f'(allow process-exec (literal {json.dumps(str(program))}) (literal "/usr/bin/security"))',
-        *[f'(deny file-read* file-write* (subpath {json.dumps(str(p), ensure_ascii=False)}))' for p in blocked],
-        *[f'(deny file-read* file-write* (subpath {json.dumps(str(p), ensure_ascii=False)}))' for p in private_dirs],
-        f'(deny file-write* (literal {json.dumps(str(program))}))',
-        f'(allow file-read* file-write* (subpath {json.dumps(str(staging), ensure_ascii=False)}))',
+        '(version 1)',
+        '(deny default)',
+        '(deny network* process-fork)',
+        f'(allow process-exec (literal {literal(program)}))',
+        f'(allow file-read* (literal {literal(program)}) (subpath {literal(staging)}))',
+        '(allow file-read* (subpath "/System/Library") (subpath "/usr/lib"))',
+        '(allow file-read* file-write* (literal "/dev/null"))',
+        f'(allow file-write* (subpath {literal(staging / "tmp")}) (subpath {literal(staging / "home")}))',
     ])
 
 
 def _cli_env(staging: Path) -> dict[str, str]:
     return {
         'PATH': '/usr/bin:/bin',
-        'HOME': str(_owner_home()),
-        'TMPDIR': str(staging),
+        'HOME': str(staging / 'home'),
+        'TMPDIR': str(staging / 'tmp'),
         'LANG': 'en_US.UTF-8',
     }
+
+
+def _cli_staging() -> tempfile.TemporaryDirectory:
+    # 固定系统临时目录，避免继承 TMPDIR 指向工单或私人资料目录。
+    return tempfile.TemporaryDirectory(prefix='autoloop-agy-', dir=_STAGING_ROOT)
+
+
+def _prepare_staging(staging: Path) -> None:
+    for name in ('home', 'tmp'):
+        (staging / name).mkdir(mode=0o700)
+
+
+def _require_live_boundary(use_seatbelt: bool) -> None:
+    if use_seatbelt is not True or sys.platform != 'darwin' or _valid_executable(_SANDBOX_EXEC) is None:
+        raise AgyCliError('sandbox_unavailable', 'Antigravity CLI 需要可用的 macOS Seatbelt 隔离')
+    # CLI 默认静默访问系统钥匙串。真实账号隔离及模型出站范围尚未获证。
+    raise AgyCliError('sandbox_unverified', 'Antigravity CLI 的凭据隔离及模型出站边界尚未通过验收')
+
+
+def _sandboxed_command(program: Path, staging: Path, args: list[str]) -> list[str]:
+    if _valid_executable(program) is None:
+        raise AgyCliError('provider_unavailable', 'Antigravity CLI 安装路径不可信')
+    return [str(_SANDBOX_EXEC), '-p', _build_seatbelt(program, staging), str(program), *args]
 
 
 def parse_cli_models_output(raw_output: str) -> list[dict[str, str]]:
@@ -292,45 +314,63 @@ def parse_cli_models_output(raw_output: str) -> list[dict[str, str]]:
     return models
 
 
+async def _list_cli_models(program: Path, timeout: float) -> list[dict[str, str]]:
+    try:
+        info = program.stat()
+    except OSError:
+        return []
+    key = (program, info.st_dev, info.st_ino, info.st_ctime_ns)
+    now = time.monotonic()
+    for stale_key in tuple(_MODEL_LIST_CACHE):
+        if (entry := _MODEL_LIST_CACHE.get(stale_key)) and entry[0] <= now:
+            _MODEL_LIST_CACHE.pop(stale_key, None)
+    cached = _MODEL_LIST_CACHE.get(key)
+    if cached is not None:
+        return [{'slug': slug, 'label': label} for slug, label in cached[1]]
+
+    with _cli_staging() as tmp:
+        staging = Path(tmp)
+        _prepare_staging(staging)
+        settings = staging / 'settings.json'
+        settings.write_text(json.dumps(_CLI_STRICT_SETTINGS), encoding='utf-8')
+        command = _sandboxed_command(program, staging, [
+            '--settings', str(settings), '--log-file', '/dev/null', 'models',
+        ])
+        async def collect() -> list[dict[str, str]]:
+            async with _managed_process(command, staging, stdin=asyncio.subprocess.DEVNULL) as proc:
+                assert proc.stdout is not None
+                data = bytearray()
+                while chunk := await proc.stdout.read(8192):
+                    data.extend(chunk)
+                    if len(data) > _MAX_MODEL_LIST_BYTES:
+                        return []
+                if await proc.wait() != 0:
+                    return []
+                return parse_cli_models_output(data.decode('utf-8'))
+
+        try:
+            models = await _run_with_deadline(collect(), timeout)
+        except (AgyCliError, OSError, UnicodeError, asyncio.TimeoutError):
+            models = []
+    _MODEL_LIST_CACHE[key] = (
+        time.monotonic() + (60.0 if models else 8.0),
+        tuple((model['slug'], model['label']) for model in models),
+    )
+    return models
+
+
 def list_cli_models(
     program: Path | None = None,
     *,
     timeout: float = 12.0,
     use_seatbelt: bool = True,
+    allow_model_input: bool = False,
 ) -> list[dict[str, str]]:
-    """查询当前本机 Antigravity 登录账号开放的模型清单（60 秒缓存）。"""
-    exe = program or find_agy_executable()
-    if exe is None:
-        return []
-    key = str(exe)
-    cached = _MODEL_LIST_CACHE.get(key)
-    if cached and time.monotonic() < cached[0]:
-        return list(cached[1])
-    with tempfile.TemporaryDirectory(prefix='autoloop-agy-models-') as tmp:
-        staging = Path(tmp).resolve()
-        cmd: list[str]
-        if use_seatbelt and sys.platform == 'darwin' and _SANDBOX_EXEC.is_file():
-            sb = staging / 'models.sb'
-            sb.write_text(_build_seatbelt(exe, staging), encoding='utf-8')
-            cmd = [str(_SANDBOX_EXEC), '-f', str(sb), str(exe), '--log-file', str(staging / 'cli.log'), 'models']
-        else:
-            cmd = [str(exe), '--log-file', str(staging / 'cli.log'), 'models']
-        try:
-            proc = subprocess.run(
-                cmd,
-                env=_cli_env(staging),
-                cwd=staging,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                check=True,
-            )
-            models = parse_cli_models_output(proc.stdout)
-        except (OSError, subprocess.SubprocessError):
-            models = []
-    _MODEL_LIST_CACHE[key] = (time.monotonic() + (60.0 if models else 8.0), models)
-    return list(models)
+    """同步入口，需显式同意在线查询。结果按实际可执行文件身份缓存。"""
+    _require_model_input_consent(allow_model_input)
+    _require_live_boundary(use_seatbelt)
+    exe = _valid_executable(program) if program is not None else find_agy_executable()
+    return asyncio.run(_list_cli_models(exe, _bounded_timeout(timeout))) if exe is not None else []
 
 
 def choose_model_for_role(
@@ -398,7 +438,72 @@ def _matches_schema(value: Any, schema: dict[str, Any]) -> bool:
         return type(value) is bool
     if expected == 'integer':
         return type(value) is int
-    return True
+    return False
+
+
+def _schema_supported(schema: Any) -> bool:
+    if not isinstance(schema, dict):
+        return False
+    kind = schema.get('type')
+    if kind == 'object':
+        props = schema.get('properties')
+        required = schema.get('required')
+        return (
+            set(schema) == {'type', 'properties', 'required', 'additionalProperties'}
+            and schema['additionalProperties'] is False
+            and isinstance(props, dict)
+            and isinstance(required, list)
+            and all(isinstance(key, str) and key in props for key in required)
+            and len(set(required)) == len(required)
+            and all(isinstance(key, str) and _schema_supported(sub) for key, sub in props.items())
+        )
+    if kind == 'array':
+        return set(schema) == {'type', 'items'} and _schema_supported(schema['items'])
+    if kind == 'string' and 'enum' in schema:
+        choices = schema['enum']
+        return (set(schema) == {'type', 'enum'} and isinstance(choices, list) and bool(choices)
+                and all(isinstance(choice, str) for choice in choices))
+    return kind in ('string', 'integer', 'boolean') and set(schema) == {'type'}
+
+
+def _bounded_timeout(seconds: float) -> float:
+    if type(seconds) not in (float, int) or not 0 < seconds <= 300:
+        raise ValueError('Antigravity CLI 超时设置必须在 0 到 300 秒之间')
+    return float(seconds)
+
+
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('duplicate JSON member')
+        result[key] = value
+    return result
+
+
+def _invalid_json_constant(_value: str) -> None:
+    raise ValueError('invalid JSON constant')
+
+
+async def _read_protocol_event(stdout: asyncio.StreamReader, budget: list[int]) -> dict[str, Any]:
+    try:
+        while True:
+            line = await stdout.readline()
+            if not line:
+                raise AgyCliError('eof', 'Antigravity CLI 提前结束会话')
+            budget[0] -= len(line)
+            budget[1] -= 1
+            if min(budget) < 0:
+                raise AgyCliError('invalid_protocol', 'Antigravity CLI 输出超过会话上限')
+            if line.strip():
+                break
+        event = json.loads(line.decode('utf-8'), object_pairs_hook=_unique_json_object,
+                           parse_constant=_invalid_json_constant)
+    except (ValueError, RecursionError):
+        raise AgyCliError('invalid_protocol', 'Antigravity CLI 返回了无效协议数据') from None
+    if not isinstance(event, dict) or event.get('event') not in ('init', 'step_update', 'result'):
+        raise AgyCliError('invalid_protocol', 'Antigravity CLI 返回了未知事件')
+    return event
 
 
 def _require_model_input_consent(allow_model_input: bool) -> None:
@@ -407,16 +512,89 @@ def _require_model_input_consent(allow_model_input: bool) -> None:
 
 
 async def _terminate_process_group(process: asyncio.subprocess.Process) -> None:
-    if process.returncode is not None:
-        return
-    with contextlib.suppress(ProcessLookupError, OSError):
+    # 领进程退出后，仍要清理占着管道的同组进程。
+    if process.stdin is not None:
+        process.stdin.close()
+    with contextlib.suppress(ProcessLookupError):
         os.killpg(process.pid, signal.SIGKILL)
-    with contextlib.suppress(Exception):
-        await asyncio.wait_for(process.wait(), timeout=2.0)
+    async def reap() -> None:
+        if process.stdout is not None:
+            while await process.stdout.read(8192):
+                pass
+        await process.wait()
+
+    try:
+        await asyncio.wait_for(reap(), timeout=2.0)
+    except asyncio.TimeoutError:
+        raise AgyCliError('cleanup_failed', '无法确认 Antigravity CLI 进程组已回收') from None
+
+
+async def _finish_cleanup(task: asyncio.Task[Any]) -> Any:
+    """回收过程结束后再传播取消，包括重复取消。"""
+    cancelled = False
+    while True:
+        try:
+            result = await asyncio.shield(task)
+            break
+        except asyncio.CancelledError:
+            if task.cancelled():
+                raise
+            cancelled = True
+    if cancelled:
+        raise asyncio.CancelledError
+    return result
+
+
+async def _run_with_deadline(call, timeout: float):
+    # 使用明确的取消与回收边界，避免调用方取消时后台工作继续占用进程。
+    task = asyncio.create_task(call)
+    try:
+        done, _ = await asyncio.wait((task,), timeout=timeout)
+        if not done:
+            raise asyncio.TimeoutError
+        return task.result()
+    finally:
+        if not task.done():
+            task.cancel()
+
+            async def finish_cancelled_call() -> None:
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+
+            await _finish_cleanup(asyncio.create_task(finish_cancelled_call()))
+
+
+@contextlib.asynccontextmanager
+async def _managed_process(command: list[str], staging: Path, *, stdin: int):
+    spawn = asyncio.create_task(asyncio.create_subprocess_exec(
+        *command,
+        cwd=staging,
+        env=_cli_env(staging),
+        stdin=stdin,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+        start_new_session=True,
+        limit=_MAX_EVENT_BYTES,
+    ))
+    process = None
+    try:
+        process = await asyncio.shield(spawn)
+        yield process
+    finally:
+        async def cleanup() -> None:
+            child = process
+            if child is None:
+                try:
+                    child = await spawn
+                except OSError:
+                    return
+            await _terminate_process_group(child)
+
+        await _finish_cleanup(asyncio.create_task(cleanup()))
 
 
 class AgyCliBackend:
-    """用免 API Key 的本机 `agy` CLI 驱动全部 4 个 Antigravity Agent 与并发对比。"""
+    """Antigravity CLI 结构化角色调用。"""
 
     def __init__(
         self,
@@ -425,10 +603,9 @@ class AgyCliBackend:
         use_seatbelt: bool = True,
         model_overrides: dict[str, str] | None = None,
     ) -> None:
-        self._explicit_exe = Path(executable) if executable else None
-        self.use_seatbelt = bool(use_seatbelt)
+        self._explicit_exe = Path(executable) if executable is not None else None
+        self.use_seatbelt = use_seatbelt
         self.model_overrides = dict(model_overrides or {})
-        self._available_slugs: list[str] | None = None
 
     @property
     def executable(self) -> Path | None:
@@ -436,19 +613,17 @@ class AgyCliBackend:
             return _valid_executable(self._explicit_exe)
         return find_agy_executable()
 
-    def available_slugs(self) -> list[str]:
-        if self._available_slugs is not None:
-            return list(self._available_slugs)
+    def available_slugs(self, *, allow_model_input: bool = False) -> list[str]:
+        _require_model_input_consent(allow_model_input)
+        _require_live_boundary(self.use_seatbelt)
         exe = self.executable
         if exe is None:
             return []
-        models = list_cli_models(exe, use_seatbelt=self.use_seatbelt)
-        self._available_slugs = [item['slug'] for item in models]
-        return list(self._available_slugs)
+        return [item['slug'] for item in list_cli_models(exe, allow_model_input=True)]
 
-    def resolve_model(self, role: str, model: str | None = None) -> str:
+    def resolve_model(self, role: str, model: str | None = None, *, allow_model_input: bool = False) -> str:
         override = model or self.model_overrides.get(role)
-        return choose_model_for_role(role, self.available_slugs(), override=override)
+        return choose_model_for_role(role, self.available_slugs(allow_model_input=allow_model_input), override=override)
 
     async def invoke_structured(
         self,
@@ -462,141 +637,121 @@ class AgyCliBackend:
         hooks_bridge: SuperAgentHooksBridge | None = None,
         package_id: str = 'agy',
     ) -> AgyCliReceipt:
-        """异步启动隔离的 agy CLI 进程，执行 stream-json 结构化对话并返回校验回执。"""
+        """仅在初始化与授权边界均成立时发送单次结构化请求。"""
         _require_model_input_consent(allow_model_input)
+        _require_live_boundary(self.use_seatbelt)
+        timeout = _bounded_timeout(timeout_seconds)
         exe = self.executable
         if exe is None:
-            raise AgyCliError('provider_unavailable', '本机未找到可用的 Google Antigravity CLI (agy)')
-
-        chosen_model = self.resolve_model(role, model=model)
+            raise AgyCliError('provider_unavailable', '本机未找到可信的 Antigravity CLI 安装')
+        if not isinstance(schema, dict) or schema.get('type') != 'object' or not _schema_supported(schema):
+            raise AgyCliError('invalid_schema', 'Antigravity CLI 收到不受支持的输出 Schema')
+        schema_json = json.dumps(schema, ensure_ascii=False, sort_keys=True, allow_nan=False)
         packet = (json.dumps({'event': 'user', 'message': {'content': prompt}}, ensure_ascii=False) + '\n').encode('utf-8')
         if len(packet) > _MAX_PACKET_BYTES:
             raise AgyCliError('input_budget', '输入上下文超出 Antigravity 单轮上限')
-
         started = time.monotonic()
-        deadline = started + max(10.0, float(timeout_seconds))
-        with tempfile.TemporaryDirectory(prefix='autoloop-agy-cli-') as tmp:
-            staging = Path(tmp).resolve()
-            settings_path = staging / 'settings.json'
-            settings_path.write_text(json.dumps(_CLI_STRICT_SETTINGS), encoding='utf-8')
-            schema_path = staging / 'response.json'
-            schema_path.write_text(json.dumps(schema, ensure_ascii=False), encoding='utf-8')
 
-            base_args = [
-                str(exe),
-                '--settings', str(settings_path),
-                '--sandbox',
-                '--disable-slash-commands',
-                '--model', chosen_model,
-                '--print=',
-                '--input-format', 'stream-json',
-                '--output-format', 'stream-json',
-                '--json-schema', str(schema_path),
-                '--print-timeout', f'{max(10, int(timeout_seconds))}s',
-                '--log-file', str(staging / 'cli.log'),
-            ]
-            if self.use_seatbelt and sys.platform == 'darwin' and _SANDBOX_EXEC.is_file():
-                sb_path = staging / 'role.sb'
-                sb_path.write_text(_build_seatbelt(exe, staging), encoding='utf-8')
-                command = [str(_SANDBOX_EXEC), '-f', str(sb_path), *base_args]
-            else:
-                command = base_args
-
-            process = await asyncio.create_subprocess_exec(
-                *command,
-                cwd=str(staging),
-                env=_cli_env(staging),
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                start_new_session=True,
-                limit=1024 * 1024,
+        async def call() -> AgyCliReceipt:
+            models = await _list_cli_models(exe, min(timeout, 12.0))
+            if not models:
+                raise AgyCliError('models_unavailable', 'Antigravity CLI 未返回可用模型列表')
+            chosen_model = choose_model_for_role(
+                role, [item['slug'] for item in models], override=model or self.model_overrides.get(role),
             )
-            try:
-                async def _read_event() -> dict[str, Any]:
+            if not re.fullmatch(r'[a-z0-9][a-z0-9._-]{1,63}', chosen_model):
+                raise AgyCliError('invalid_model', 'Antigravity CLI 收到无效模型标识')
+            with _cli_staging() as tmp:
+                staging = Path(tmp)
+                _prepare_staging(staging)
+                settings_path = staging / 'settings.json'
+                settings_path.write_text(json.dumps(_CLI_STRICT_SETTINGS), encoding='utf-8')
+                schema_path = staging / 'response.json'
+                schema_path.write_text(schema_json, encoding='utf-8')
+                command = _sandboxed_command(exe, staging, [
+                    '--settings', str(settings_path),
+                    '--sandbox',
+                    '--disable-slash-commands',
+                    '--model', chosen_model,
+                    '--print=',
+                    '--input-format', 'stream-json',
+                    '--output-format', 'stream-json',
+                    '--json-schema', str(schema_path),
+                    '--print-timeout', f'{math.ceil(timeout)}s',
+                    '--log-file', '/dev/null',
+                ])
+                async with _managed_process(command, staging, stdin=asyncio.subprocess.PIPE) as process:
+                    assert process.stdin is not None and process.stdout is not None
+                    budget = [_MAX_STREAM_BYTES, _MAX_STREAM_EVENTS]
+                    init_evt = await _read_protocol_event(process.stdout, budget)
+                    if init_evt['event'] == 'result':
+                        result = init_evt.get('result')
+                        error = result.get('error') if isinstance(result, dict) else None
+                        if isinstance(error, str) and ('authentication' in error.lower() or 'login' in error.lower()):
+                            raise AgyCliError('auth_required', 'Antigravity CLI 无法在隔离环境内完成认证')
+                        raise AgyCliError('init_failed', 'Antigravity CLI 初始化失败')
+
+                    cfg = init_evt.get('init')
+                    if (init_evt['event'] != 'init' or not isinstance(cfg, dict)
+                            or cfg.get('cwd') != str(staging) or cfg.get('model') != chosen_model
+                            or cfg.get('permission_mode') != 'strict'
+                            or json.dumps(cfg.get('json_schema'), ensure_ascii=False, sort_keys=True) != schema_json):
+                        raise AgyCliError('config_mismatch', 'Antigravity CLI 未按预期应用目录、模型、严格权限或输出 Schema')
+                    conversation_id = init_evt.get('conversation_id')
+                    try:
+                        if not isinstance(conversation_id, str) or str(UUID(conversation_id)) != conversation_id:
+                            raise ValueError
+                    except ValueError:
+                        raise AgyCliError('invalid_protocol', 'Antigravity CLI 缺少有效会话标识') from None
+
+                    if hooks_bridge is not None:
+                        hooks_bridge.record(package_id, role, 'agy_cli_init', f'Antigravity CLI 已启动 ({chosen_model})')
+                    process.stdin.write(packet)
+                    await process.stdin.drain()
+                    process.stdin.close()
+
+                    accum_usage: dict[str, int] = {}
                     while True:
-                        remaining = deadline - time.monotonic()
-                        if remaining <= 0:
-                            raise AgyCliError('timeout', f'Antigravity CLI 角色 {role} 执行超时')
-                        assert process.stdout is not None
-                        raw_line = await asyncio.wait_for(process.stdout.readline(), timeout=remaining)
-                        if not raw_line:
-                            assert process.stderr is not None
-                            err = (await process.stderr.read()).decode('utf-8', errors='replace')[:400]
-                            raise AgyCliError('eof', f'Antigravity CLI 提前退出：{err or "无输出"}')
-                        text = raw_line.decode('utf-8', errors='replace').strip()
-                        if not text:
+                        evt = await _read_protocol_event(process.stdout, budget)
+                        if evt['event'] == 'step_update':
+                            step = evt.get('step_update')
+                            if (not isinstance(step, dict) or step.get('conversation_id') != conversation_id
+                                    or step.get('step_type') not in ('user_input', 'agent_response', 'checkpoint', 'finish')
+                                    or step.get('state') not in ('ACTIVE', 'DONE')
+                                    or step.get('tool_info') is not None or step.get('subagent_info') is not None):
+                                raise AgyCliError('unexpected_request', 'Antigravity CLI 返回了角色范围之外的步骤')
+                            if step['state'] == 'DONE':
+                                for key, value in _extract_usage(step.get('usage')).items():
+                                    accum_usage[key] = accum_usage.get(key, 0) + value
+                                if hooks_bridge is not None:
+                                    hooks_bridge.record(package_id, role, 'agy_step', f'步骤更新：{step["step_type"]}')
                             continue
-                        try:
-                            evt = json.loads(text)
-                        except json.JSONDecodeError:
-                            continue
-                        if isinstance(evt, dict) and evt.get('event') in ('init', 'step_update', 'result'):
-                            return evt
 
-                init_evt = await _read_event()
-                if init_evt['event'] == 'result':
-                    err_text = str((init_evt.get('result') or {}).get('error') or '')
-                    if 'authentication' in err_text.lower() or 'login' in err_text.lower():
-                        raise AgyCliError('auth_required', '请在本机 Google Antigravity 中确认登录后重试')
-                    raise AgyCliError('init_failed', f'Antigravity CLI 初始化失败：{err_text[:200]}')
+                        result = evt.get('result')
+                        if (evt['event'] != 'result' or not isinstance(result, dict)
+                                or result.get('conversation_id') != conversation_id):
+                            raise AgyCliError('invalid_protocol', 'Antigravity CLI 返回了不匹配的会话回执')
+                        if (result.get('status') != 'SUCCESS'
+                                or not isinstance(result.get('structured_output'), dict)
+                                or not _matches_schema(result['structured_output'], schema)):
+                            raise AgyCliError('invalid_output', 'Antigravity CLI 返回无效结果')
+                        if await process.stdout.read(1) or await process.wait() != 0:
+                            raise AgyCliError('invalid_protocol', 'Antigravity CLI 回执之后出现额外输出或异常退出')
+                        return AgyCliReceipt(
+                            role=role,
+                            model=chosen_model,
+                            conversation_id=conversation_id,
+                            structured_output=result['structured_output'],
+                            usage=_extract_usage(result.get('usage')) or accum_usage,
+                            elapsed_ms=max(1, int((time.monotonic() - started) * 1000)),
+                        )
 
-                cfg = init_evt.get('init') or {}
-                if (cfg.get('cwd') != str(staging)
-                        or cfg.get('model') != chosen_model
-                        or cfg.get('permission_mode') != 'strict'
-                        or cfg.get('json_schema') != schema):
-                    raise AgyCliError('config_mismatch', 'Antigravity CLI 未按预期应用模型、严格权限或输出 Schema')
-                conversation_id = str(init_evt.get('conversation_id') or '')
-                if not conversation_id:
-                    raise AgyCliError('invalid_protocol', 'Antigravity CLI 缺少 conversation_id')
-
-                if hooks_bridge is not None:
-                    hooks_bridge.record(package_id, role, 'agy_cli_init', f'Antigravity CLI 已启动 ({chosen_model})')
-
-                assert process.stdin is not None
-                process.stdin.write(packet)
-                await process.stdin.drain()
-                process.stdin.close()
-
-                accum_usage: dict[str, int] = {}
-                while True:
-                    evt = await _read_event()
-                    if evt['event'] == 'step_update':
-                        step = evt.get('step_update') or {}
-                        if (step.get('conversation_id') != conversation_id
-                                or step.get('step_type') not in ('user_input', 'agent_response', 'checkpoint', 'finish')
-                                or step.get('tool_info') or step.get('subagent_info')):
-                            raise AgyCliError('unexpected_request', 'Antigravity CLI 请求了角色范围之外的工具')
-                        step_usage = _extract_usage(step.get('usage'))
-                        if step_usage and step.get('state') == 'DONE':
-                            for k, v in step_usage.items():
-                                accum_usage[k] = accum_usage.get(k, 0) + v
-                        if hooks_bridge is not None and step.get('state') != 'ACTIVE':
-                            hooks_bridge.record(package_id, role, 'agy_step', f'步骤更新：{step.get("step_type")}')
-                        continue
-
-                    result = evt.get('result') or {}
-                    if result.get('conversation_id') != conversation_id:
-                        raise AgyCliError('invalid_protocol', 'Antigravity CLI 返回了不匹配的会话回执')
-                    if (result.get('status') != 'SUCCESS'
-                            or not isinstance(result.get('structured_output'), dict)
-                            or not _matches_schema(result['structured_output'], schema)):
-                        raise AgyCliError('invalid_output', f'Antigravity CLI 返回无效结果：{result.get("status")}')
-                    elapsed_ms = max(1, int((time.monotonic() - started) * 1000))
-                    final_usage = _extract_usage(result.get('usage')) or accum_usage
-                    return AgyCliReceipt(
-                        role=role,
-                        model=str(cfg.get('model') or chosen_model),
-                        conversation_id=conversation_id,
-                        structured_output=result['structured_output'],
-                        usage=final_usage,
-                        elapsed_ms=elapsed_ms,
-                    )
-            except asyncio.TimeoutError:
-                raise AgyCliError('timeout', f'Antigravity CLI 角色 {role} 执行超时') from None
-            finally:
-                await _terminate_process_group(process)
+        try:
+            return await _run_with_deadline(call(), timeout)
+        except asyncio.TimeoutError:
+            raise AgyCliError('timeout', f'Antigravity CLI 角色 {role} 执行超时') from None
+        except (OSError, ValueError):
+            raise AgyCliError('provider_failed', 'Antigravity CLI 隔离进程未正常完成') from None
 
     async def run_contrast_stance(
         self,
@@ -662,7 +817,7 @@ class AgyCliBackend:
         prompt = (
             f'你是 Autoloop 的 Antigravity 并行执行者，负责工作包 {package.package_id}（{package.title}）。\n'
             '严禁调用任何工具（不要读取文件、不要列目录、不要运行命令），仅基于下方输入直接输出 JSON。\n'
-            f'独占写入域：{", ".join(package.write_paths)}\n'
+            f'artifacts_planned 必须为相对于工作区的路径，并落在独占写入域内：{", ".join(package.write_paths)}\n'
             f'验收关注点：{"；".join(package.acceptance_focus)}\n'
             f'工单目标：{goal_text}\n'
             f'已确认决策：{confirmed_text or "按默认推荐边界推进"}\n'
@@ -761,7 +916,7 @@ class AgyCliBackend:
         return ShadowVerifyReport(
             passed=bool(out.get('passed')) and not defects,
             prewarm_checks_ready=list(prewarm_checks),
-            evidence_summary=str(out.get('evidence_summary') or 'Antigravity 影子取证已完成'),
+            evidence_summary=out['evidence_summary'],
             blocking_defects=defects,
             assumption_warnings=[str(w) for w in (out.get('assumption_warnings') or [])],
             remediation_packages=list(dict.fromkeys(
