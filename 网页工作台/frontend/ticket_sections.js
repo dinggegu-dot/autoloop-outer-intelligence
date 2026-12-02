@@ -6,11 +6,11 @@ import {
   blindRequired,
   canReadInnerRepairs,
   currentBlindStatus,
+  isProtectedBlindCandidate,
   deliveriesOf,
   sameBlindCandidate,
 } from './blind_visibility.js';
 import { displayBlindHistory, displayBlindReview } from './blind_review.js';
-import { outerCommandUrl } from './config.js';
 import { mountDecisionBoard } from './decision_board.js';
 import { button, copy, details, el, renderValue, textList, time } from './dom_helpers.js';
 import {
@@ -111,6 +111,7 @@ export function createTicketSectionRenderers({
   getConnected,
   getCommandInFlight,
   getFocused,
+  isCurrentBoardView,
   getSection,
   getStreamConnected = () => false,
   actionStatus,
@@ -122,6 +123,8 @@ export function createTicketSectionRenderers({
 }) {
   const supplementSelections = new Map();
   let currentSupplementPicker = null;
+  let currentBoard = null;
+  let boardSession = '';
 
   function input(label, draft, key, id, options = {}) {
     const group = el('label', label);
@@ -369,52 +372,84 @@ export function createTicketSectionRenderers({
         askModelInputConsent(row, '这条澄清答复会用于补齐原单条件。', '同意并提交', send);
       } else send();
     };
-    const boardHost = el('div', null, 'goal-decision-board-host');
-    parent.append(boardHost);
-    const renderBoard = (boardData, dagData = null) => {
-      mountDecisionBoard({
-        container: boardHost,
-        board: boardData,
-        dag: dagData,
-        onSubmit: async payload => {
-          try {
-            const res = await request(outerCommandUrl(config, 'decision_board_submit'), {
-              method: 'POST',
-              body: JSON.stringify(payload),
-            });
-            const formatted = res?.confirmed?.formatted_clarification_text || '';
-            if (formatted) submit(formatted);
-          } catch (error) {
-            feedback.textContent = error.message || '决策板提交失败，请在下方重试。';
-          }
-        },
-      });
-    };
-    if (row.decision_board && typeof row.decision_board === 'object') {
-      renderBoard(row.decision_board, row.superagent_dag || null);
-    } else if (request && config) {
-      const genBtn = button('用确认架构师整理批量决策板（自动预取 + 推荐预选）', async () => {
-        genBtn.disabled = true;
-        feedback.textContent = '正在静默侦察背景并整理关键分叉…';
+    if (canSendText(row) && !isProtectedBlindCandidate(row, deliveriesOf(row).at(-1))) {
+      const boardHost = el('div', null, 'goal-decision-board-host');
+      parent.append(boardHost);
+      const key = JSON.stringify([row.id, row.revision, q.question_id]);
+      if (currentBoard?.key !== key) currentBoard = { key, round: 1 };
+      const state = currentBoard;
+      const current = () => boardHost.isConnected && currentBoard === state && isCurrentBoardView(row);
+      let busy = false;
+      async function runBoard(command, payload, accept) {
+        if (busy || !current()) return;
+        busy = true;
+        const controls = [...boardHost.querySelectorAll('button'), ...boardHost.querySelectorAll('input')];
+        controls.forEach(node => { node.disabled = true; });
         try {
-          const res = await request(outerCommandUrl(config, 'decision_board'), {
-            method: 'POST',
-            body: JSON.stringify({
-              ticket_id: row.id,
-              revision: Number(row.revision || 0),
-              goal: String(row.original_request?.goal || row.original_request?.text || q.question_text || '').slice(0, 6000),
-              acceptance: String(row.original_request?.acceptance || '').slice(0, 6000),
+          boardSession ||= Array.from(crypto.getRandomValues(new Uint8Array(16)),
+            byte => byte.toString(16).padStart(2, '0')).join('');
+          const result = await call(command, { ...payload, board_session: boardSession });
+          if (!current()) return;
+          accept(result);
+          feedback.textContent = '';
+          drawBoard();
+        } catch (error) {
+          if (current()) feedback.textContent = error.message || '决策板暂时不可用，可重试或在下方答复。';
+        } finally {
+          busy = false;
+          controls.forEach(node => { node.disabled = false; });
+        }
+      }
+      function generate() {
+        return runBoard('decision_board', { ticket_id: row.id, revision: row.revision, round_index: state.round }, result => {
+          if (result.board?.ticket_id !== row.id || result.board.ticket_revision !== row.revision ||
+              result.board.round_index !== state.round) throw Error('决策板与当前工单版本不符。');
+          state.board = result.board;
+          state.dag = result.dag;
+          state.saved = {};
+        });
+      }
+      function drawBoard() {
+        boardHost.replaceChildren();
+        if (state.answer) {
+          copy(boardHost, '待提交的澄清答复', state.answer);
+          boardHost.append(writeButton('核对接收方并提交这份答复', 'goal-board-send-answer', () => {
+            if (!current()) return;
+            const text = state.answer;
+            askModelInputConsent(row, '这份澄清答复将发送给本单的模型接收方。', '同意并提交',
+              consent => perform(row, 'submit', { text, question_id: q.question_id, ...consent }, feedback, '澄清回复已登记。', draft));
+          }, true));
+        } else if (state.board) {
+          mountDecisionBoard({
+            container: boardHost, board: state.board, dag: state.dag, saved: state.saved,
+            onChange: saved => { if (current()) state.saved = saved; },
+            onSubmit: payload => runBoard('decision_board_submit', payload, result => {
+              if (result.next_round_index === 2 && state.round === 1) {
+                state.round = 2;
+                state.board = null;
+                return;
+              }
+              const confirmed = result.confirmed;
+              if (confirmed?.board_id !== state.board.board_id || confirmed.ticket_id !== row.id ||
+                  confirmed.ticket_revision !== row.revision || !confirmed.formatted_clarification_text) {
+                throw Error('请重新整理这张工单的澄清答复。');
+              }
+              state.answer = confirmed.formatted_clarification_text;
             }),
           });
-          feedback.textContent = '';
-          if (res?.board) renderBoard(res.board, res.dag || null);
-        } catch (error) {
-          feedback.textContent = error.message || '暂时无法生成决策板，可直接在下方答复。';
-          genBtn.disabled = false;
+        } else {
+          boardHost.append(writeButton(state.round === 1 ? '在本机整理澄清选项' : '继续整理第二轮选项',
+            'goal-generate-decision-board', generate));
         }
-      }, 'quiet');
-      genBtn.id = 'goal-generate-decision-board';
-      boardHost.append(genBtn);
+        if (state.board || state.answer || state.round === 2) {
+          boardHost.append(button('重新整理', () => {
+            if (busy || !current()) return;
+            Object.assign(state, { round: 1, answer: '', board: null, saved: {} });
+            drawBoard();
+          }, 'quiet'));
+        }
+      }
+      drawBoard();
     }
     const parsedOptions = parseClarificationOptions(q.options);
     let selectedOption = draft.data.selectedOption || '';

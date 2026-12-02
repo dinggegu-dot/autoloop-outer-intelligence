@@ -833,12 +833,15 @@ process.exit(0);
         self.assertTrue(valid_command("inspect_local_refs", {"path": "/tmp/example"}))
         self.assertFalse(valid_command("inspect_local_refs", {"path": "/tmp/example", "extra": 1}))
         self.assertFalse(valid_command("inspect_local_refs", {"path": ""}))
-        self.assertTrue(valid_command("decision_board", {"goal": "重构并行编排与确认漏斗", "revision": 1, "round_index": 1}))
-        self.assertFalse(valid_command("decision_board", {"goal": "x", "round_index": 3}))
-        self.assertFalse(valid_command("decision_board", {"goal": "x", "extra": 1}))
-        self.assertTrue(valid_command("decision_board_submit", {"board_id": "board-1234567890ab", "use_all_recommended": True}))
-        self.assertFalse(valid_command("decision_board_submit", {"board_id": "", "use_all_recommended": True}))
-        self.assertFalse(valid_command("decision_board_submit", {"board_id": "b1", "use_all_recommended": "yes"}))
+        session = "b" * 32
+        ticket = {"ticket_id": "wb-" + "a" * 32, "revision": 1, "board_session": session}
+        confirmation = {"board_id": "board-" + "a" * 32, "use_all_recommended": True, "board_session": session}
+        self.assertTrue(valid_command("decision_board", {**ticket, "round_index": 1}))
+        self.assertFalse(valid_command("decision_board", {**ticket, "round_index": 3}))
+        self.assertFalse(valid_command("decision_board", {**ticket, "extra": 1}))
+        self.assertTrue(valid_command("decision_board_submit", confirmation))
+        self.assertFalse(valid_command("decision_board_submit", {**confirmation, "board_id": ""}))
+        self.assertFalse(valid_command("decision_board_submit", {**confirmation, "use_all_recommended": "yes"}))
 
         class DummyHandler:
             def __init__(self, path):

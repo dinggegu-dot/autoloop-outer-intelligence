@@ -8,7 +8,9 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+from pathlib import PureWindowsPath
 from typing import Any
+from unicodedata import normalize
 
 MAX_CONTRAST_SUMMARY_CHARS = 400
 MAX_LOAD_BEARING_QUESTIONS = 4
@@ -167,10 +169,10 @@ class BatchedDecisionBoard:
     one_click_recommended_payload: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        if not 1 <= self.round_index <= MAX_CONFIRMATION_ROUNDS:
-            raise ValueError(f'确认轮次必须在 1..{MAX_CONFIRMATION_ROUNDS} 之间')
-        if len(self.load_bearing_questions) > MAX_LOAD_BEARING_QUESTIONS:
-            raise ValueError(f'单轮承重墙确认题不可超过 {MAX_LOAD_BEARING_QUESTIONS} 题')
+        validate_confirmation_limits(self.round_index, self.max_rounds, self.load_bearing_questions)
+        ids = [q.question_id for q in self.load_bearing_questions]
+        if len(ids) != len(set(ids)):
+            raise ValueError('确认问题编号不可重复')
         if not self.one_click_recommended_payload:
             self.one_click_recommended_payload = {
                 q.question_id: q.recommended_option_id for q in self.load_bearing_questions
@@ -195,6 +197,14 @@ class BatchedDecisionBoard:
             'requires_human_confirmation': self.requires_human_confirmation,
             'one_click_recommended_payload': dict(self.one_click_recommended_payload),
         }
+
+
+def validate_confirmation_limits(round_index: int, max_rounds: int, questions: list[Any]) -> None:
+    if (type(round_index) is not int or type(max_rounds) is not int
+            or not 1 <= round_index <= max_rounds <= MAX_CONFIRMATION_ROUNDS):
+        raise ValueError(f'确认轮次必须在 1..{MAX_CONFIRMATION_ROUNDS} 之间')
+    if not isinstance(questions, list) or len(questions) > MAX_LOAD_BEARING_QUESTIONS:
+        raise ValueError(f'单轮承重墙确认题不可超过 {MAX_LOAD_BEARING_QUESTIONS} 题')
 
 
 @dataclass
@@ -231,19 +241,37 @@ class WorkPackageNode:
         self.title = _clean_text(self.title, field_name='title', max_chars=120)
         if self.mandate_tier not in MANDATE_TIERS:
             raise ValueError(f'无效授权等级: {self.mandate_tier}')
-        self.write_paths = [p.strip().strip('/') for p in self.write_paths if str(p or '').strip()]
-        if not self.write_paths:
+        if not isinstance(self.write_paths, list) or not self.write_paths:
             raise ValueError(f'工作包 {self.package_id} 必须声明至少一个写入路径前缀')
+        self.write_paths = [normalize_work_path(path) for path in self.write_paths]
+
+    def validate_reported_files(self, files: Any) -> None:
+        if not isinstance(files, list):
+            raise ValueError(f'工作包 {self.package_id} 的写入清单必须是列表')
+        scopes = [normalize_work_path(path) for path in self.write_paths]
+        for raw_path in files:
+            path = normalize_work_path(raw_path)
+            if not any(path == scope or path.startswith(scope + '/') for scope in scopes):
+                raise ValueError(f'工作包 {self.package_id} 报告了写入范围外的文件')
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
 
+def normalize_work_path(path: str) -> str:
+    if not isinstance(path, str) or not path or path != path.strip() or any(ord(ch) < 32 for ch in path):
+        raise ValueError('工作包路径必须是有效的相对路径')
+    relative = path.replace(chr(92), '/')
+    parts = [part for part in relative.split('/') if part not in ('', '.')]
+    if (relative.startswith('/') or PureWindowsPath(relative).drive or not parts
+            or any(part.endswith(('.', ' ')) or ':' in part or part.casefold() == '.git' for part in parts)):
+        raise ValueError('工作包路径超出可写范围')
+    return normalize('NFC', '/'.join(parts))
+
+
 def _paths_overlap(left: str, right: str) -> bool:
-    a = left.strip('/').lower()
-    b = right.strip('/').lower()
-    if not a or not b:
-        return True
+    a = normalize_work_path(left).casefold()
+    b = normalize_work_path(right).casefold()
     return a == b or a.startswith(b + '/') or b.startswith(a + '/')
 
 
@@ -259,14 +287,21 @@ class WorkPackageDAG:
     def __post_init__(self) -> None:
         if self.contrast_mode not in CONTRAST_MODES:
             raise ValueError(f'无效对比模式: {self.contrast_mode}')
-        if not 1 <= len(self.packages) <= MAX_PARALLEL_PACKAGES:
-            raise ValueError(f'工作包数量必须在 1..{MAX_PARALLEL_PACKAGES} 之间')
         self.validate_dag()
 
     def validate_dag(self) -> None:
+        if not 1 <= len(self.packages) <= MAX_PARALLEL_PACKAGES:
+            raise ValueError(f'工作包数量必须在 1..{MAX_PARALLEL_PACKAGES} 之间')
+        for pkg in self.packages:
+            if not isinstance(pkg.write_paths, list) or not pkg.write_paths:
+                raise ValueError(f'工作包 {pkg.package_id} 必须声明至少一个写入路径前缀')
+            for path in pkg.write_paths:
+                normalize_work_path(path)
         by_id = {pkg.package_id: pkg for pkg in self.packages}
         if len(by_id) != len(self.packages):
             raise ValueError('工作包 ID 不可重复')
+        if self.shadow_verifier_enabled and 'shadow-verifier' in by_id:
+            raise ValueError('工作包 ID 不可占用影子取证分支名称')
         # 1. 验证依赖存在且无环
         visiting: set[str] = set()
         visited: set[str] = set()

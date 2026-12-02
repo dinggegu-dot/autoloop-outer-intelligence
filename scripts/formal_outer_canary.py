@@ -227,6 +227,55 @@ def command_uses_model_input(command, body):
         command == "answer_preference" and bool(body["answer"].get("text", "").strip()))
 
 
+def valid_decision_request(command, body):
+    if not isinstance(body, dict):
+        return False
+    session = body.get('board_session')
+    if not isinstance(session, str) or re.fullmatch(r'[a-f0-9]{32}', session) is None:
+        return False
+    if command == 'decision_board':
+        return (
+            {'ticket_id', 'revision', 'board_session'} <= body.keys()
+            <= {'ticket_id', 'revision', 'board_session', 'round_index'}
+            and isinstance(body['ticket_id'], str)
+            and re.fullmatch(r'wb-[a-f0-9]{32}', body['ticket_id']) is not None
+            and type(body['revision']) is int and 0 <= body['revision'] <= 2**53 - 1
+            and type(body.get('round_index', 1)) is int and 1 <= body.get('round_index', 1) <= 2
+        )
+    if command != 'decision_board_submit':
+        return False
+    if not {'board_id', 'use_all_recommended', 'board_session'} <= body.keys() <= {
+        'board_id', 'use_all_recommended', 'board_session', 'selections', 'custom_notes',
+    }:
+        return False
+    board_id = body['board_id']
+    recommended = body['use_all_recommended']
+    selections = body.get('selections', {})
+    notes = body.get('custom_notes', {})
+    return (
+        isinstance(board_id, str) and re.fullmatch(r'board-[a-f0-9]{32}', board_id) is not None
+        and type(recommended) is bool
+        and decision_fields(selections, 64, blank=False)
+        and decision_fields(notes, 300, blank=True)
+        and (not recommended or not selections)
+    )
+
+
+def decision_fields(fields, limit, *, blank):
+    if not isinstance(fields, dict) or len(fields) > 4:
+        return False
+    for key, value in fields.items():
+        if (not isinstance(key, str) or re.fullmatch(r'[a-zA-Z0-9_-]{1,64}', key) is None
+                or not isinstance(value, str) or len(value) > limit or '\0' in value
+                or (not blank and not value.strip())):
+            return False
+        try:
+            value.encode('utf-8')
+        except UnicodeError:
+            return False
+    return True
+
+
 def valid_command(command, body):
     if command == "save_team_defaults":
         return (isinstance(body, dict) and set(body) == {"team_roles", "expected_version"}
@@ -243,25 +292,8 @@ def valid_command(command, body):
                 and valid_text(body.get("path"), 1000)
                 and ("max_files" not in body or (type(body["max_files"]) is int and 1 <= body["max_files"] <= 12))
                 and bounded_body(body))
-    if command == "decision_board":
-        allowed = {"ticket_id", "revision", "goal", "acceptance", "local_references", "blind_mode", "round_index"}
-        return (isinstance(body, dict) and {"goal"} <= body.keys() <= allowed
-                and valid_text(body.get("goal"), 6000)
-                and ("ticket_id" not in body or valid_text(body.get("ticket_id"), 64))
-                and ("acceptance" not in body or (isinstance(body["acceptance"], str) and len(body["acceptance"]) <= 6000))
-                and ("revision" not in body or (type(body["revision"]) is int and 0 <= body["revision"] <= 2**53 - 1))
-                and ("round_index" not in body or (type(body["round_index"]) is int and 1 <= body["round_index"] <= 2))
-                and ("blind_mode" not in body or isinstance(body["blind_mode"], bool))
-                and ("local_references" not in body or (isinstance(body["local_references"], list) and len(body["local_references"]) <= 12 and all(isinstance(r, dict) for r in body["local_references"])))
-                and bounded_body(body))
-    if command == "decision_board_submit":
-        allowed = {"board_id", "use_all_recommended", "selections", "custom_notes"}
-        return (isinstance(body, dict) and {"board_id"} <= body.keys() <= allowed
-                and valid_text(body.get("board_id"), 64)
-                and ("use_all_recommended" not in body or isinstance(body["use_all_recommended"], bool))
-                and ("selections" not in body or isinstance(body["selections"], dict))
-                and ("custom_notes" not in body or isinstance(body["custom_notes"], dict))
-                and bounded_body(body))
+    if command in {"decision_board", "decision_board_submit"}:
+        return bounded_body(body) and valid_decision_request(command, body)
     fields = CONTROL_FIELDS.get(command)
     if fields is None or not isinstance(body, dict):
         return False
@@ -335,7 +367,7 @@ class OuterCanary:
             if len(payload) > MAX_RESPONSE or response.status not in (200, 201, 400, 403, 404, 409, 422, 503):
                 raise ValueError("灰度连接返回无效状态")
             proof = response_proof(self.secret, ticket.split(".")[0], response.status, payload)
-            if not hmac.compare_digest(response.headers.get("X-Odyssey-Canary-Proof", ""), proof):
+            if not hmac.compare_digest(response.headers.get("X-Odyssey-Canary-Proof", "").encode(), proof.encode()):
                 raise ValueError("灰度连接未能证明本机身份")
             return response.status, response.headers, payload
         finally:
@@ -493,6 +525,8 @@ class OuterCanary:
         command = route.removeprefix(PREFIX)
         if command == route or not valid_command(command, body):
             return handler.json_response({"error": "请核对工单版本、提交内容及模型发送授权"}, 400)
+        if command in {"decision_board", "decision_board_submit"} and urlsplit(handler.path).query:
+            return handler.json_response({"error": "确认决策板不接受查询参数"}, 400)
         return self.forward(handler, "/api/outer/" + command, body)
 
     def get(self, handler, route):

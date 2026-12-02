@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+from tempfile import TemporaryDirectory
 import time
 from typing import Any, Awaitable, Callable
 
@@ -92,6 +93,7 @@ async def _run_sdk_contrast_stance(
         ),
         'capabilities': types.CapabilitiesConfig(
             enable_subagents=False,
+            enabled_tools=[types.BuiltinTools.FINISH],
             agent_behavior=types.AgentBehavior.AUTONOMOUS,
         ),
         'policies': build_sdk_policies(role='spec_contrast', workspaces=[]),
@@ -106,25 +108,27 @@ async def _run_sdk_contrast_stance(
     prompt = (
         f'决策断面主题：{topic}\n'
         f'工单目标：{context.get("goal_text", "")}\n'
-        f'已查明事实：{context.get("recon_summary", "")}\n'
         f'约束条件：{context.get("constraints", "")}\n'
         f'请以 stance="{stance}" 输出唯一一份结构化决策断面。'
     )
-    async with Agent(config=LocalAgentConfig(**config_kwargs)) as agent:
-        response = await agent.chat(prompt)
-        data = await response.structured_output()
+    # SDK 默认会把当前目录作为工作区。断面对比只使用显式输入。
+    with TemporaryDirectory(prefix='agy-contrast-') as empty_workspace:
+        config = LocalAgentConfig(workspaces=[empty_workspace], **config_kwargs)
+        async with Agent(config=config) as agent:
+            response = await agent.chat(prompt)
+            data = await response.structured_output()
     elapsed_ms = max(1, int((time.monotonic() - started) * 1000))
     if not isinstance(data, dict):
         fallback = _default_builder_option(topic, context) if stance == 'builder' else _default_challenger_option(topic, context)
         fallback.elapsed_ms = elapsed_ms
         return fallback
     return ContrastOption(
-        option_id=data.get('option_id') or f'opt-{stance}',
+        option_id=f'opt-{stance}',
         stance=stance,
         label=data.get('label') or ('务实落地路线' if stance == 'builder' else '高上限挑战路线'),
         core_claim=data.get('core_claim') or topic,
-        tradeoff=data.get('tradeoff') or '',
-        biggest_risk=data.get('biggest_risk') or '',
+        tradeoff=data.get('tradeoff') or '待核对成本与取舍',
+        biggest_risk=data.get('biggest_risk') or '待核对主要风险',
         mini_spec=data.get('mini_spec') or '',
         recommended=(stance == 'builder'),
         elapsed_ms=elapsed_ms,
@@ -195,10 +199,13 @@ async def run_parallel_spec_contrast(
     *,
     runner: ContrastRunner | None = None,
     use_live_sdk: bool = False,
+    allow_model_input: bool = False,
     model: str | None = None,
     api_key: str | None = None,
 ) -> SpecContrastSlice:
     """使用 asyncio.gather 真并发运行 Builder 与 Challenger，并用裁判器收口。"""
+    if type(use_live_sdk) is not bool or (use_live_sdk and allow_model_input is not True):
+        raise ValueError('在线决策断面对比需要本次模型输入授权')
     started = time.monotonic()
 
     async def _invoke(stance: str) -> ContrastOption:
@@ -214,7 +221,11 @@ async def run_parallel_spec_contrast(
         opt.elapsed_ms = max(1, int((time.monotonic() - t0) * 1000))
         return opt
 
-    builder, challenger = await asyncio.gather(_invoke('builder'), _invoke('challenger'))
+    tasks = asyncio.gather(_invoke('builder'), _invoke('challenger'))
+    try:
+        builder, challenger = await asyncio.wait_for(tasks, timeout=20)
+    except TimeoutError:
+        raise ValueError('在线决策断面对比超时，请稍后重试') from None
     wall_ms = max(1, int((time.monotonic() - started) * 1000))
     serial_ms = builder.elapsed_ms + challenger.elapsed_ms
     return arbitrate_contrast(

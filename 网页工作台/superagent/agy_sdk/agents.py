@@ -17,7 +17,8 @@ from typing import Any, Awaitable, Callable
 
 from .confirmation_funnel import build_decision_board
 from .hooks_bridge import SuperAgentHooksBridge
-from .policies import build_sdk_budget, build_sdk_policies
+from .policies import build_sdk_budget, build_sdk_policies, build_workspace_reader, sdk_tool_names
+from .workspace_access import checked_path
 from .schemas import (
     ShadowVerifyReport,
     StewardInsight,
@@ -25,6 +26,7 @@ from .schemas import (
     WorkPackageDAG,
     WorkPackageNode,
     get_pydantic_schemas,
+    normalize_work_path,
 )
 
 WorkerCallable = Callable[[WorkPackageNode, SuperAgentHooksBridge], Awaitable[dict[str, Any]]]
@@ -49,46 +51,10 @@ def build_super_router_config(
     model: str | None = None,
     api_key: str | None = None,
 ) -> Any:
-    """构造真实的 AGY SDK Super-Router（支持交互确认 + 嵌套受限子 Agent）。"""
+    """构造真实的 AGY SDK Super-Router（支持交互确认，由宿主按工作包派发 Agent）。"""
     from google.antigravity import LocalAgentConfig, types
 
     schemas = get_pydantic_schemas()
-    subagents = [
-        types.SubagentConfig(
-            name='capability_worker',
-            description='在独占写入域内一次性完成实现与沙箱自测的并行执行者。',
-            system_instructions='仅修改分派给你的写入目录，一次性写出完整可运行成品并跑通自测，不重复写草稿。',
-            capabilities=types.SubagentCapabilities(
-                agent_behavior=types.AgentBehavior.AUTONOMOUS,
-                enabled_tools=[
-                    types.BuiltinTools.VIEW_FILE,
-                    types.BuiltinTools.LIST_DIR,
-                    types.BuiltinTools.SEARCH_DIR,
-                    types.BuiltinTools.CREATE_FILE,
-                    types.BuiltinTools.EDIT_FILE,
-                    types.BuiltinTools.RUN_COMMAND,
-                    types.BuiltinTools.FINISH,
-                ],
-                run_command_config=types.RunCommandConfig(enable_sandbox=True, timeout_seconds=60.0),
-            ),
-        ),
-        types.SubagentConfig(
-            name='shadow_verifier',
-            description='与执行者同步启动的只读影子取证验收者。',
-            system_instructions='在执行者编码时提前准备独立边界测试用例；执行者交稿后立即做实物验真，不修改业务代码。',
-            capabilities=types.SubagentCapabilities(
-                agent_behavior=types.AgentBehavior.AUTONOMOUS,
-                enabled_tools=[
-                    types.BuiltinTools.VIEW_FILE,
-                    types.BuiltinTools.LIST_DIR,
-                    types.BuiltinTools.SEARCH_DIR,
-                    types.BuiltinTools.RUN_COMMAND,
-                    types.BuiltinTools.FINISH,
-                ],
-                run_command_config=types.RunCommandConfig(enable_sandbox=True, timeout_seconds=45.0),
-            ),
-        ),
-    ]
     kwargs: dict[str, Any] = {
         'system_instructions': (
             '你是 Autoloop Super-Router（自治路由与确认架构师）。'
@@ -96,11 +62,10 @@ def build_super_router_config(
             '优先横向拆分写入路径完全不重叠的并行工作包。'
         ),
         'workspaces': list(workspaces),
-        'subagents': subagents,
+        'tools': [build_workspace_reader(workspaces)] if workspaces else [],
         'capabilities': types.CapabilitiesConfig(
-            enable_subagents=True,
-            max_subagent_depth=2,
-            allowed_subagents=['capability_worker', 'shadow_verifier'],
+            enable_subagents=False,
+            enabled_tools=[types.BuiltinTools(name) for name in sdk_tool_names('super_router')],
             agent_behavior=types.AgentBehavior.INTERACTIVE,
         ),
         'policies': build_sdk_policies(role='super_router', workspaces=workspaces),
@@ -121,29 +86,49 @@ def build_capability_worker_config(
     package: WorkPackageNode,
     worktree_dir: str,
     hooks_bridge: SuperAgentHooksBridge | None = None,
-    ask_user_handler: Callable[[Any], Awaitable[bool]] | None = None,
     model: str | None = None,
     api_key: str | None = None,
 ) -> Any:
-    """构造独占写入域的 AGY SDK Capability Worker（强制 workspace_only + OS 沙箱）。"""
+    """构造读取仅限工作包授权路径的 AGY SDK Capability Worker。"""
     from google.antigravity import LocalAgentConfig, types
+
+    workspace = checked_path(worktree_dir)
+    if workspace is None or not workspace.is_dir():
+        raise ValueError('执行者需要有效的独立工作区')
+    def package_scopes(paths: list[str]) -> list[str]:
+        if not isinstance(paths, list):
+            raise ValueError('工作包路径清单必须为列表')
+        roots = []
+        for item in paths:
+            target = checked_path(workspace / normalize_work_path(item), allow_missing=True)
+            if target is None or target == workspace or not target.is_relative_to(workspace):
+                raise ValueError('工作包路径超出独立工作区或包含受保护的路径')
+            roots.append(str(target))
+        return roots
+
+    write_roots = package_scopes(package.write_paths)
+    if not write_roots:
+        raise ValueError('执行者需要独占写入域')
+    read_roots = [*write_roots, *package_scopes(package.read_paths)]
+    workspaces = [str(workspace)]
 
     kwargs: dict[str, Any] = {
         'system_instructions': (
             f'你是 Autoloop 并行执行者，负责工作包 {package.package_id}（{package.title}）。'
-            f'你的独占写入前缀仅限：{", ".join(package.write_paths)}。'
-            '请直接一次性落盘成品并在隔离沙箱内完成自测，不要重复生成多余初稿。'
+            f'宿主审查并落盘的独占路径前缀仅限：{", ".join(package.write_paths)}。'
+            '请提交完整实现，由宿主落盘并运行验收。'
         ),
-        'workspaces': [worktree_dir],
+        'workspaces': workspaces,
+        'tools': [build_workspace_reader(read_roots)],
         'capabilities': types.CapabilitiesConfig(
             enable_subagents=False,
             agent_behavior=types.AgentBehavior.AUTONOMOUS,
-            run_command_config=types.RunCommandConfig(enable_sandbox=True, timeout_seconds=90.0),
+            enabled_tools=[types.BuiltinTools(name) for name in sdk_tool_names('capability_worker')],
         ),
         'policies': build_sdk_policies(
             role='capability_worker',
-            workspaces=[worktree_dir],
-            ask_user_handler=ask_user_handler,
+            workspaces=workspaces,
+            read_roots=read_roots,
         ),
         'budget_config': build_sdk_budget('capability_worker'),
     }
@@ -178,10 +163,11 @@ def build_shadow_verifier_config(
             '精准指出阻断缺陷所属的工作包，绝不修改业务源码。'
         ),
         'workspaces': list(workspaces),
+        'tools': [build_workspace_reader(workspaces)] if workspaces else [],
         'capabilities': types.CapabilitiesConfig(
             enable_subagents=False,
             agent_behavior=types.AgentBehavior.AUTONOMOUS,
-            run_command_config=types.RunCommandConfig(enable_sandbox=True, timeout_seconds=45.0),
+            enabled_tools=[types.BuiltinTools(name) for name in sdk_tool_names('shadow_verifier')],
         ),
         'policies': build_sdk_policies(role='shadow_verifier', workspaces=workspaces),
         'budget_config': build_sdk_budget('shadow_verifier'),
@@ -217,9 +203,11 @@ def build_steward_config(
             '识别 PR 审计意见中的明确 Bug 与产品取舍，并从高频退回批注中提炼候选默认规则与模型路由建议。'
         ),
         'workspaces': list(workspaces),
+        'tools': [build_workspace_reader(workspaces)] if workspaces else [],
         'capabilities': types.CapabilitiesConfig(
             enable_subagents=False,
             agent_behavior=types.AgentBehavior.AUTONOMOUS,
+            enabled_tools=[types.BuiltinTools(name) for name in sdk_tool_names('steward')],
         ),
         'policies': build_sdk_policies(role='steward', workspaces=workspaces),
         'budget_config': build_sdk_budget('steward'),
@@ -239,9 +227,8 @@ def synthesize_horizontal_dag(
     ticket_id: str,
     goal_text: str,
     contrast_mode: str = 'skip',
-    team_stats: dict[str, Any] | None = None,
 ) -> WorkPackageDAG:
-    """Super-Router 确定性横向拆包器：按互不重叠写入域拆分并行工作包，结合 30 天统计自动选路由。"""
+    """按互不重叠的写入域拆分并行工作包。"""
     low = str(goal_text or '').lower()
     has_backend = any(k in low for k in ('后端', '接口', 'api', '数据库', 'sqlite', 'agent', 'sdk', 'router', '引擎', '编排'))
     has_frontend = any(k in low for k in ('前端', '页面', '界面', 'ui', '按钮', '看板', '弹窗', '卡片'))
@@ -291,14 +278,9 @@ def synthesize_horizontal_dag(
             acceptance_focus=['满足本单批准目标与影子取证核验'],
         ))
 
-    # 依据近 30 天复盘数据写明自动选路说明
-    combos = (team_stats or {}).get('combos') or []
     rationale = (
         f'横向拆为 {len(packages)} 个写入域严格隔离的并行工作包，同时并跑影子取证验收，串行深度压缩为 2 步。'
     )
-    if combos:
-        rationale += f' 已结合近 30 天 {len(combos)} 组历史复盘数据自动择优。'
-
     dag_id = 'dag-' + hashlib.sha256(f'{ticket_id}:{len(packages)}:{goal_text}'.encode('utf-8')).hexdigest()[:10]
     return WorkPackageDAG(
         dag_id=dag_id,
@@ -358,7 +340,9 @@ class SuperAgentOrchestrator:
         explicit_unknowns: list[dict[str, Any]] | None = None,
         contrast_runner: Any = None,
         use_live_sdk: bool = False,
+        allow_model_input: bool = False,
         blind_mode: bool = False,
+        round_index: int = 1,
     ) -> SuperAgentPlan:
         board = await build_decision_board(
             ticket_id=ticket_id,
@@ -372,6 +356,9 @@ class SuperAgentOrchestrator:
             explicit_unknowns=explicit_unknowns,
             contrast_runner=contrast_runner,
             use_live_sdk=use_live_sdk,
+            allow_model_input=allow_model_input,
+            blind_mode=blind_mode,
+            round_index=round_index,
         )
         if blind_mode:
             contrast_mode = 'blind_parallel'
@@ -383,15 +370,14 @@ class SuperAgentOrchestrator:
             ticket_id=ticket_id,
             goal_text=goal_text,
             contrast_mode=contrast_mode,
-            team_stats=team_stats,
         )
-        mandate_tier = 'L2' if board.requires_human_confirmation else ('L1' if board.assumption_log else 'L0')
+        mandate_tier = 'L2' if (board.requires_human_confirmation or board.deferred_question_count) else ('L1' if board.assumption_log else 'L0')
         return SuperAgentPlan(
             ticket_id=ticket_id,
             mandate_tier=mandate_tier,
             decision_board=board,
             dag=dag,
-            selected_models_note='默认采用 AGY SDK 推荐模型并按快慢分层执行（规划/高难挑战用强推理，常规执行并行加速）。',
+            selected_models_note='工作包由宿主分派。模型按已批准的执行配置选择。',
         )
 
     async def execute_dag(
@@ -409,98 +395,134 @@ class SuperAgentOrchestrator:
         wall_start = time.monotonic()
         serial_accum_ms = 0
 
-        # 1. 启动影子取证 Agent 预热任务（与第一波 Worker 同一秒并跑！）
         async def _default_prewarm(_d: WorkPackageDAG, b: SuperAgentHooksBridge) -> list[str]:
-            b.branch('shadow-verifier', 'shadow_verifier').status = 'running'
-            b.record('shadow-verifier', 'shadow_verifier', 'prewarm', '同步预热独立验收脚本与视觉/Diff 检查清单')
-            return [f'check:{pkg.package_id}' for pkg in _d.packages]
+            b.record('shadow-verifier', 'shadow_verifier', 'prewarm', '等待宿主提供独立验收证据')
+            return []
 
-        prewarm_task: asyncio.Task[list[str]] | None = None
-        prewarm_started = time.monotonic()
-        if dag.shadow_verifier_enabled:
-            prewarm_coro = (verifier_prewarm_fn or _default_prewarm)(dag, bridge)
-            prewarm_task = asyncio.create_task(prewarm_coro)
+        async def _prewarm() -> tuple[list[str], int]:
+            t0 = time.monotonic()
+            branch = bridge.branch('shadow-verifier', 'shadow_verifier')
+            branch.status = 'running'
+            branch.started_monotonic = t0
+            checks = await (verifier_prewarm_fn or _default_prewarm)(dag, bridge)
+            return checks, max(1, int((time.monotonic() - t0) * 1000))
 
-        # 2. 按依赖拓扑分层并行执行所有工作包
-        by_id = {pkg.package_id: pkg for pkg in dag.packages}
-        remaining = set(by_id.keys())
-        completed_ids: set[str] = set()
+        prewarm_task = asyncio.create_task(_prewarm()) if dag.shadow_verifier_enabled else None
+        remaining = {pkg.package_id: pkg for pkg in dag.packages}
+        running: dict[asyncio.Task, str] = {}
         package_results: dict[str, dict[str, Any]] = {}
         paused_branches: dict[str, dict[str, Any]] = {}
-        waves = 0
+        failed_branches: set[str] = set()
+        depths: dict[str, int] = {}
 
-        while remaining:
-            ready = [
-                by_id[pid] for pid in sorted(remaining)
-                if all(dep in completed_ids for dep in by_id[pid].depends_on)
-            ]
-            if not ready:
-                # 剩余节点依赖了暂停在 L2 的分支，保留它们待恢复
-                break
-            waves += 1
+        async def _run_one(pkg: WorkPackageNode) -> tuple[str, dict[str, Any], int]:
+            t0 = time.monotonic()
+            b = bridge.branch(pkg.package_id, 'capability_worker')
+            b.status = 'running'
+            b.started_monotonic = t0
+            bridge.record(pkg.package_id, 'capability_worker', 'start', f'并行开工：{pkg.title}')
+            try:
+                result = await worker_fn(pkg, bridge)
+                if b.status == 'failed':
+                    b.finished_monotonic = b.finished_monotonic or time.monotonic()
+                    dur = max(1, int((b.finished_monotonic - t0) * 1000))
+                    bridge.record(pkg.package_id, 'capability_worker', 'worker_failed', '分支未完成，依赖任务暂停')
+                    return 'failed', {}, dur
+                if b.status == 'awaiting_l2':
+                    pending = b.pending_l2_prompt or {}
+                    raise BranchL2PauseRequired(
+                        pkg.package_id, pending.get('prompt', '此分支等待人工确认'), pending.get('options'),
+                    )
+                if not isinstance(result, dict):
+                    raise ValueError('工作包执行结果必须为对象')
+                if 'files' in result:
+                    pkg.validate_reported_files(result['files'])
+            except BranchL2PauseRequired as pause:
+                if pause.package_id != pkg.package_id:
+                    raise ValueError('待确认分支与当前执行工作包不一致') from None
+                b.finished_monotonic = b.finished_monotonic or time.monotonic()
+                dur = max(1, int((b.finished_monotonic - t0) * 1000))
+                b.status = 'awaiting_l2'
+                b.pending_l2_prompt = {'prompt': pause.prompt, 'options': pause.options}
+                bridge.record(pkg.package_id, 'capability_worker', 'branch_l2_pause',
+                              f'分支 {pkg.package_id} 等待 L2 拍板，其他并行分支照常推进')
+                return 'paused', dict(b.pending_l2_prompt, elapsed_ms=dur), dur
+            b.finished_monotonic = time.monotonic()
+            dur = max(1, int((b.finished_monotonic - t0) * 1000))
+            b.status = 'completed'
+            bridge.record(pkg.package_id, 'capability_worker', 'done', f'工作包已提交执行结果：{pkg.title}')
+            return 'completed', dict(result, elapsed_ms=dur), dur
 
-            async def _run_one(pkg: WorkPackageNode) -> tuple[str, str, dict[str, Any], int]:
-                t0 = time.monotonic()
-                b = bridge.branch(pkg.package_id, 'capability_worker')
-                b.status = 'running'
-                b.started_monotonic = t0
-                bridge.record(pkg.package_id, 'capability_worker', 'start', f'并行开工：{pkg.title}')
-                try:
-                    res = await worker_fn(pkg, bridge)
-                    dur = max(1, int((time.monotonic() - t0) * 1000))
-                    b.status = 'completed'
-                    bridge.record(pkg.package_id, 'capability_worker', 'done', f'一次落盘并自测完成：{pkg.title}')
-                    return pkg.package_id, 'completed', dict(res, elapsed_ms=dur), dur
-                except BranchL2PauseRequired as pause:
-                    dur = max(1, int((time.monotonic() - t0) * 1000))
-                    b.status = 'awaiting_l2'
-                    b.pending_l2_prompt = {'prompt': pause.prompt, 'options': pause.options}
-                    bridge.record(pkg.package_id, 'capability_worker', 'branch_l2_pause',
-                                  f'分支 {pkg.package_id} 等待 L2 拍板，其他并行分支照常推进')
-                    return pkg.package_id, 'paused', {'prompt': pause.prompt, 'options': pause.options, 'elapsed_ms': dur}, dur
-
-            outcomes = await asyncio.gather(*[_run_one(pkg) for pkg in ready])
-            for pid, state, payload, dur in outcomes:
-                serial_accum_ms += dur
-                remaining.discard(pid)
-                if state == 'completed':
-                    completed_ids.add(pid)
-                    package_results[pid] = payload
-                else:
-                    paused_branches[pid] = payload
-
-        # 3. 收集影子取证预热结果并执行 0 等待核验
         shadow_report: ShadowVerifyReport | None = None
+        try:
+            while remaining or running:
+                ready = [pkg for pkg in remaining.values() if set(pkg.depends_on) <= package_results.keys()]
+                for pkg in ready:
+                    remaining.pop(pkg.package_id)
+                    depths[pkg.package_id] = 1 + max((depths[dep] for dep in pkg.depends_on), default=0)
+                    running[asyncio.create_task(_run_one(pkg))] = pkg.package_id
+                if not running:
+                    break
+                done, _ = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    state, payload, duration = task.result()
+                    pid = running.pop(task)
+                    serial_accum_ms += duration
+                    if state == 'completed':
+                        package_results[pid] = payload
+                    elif state == 'paused':
+                        paused_branches[pid] = payload
+                    else:
+                        failed_branches.add(pid)
+            if prewarm_task is not None:
+                prewarm_checks, prewarm_ms = await prewarm_task
+        except BaseException:
+            tasks = list(running)
+            if prewarm_task is not None:
+                tasks.append(prewarm_task)
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+
         if prewarm_task is not None:
-            prewarm_checks = await prewarm_task
-            prewarm_ms = max(1, int((time.monotonic() - prewarm_started) * 1000))
             serial_accum_ms += prewarm_ms
             v0 = time.monotonic()
+            branch = bridge.branch('shadow-verifier', 'shadow_verifier')
             if verifier_run_fn is not None:
                 shadow_report = await verifier_run_fn(dag, package_results, prewarm_checks, bridge)
+                if (not isinstance(shadow_report, ShadowVerifyReport)
+                        or type(shadow_report.passed) is not bool
+                        or not isinstance(shadow_report.evidence_summary, str)):
+                    raise ValueError('影子验收结果必须为取证报告')
             else:
-                defects = [
-                    {'package_id': pid, 'issue': str(res.get('defect'))}
-                    for pid, res in package_results.items() if res.get('defect')
-                ]
                 shadow_report = ShadowVerifyReport(
-                    passed=not defects and not paused_branches,
+                    passed=False,
                     prewarm_checks_ready=prewarm_checks,
-                    evidence_summary=f'影子取证核验已完成：{len(package_results)}/{len(dag.packages)} 个工作包通过。',
-                    blocking_defects=defects,
-                    remediation_packages=[d['package_id'] for d in defects],
-                    prewarm_ms=prewarm_ms,
+                    evidence_summary='缺少独立验收结果，交付尚未通过核验。',
                 )
+            if failed_branches or paused_branches:
+                shadow_report.passed = False
+                shadow_report.evidence_summary = '部分工作包未完成，暂不能签发整体验收。'
+            elif (branch.status == 'failed' or not shadow_report.evidence_summary.strip()
+                  or shadow_report.blocking_defects):
+                shadow_report.passed = False
+                if not shadow_report.evidence_summary.strip() or branch.status == 'failed':
+                    shadow_report.evidence_summary = '缺少独立验收结果，交付尚未通过核验。'
             verify_ms = max(1, int((time.monotonic() - v0) * 1000))
             shadow_report.prewarm_ms = shadow_report.prewarm_ms or prewarm_ms
             shadow_report.verify_ms = verify_ms
             serial_accum_ms += verify_ms
-            bridge.branch('shadow-verifier', 'shadow_verifier').status = 'completed'
+            branch.finished_monotonic = branch.finished_monotonic or time.monotonic()
+            if branch.status != 'failed':
+                branch.status = 'completed' if shadow_report.passed else 'failed'
             bridge.record('shadow-verifier', 'shadow_verifier', 'verify_done', shadow_report.evidence_summary)
 
         wall_ms = max(1, int((time.monotonic() - wall_start) * 1000))
         speedup = serial_accum_ms / float(wall_ms) if wall_ms > 0 else 1.0
-        if paused_branches:
+        if failed_branches:
+            final_status = 'needs_fast_repair'
+        elif paused_branches:
             final_status = 'partial_awaiting_l2'
         elif shadow_report and not shadow_report.passed:
             final_status = 'needs_fast_repair'
@@ -516,7 +538,7 @@ class SuperAgentOrchestrator:
             wall_clock_ms=wall_ms,
             serial_equivalent_ms=serial_accum_ms,
             speedup_ratio=speedup,
-            serial_depth=waves + (1 if dag.shadow_verifier_enabled else 0),
+            serial_depth=max(depths.values(), default=0) + (1 if dag.shadow_verifier_enabled else 0),
             telemetry=bridge.live_summary(),
         )
 
@@ -527,7 +549,7 @@ class SuperAgentOrchestrator:
         candidate_a_fn: Callable[[], Awaitable[dict[str, Any]]],
         candidate_b_fn: Callable[[], Awaitable[dict[str, Any]]],
     ) -> dict[str, Any]:
-        """双 worktree 真并行盲评执行器：耗时压回 max(A, B) 而非 A + B。"""
+        """在受信侧并行运行两路候选回调，结果仅交给盲评封存流程。"""
         t0 = time.monotonic()
 
         async def _timed(fn: Callable[[], Awaitable[dict[str, Any]]]) -> tuple[dict[str, Any], int]:

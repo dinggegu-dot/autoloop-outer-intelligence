@@ -27,6 +27,7 @@ from superagent.agy_sdk.hooks_bridge import SuperAgentHooksBridge
 from superagent.agy_sdk.policies import evaluate_mandate_action
 from superagent.agy_sdk.recon import run_silent_recon
 from superagent.agy_sdk.schemas import (
+    ShadowVerifyReport,
     BatchedDecisionBoard,
     ContrastOption,
     DecisionQuestion,
@@ -81,39 +82,33 @@ class AgySuperAgentUnitTests(unittest.TestCase):
     def test_umbrella_mandate_policies_enforce_l0_l2_boundaries(self):
         with tempfile.TemporaryDirectory() as tmp:
             allowed_file = str(Path(tmp) / 'src' / 'app.py')
-            outside_file = '/etc/passwd'
-            # 执行者独占目录内写允许
+            outside_file = str(Path(tmp).parent / 'outside-work-package-fixture.py')
+            # 执行者仅可读取工作包已授权路径
             res = evaluate_mandate_action(
-                role='capability_worker', tool_name='edit_file',
-                args={'Path': allowed_file}, write_roots=[tmp],
+                role='capability_worker', tool_name='read_workspace_file',
+                args={'Path': allowed_file}, read_roots=[tmp],
             )
             self.assertEqual(res['decision'], 'allow')
             # 越权写目录被拒
             res2 = evaluate_mandate_action(
-                role='capability_worker', tool_name='edit_file',
-                args={'Path': outside_file}, write_roots=[tmp],
+                role='capability_worker', tool_name='read_workspace_file',
+                args={'Path': outside_file}, read_roots=[tmp],
             )
             self.assertEqual(res2['decision'], 'deny')
             # 只读角色禁止写入
             res3 = evaluate_mandate_action(
                 role='shadow_verifier', tool_name='create_file',
-                args={'Path': allowed_file}, write_roots=[tmp],
+                args={'Path': allowed_file}, read_roots=[tmp],
             )
             self.assertEqual(res3['decision'], 'deny')
-            # 高风险命令触发 L2 人工门禁
-            for dangerous in ('rm -rf /tmp/x', 'git push --force origin main', 'git merge main'):
-                res4 = evaluate_mandate_action(
-                    role='capability_worker', tool_name='run_command',
-                    args={'CommandLine': dangerous}, write_roots=[tmp],
+            # shell 验证由宿主执行，审批状态不提升 SDK 的内置工具权限
+            for tier in ('L0', 'L2'):
+                command = evaluate_mandate_action(
+                    role='capability_worker', tool_name='run_command', mandate_tier=tier,
+                    args={'CommandLine': 'python3 -m unittest -q'}, read_roots=[tmp],
                 )
-                self.assertEqual(res4['decision'], 'ask_user')
-                self.assertEqual(res4['tier'], 'L2')
-            # 常规测试命令 L0 沙箱放行
-            res5 = evaluate_mandate_action(
-                role='capability_worker', tool_name='run_command',
-                args={'CommandLine': 'python3 -m unittest -q'}, write_roots=[tmp],
-            )
-            self.assertEqual(res5['decision'], 'allow')
+                self.assertEqual(command['decision'], 'deny')
+                self.assertEqual(command['tier'], 'L2')
 
     def test_silent_recon_filters_sensitive_files_and_extracts_facts(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -127,13 +122,18 @@ class AgySuperAgentUnitTests(unittest.TestCase):
                 goal_text='给工作台与飞书双端加功能',
                 repo_root=root,
                 local_references=[{'name': 'spec.md'}, {'name': 'master.key'}],
-                recent_tickets=[{'return_notes': ['图表必须直接铺在 README 表面']}],
-                team_stats={'combos': [{'label': 'Sol+Astra', 'first_pass_rate': 0.92, 'avg_duration_seconds': 120}]},
+                recent_tickets=[{'visibility': 'public', 'allow_recon_summary': True, 'status': 'completed',
+                                 'return_notes': ['评语合成原文']}],
+                team_stats={'combos': [{'visibility': 'public', 'allow_recon_summary': True,
+                                        'label': '小队合成名称'}]},
             )
             text = json.dumps([f.to_dict() for f in facts], ensure_ascii=False)
             self.assertIn('AGENTS.md', text)
             self.assertIn('spec.md', text)
-            self.assertIn('Sol+Astra', text)
+            self.assertIn('有 1 条已完结的公开历史工单', text)
+            self.assertIn('有 1 个公开小队组合', text)
+            self.assertNotIn('评语合成原文', text)
+            self.assertNotIn('小队合成名称', text)
             self.assertNotIn('secrets.env', text)
             self.assertNotIn('private.json', text)
             self.assertNotIn('master.key', text)
@@ -205,8 +205,8 @@ class AgySuperAgentUnitTests(unittest.TestCase):
 
             # 飞书卡片投影
             feishu = project_decision_board_for_feishu(board)
-            self.assertEqual(feishu['board_id'], board.board_id)
-            self.assertEqual(feishu['one_click_action']['payload']['use_all_recommended'], True)
+            self.assertEqual(set(feishu), {'summary_lines'})
+            self.assertIn('工作台', feishu['summary_lines'][0])
 
         asyncio.run(_run())
 
@@ -234,11 +234,19 @@ class AgySuperAgentUnitTests(unittest.TestCase):
                 await asyncio.sleep(0.07)
                 return ['shadow-check-1', 'shadow-check-2']
 
+            async def verify(dag, results, checks, _bridge):
+                self.assertEqual(set(results), {pkg.package_id for pkg in dag.packages})
+                return ShadowVerifyReport(
+                    passed=True, prewarm_checks_ready=checks,
+                    evidence_summary='合成独立检查已验证预期工作包和完成清单。',
+                )
+
             result = await orch.execute_dag(
                 ticket_id='wb-' + 'b' * 32,
                 dag=dag,
                 worker_fn=worker,
                 verifier_prewarm_fn=prewarm,
+                verifier_run_fn=verify,
             )
             self.assertEqual(result.status, 'completed')
             self.assertTrue(result.shadow_report.passed)
@@ -337,10 +345,13 @@ class AgySuperAgentUnitTests(unittest.TestCase):
             'decision_board': board,
             'ticket_team': False,
         }
-        rendered = outer_channels.card(draft)
-        self.assertEqual(rendered['binding'].get('decision_board_id'), board['board_id'])
-        self.assertIn('骨架预览', rendered['body'])
-        self.assertTrue(any(act[0] == 'outer_board_recommended' for act in rendered['actions']))
+        board['skeleton_preview'] = ['仅本机可见的合成样例']
+        for team in (False, True):
+            rendered = outer_channels.card(dict(draft, ticket_team=team))
+            self.assertNotIn('decision_board_id', rendered['binding'])
+            self.assertNotIn('仅本机可见的合成样例', rendered['body'])
+            self.assertIn('请回工作台', rendered['body'])
+            self.assertFalse(any(action[0] == 'outer_board_recommended' for action in rendered['actions']))
 
     @unittest.skipUnless(has_agy_sdk(), 'google-antigravity SDK 未在当前 Python 解释器安装')
     def test_real_google_antigravity_sdk_configs_and_schemas_validate(self):
@@ -361,10 +372,9 @@ class AgySuperAgentUnitTests(unittest.TestCase):
             verifier_cfg = build_shadow_verifier_config(workspaces=[tmp], hooks_bridge=bridge)
             steward_cfg = build_steward_config(workspaces=[tmp], hooks_bridge=bridge)
 
-            self.assertTrue(router_cfg.capabilities.enable_subagents)
-            self.assertEqual(router_cfg.capabilities.max_subagent_depth, 2)
-            self.assertEqual(len(router_cfg.subagents), 2)
-            self.assertTrue(worker_cfg.capabilities.run_command_config.enable_sandbox)
+            self.assertFalse(router_cfg.capabilities.enable_subagents)
+            self.assertFalse(router_cfg.subagents)
+            self.assertNotIn('run_command', worker_cfg.capabilities.enabled_tools)
             self.assertEqual(verifier_cfg.budget_config.max_model_calls, 6)
             self.assertEqual(steward_cfg.budget_config.max_model_calls, 6)
 

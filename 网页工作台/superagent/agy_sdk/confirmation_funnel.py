@@ -24,6 +24,7 @@ from .schemas import (
     ReconFact,
     SpecContrastSlice,
     TriageItem,
+    validate_confirmation_limits,
 )
 from .spec_contrast import ContrastRunner, run_parallel_spec_contrast
 
@@ -54,9 +55,15 @@ def _extract_candidate_unknowns(
     *,
     explicit_unknowns: list[dict[str, Any]] | None = None,
 ) -> list[TriageItem]:
-    if explicit_unknowns:
+    if explicit_unknowns is not None:
+        if not isinstance(explicit_unknowns, list):
+            raise ValueError('待确认项必须是列表')
         items: list[TriageItem] = []
         for idx, raw in enumerate(explicit_unknowns, 1):
+            if (not isinstance(raw, dict)
+                    or any(type(value) is not (bool if key == 'needs_contrast' else str)
+                           for key, value in raw.items())):
+                raise ValueError('待确认项字段类型无效')
             items.append(TriageItem(
                 item_id=str(raw.get('item_id') or f'unk-{idx}'),
                 topic=raw.get('topic') or f'待确认项 {idx}',
@@ -67,6 +74,10 @@ def _extract_candidate_unknowns(
                 anchor_ref=str(raw.get('anchor_ref') or ''),
                 needs_contrast=bool(raw.get('needs_contrast', False)),
             ))
+        ids = [item.item_id for item in items]
+        if (any(not key or key != key.strip() or len(key) > 64 for key in ids)
+                or len(ids) != len(set(ids))):
+            raise ValueError('待确认项编号无效或重复')
         return items
 
     text = f'{goal_text}\n{acceptance_text}'.strip()
@@ -171,12 +182,17 @@ async def build_decision_board(
     round_index: int = 1,
     contrast_runner: ContrastRunner | None = None,
     use_live_sdk: bool = False,
+    allow_model_input: bool = False,
+    blind_mode: bool = False,
     model: str | None = None,
     api_key: str | None = None,
 ) -> BatchedDecisionBoard:
     """执行五步复杂任务确认漏斗，输出单张批量结构化决策板。"""
-    if not 1 <= round_index <= MAX_CONFIRMATION_ROUNDS:
-        raise ValueError(f'确认轮次超过硬上限 {MAX_CONFIRMATION_ROUNDS}')
+    validate_confirmation_limits(round_index, MAX_CONFIRMATION_ROUNDS, [])
+    if type(blind_mode) is not bool or type(use_live_sdk) is not bool:
+        raise ValueError('决策断面对比开关参数无效')
+    if use_live_sdk and (allow_model_input is not True or blind_mode):
+        raise ValueError('在线决策断面对比需要本次模型输入授权，且仅用于普通对比')
 
     # Step 1: 静默只读侦察
     facts = run_silent_recon(
@@ -185,6 +201,7 @@ async def build_decision_board(
         local_references=local_references,
         recent_tickets=recent_tickets,
         team_stats=team_stats,
+        blind_mode=blind_mode,
     )
 
     # Step 2: 可逆性三桶分类
@@ -196,13 +213,17 @@ async def build_decision_board(
     load_bearing = [item for item in triaged if item.tier == 'L2_LOAD_BEARING']
 
     # 严格控制单轮提问不超过 4 题；超出的延后到可能的第 2 轮微卡
-    active_lb = load_bearing[:MAX_LOAD_BEARING_QUESTIONS]
-    deferred_count = max(0, len(load_bearing) - len(active_lb))
+    if len(load_bearing) > MAX_CONFIRMATION_ROUNDS * MAX_LOAD_BEARING_QUESTIONS:
+        raise ValueError('待确认项超出两轮容量，请缩小本次工单范围')
+    start = (round_index - 1) * MAX_LOAD_BEARING_QUESTIONS
+    end = start + MAX_LOAD_BEARING_QUESTIONS
+    active_lb = load_bearing[start:end]
+    deferred_count = max(0, len(load_bearing) - end)
 
     # Step 3: 具象骨架预览 + 对路线分歧并发触发 20 秒决策断面对比
     skeleton = _build_skeleton_preview(goal_text, facts)
     recon_summary = '；'.join(f.summary for f in facts[:4])
-    contrast_targets = [item for item in active_lb if item.needs_contrast]
+    contrast_targets = [item for item in active_lb if item.needs_contrast and not blind_mode]
     contrast_by_item: dict[str, SpecContrastSlice] = {}
     contrast_slices: list[SpecContrastSlice] = []
     if contrast_targets:
@@ -217,6 +238,7 @@ async def build_decision_board(
                 },
                 runner=contrast_runner,
                 use_live_sdk=use_live_sdk,
+                allow_model_input=allow_model_input,
                 model=model,
                 api_key=api_key,
             )
@@ -326,19 +348,46 @@ def apply_decision_board_answers(
 ) -> ConfirmedDecisionRecord:
     """将用户一次点选（或一键「全部按推荐开工」）冻结为标准澄清与授权回复。"""
     data = board.to_dict() if isinstance(board, BatchedDecisionBoard) else dict(board)
-    questions = data.get('load_bearing_questions') or []
-    chosen_map = dict(selections or {})
-    notes_map = {k: str(v).strip() for k, v in (custom_notes or {}).items() if str(v or '').strip()}
+    questions = data.get('load_bearing_questions')
+    validate_confirmation_limits(data.get('round_index'), data.get('max_rounds'), questions)
+    if type(use_all_recommended) is not bool:
+        raise ValueError('一键推荐参数无效')
+    for mapping in (selections, custom_notes):
+        if mapping is not None and (not isinstance(mapping, dict)
+                                    or any(not isinstance(k, str) or not isinstance(v, str)
+                                           for k, v in mapping.items())):
+            raise ValueError('决策选项或补充说明格式无效')
+    if any(not isinstance(q, dict) or not isinstance(q.get('question_id'), str)
+           or not q['question_id'].strip() for q in questions):
+        raise ValueError('确认问题编号无效')
+    question_ids = {q['question_id'] for q in questions}
+    if len(question_ids) != len(questions):
+        raise ValueError('确认问题编号不可重复')
+    chosen_map = selections or {}
+    notes_map = {key: value.strip() for key, value in (custom_notes or {}).items() if value.strip()}
+    if (set(chosen_map) | set(custom_notes or {})) - question_ids:
+        raise ValueError('所选问题不属于当前决策板')
+    if not use_all_recommended and set(chosen_map) != question_ids:
+        raise ValueError('请完成本轮全部确认项')
     answers: dict[str, str] = {}
     lines: list[str] = []
 
     for q in questions:
         qid = str(q['question_id'])
-        options = {str(o['id']): o for o in (q.get('options') or [])}
-        rec_id = str(q.get('recommended_option_id') or '')
-        selected_id = rec_id if use_all_recommended else str(chosen_map.get(qid) or rec_id)
-        if selected_id not in options:
-            raise ValueError(f'问题 {qid} 的选项 {selected_id} 无效')
+        rows = q.get('options')
+        if (not isinstance(rows, list) or not rows
+                or any(not isinstance(opt, dict) or not isinstance(opt.get('id'), str)
+                       or not opt['id'].strip() for opt in rows)):
+            raise ValueError(f'问题 {qid} 的选项无效')
+        options = {opt['id']: opt for opt in rows}
+        rec_id = q.get('recommended_option_id')
+        if len(options) != len(rows) or not isinstance(rec_id, str) or rec_id not in options:
+            raise ValueError(f'问题 {qid} 的推荐选项无效')
+        selected_id = rec_id if use_all_recommended else chosen_map[qid]
+        if selected_id not in options or (use_all_recommended and chosen_map.get(qid, rec_id) != rec_id):
+            raise ValueError(f'问题 {qid} 的选项无效')
+        if qid in notes_map and q.get('allow_custom_note', True) is not True:
+            raise ValueError(f'问题 {qid} 不接受补充说明')
         opt = options[selected_id]
         answers[qid] = selected_id
         note = notes_map.get(qid)
@@ -368,28 +417,5 @@ def apply_decision_board_answers(
 
 
 def project_decision_board_for_feishu(board: BatchedDecisionBoard | dict[str, Any]) -> dict[str, Any]:
-    """将批量决策板投影为飞书卡片可读摘要与一键「全部按推荐开工」动作。"""
-    data = board.to_dict() if isinstance(board, BatchedDecisionBoard) else dict(board)
-    lines = [data.get('summary_line') or '']
-    if data.get('skeleton_preview'):
-        lines.append('【骨架预览】' + ' / '.join(data['skeleton_preview'][:3]))
-    for idx, q in enumerate(data.get('load_bearing_questions') or [], 1):
-        rec_id = q.get('recommended_option_id')
-        rec_opt = next((o for o in q.get('options') or [] if o.get('id') == rec_id), None)
-        rec_label = rec_opt.get('label') if rec_opt else '推荐方案'
-        lines.append(f'{idx}. {q["title"]}（推荐：{rec_label}）')
-        for diff in (q.get('contrast_diffs') or [])[:2]:
-            lines.append(f'   · {diff}')
-    return {
-        'board_id': data.get('board_id'),
-        'summary_lines': [line for line in lines if line],
-        'one_click_action': {
-            'label': '全部按推荐方案直接开工',
-            'command': 'decision_board_submit',
-            'payload': {
-                'board_id': data.get('board_id'),
-                'use_all_recommended': True,
-            },
-        },
-        'question_count': len(data.get('load_bearing_questions') or []),
-    }
+    """飞书只提示回到原单，工单材料、决策选项和会话能力留在工作台。"""
+    return {'summary_lines': ['请回工作台查看本机决策板，核对答复与模型接收方后提交。']}

@@ -1,4 +1,4 @@
-// 复杂任务前置「批量决策板」（五步确认漏斗 + 20 秒并发决策断面对比 + 一键全部按推荐方案开工）。
+// 在本机整理澄清选项。正式发送使用原单的提交与接收方确认流程。
 
 import { button, details, el } from './dom_helpers.js';
 
@@ -17,15 +17,17 @@ export function mountDecisionBoard({
   board,
   dag = null,
   onSubmit,
+  saved = {},
+  onChange = () => {},
   disabled = false,
 } = {}) {
   if (!container || !board || typeof board !== 'object') return null;
 
   const questions = Array.isArray(board.load_bearing_questions) ? board.load_bearing_questions : [];
-  const selections = {};
-  const customNotes = {};
+  const selections = Object.create(null);
+  const customNotes = Object.assign(Object.create(null), saved.customNotes);
   for (const q of questions) {
-    selections[q.question_id] = String(q.recommended_option_id || q.options?.[0]?.id || '');
+    selections[q.question_id] = saved.selections?.[q.question_id] || String(q.recommended_option_id || q.options?.[0]?.id || '');
   }
 
   const root = el('section', null, 'goal-decision-board');
@@ -53,7 +55,7 @@ export function mountDecisionBoard({
     const dagBar = el('div', null, 'goal-dag-strip');
     const pkgNames = dag.packages.map(p => `${p.title}（${(p.write_paths || []).join(', ')}）`).join('  ‖  ');
     dagBar.append(
-      el('strong', `并行拆包预览（${dag.packages.length} 路并发 · 串行深度 ${dag.estimated_serial_depth || 2} 步）`),
+      el('strong', `工作包依赖预览（${dag.packages.length} 个工作包）`),
       el('p', pkgNames, 'goal-muted'),
     );
     root.append(dagBar);
@@ -115,6 +117,7 @@ export function mountDecisionBoard({
       radio.disabled = disabled;
       radio.onchange = () => {
         selections[q.question_id] = optId;
+        onChange({ selections: { ...selections }, customNotes: { ...customNotes } });
       };
       const copyBox = el('span', null, 'goal-clarify-copy');
       const titleRow = el('span', null, 'goal-clarify-title-row');
@@ -135,8 +138,10 @@ export function mountDecisionBoard({
       note.placeholder = '可选：补充你的特殊要求（不填则直接采用上面点选的方案）';
       note.maxLength = 300;
       note.disabled = disabled;
+      note.value = customNotes[q.question_id] || '';
       note.oninput = () => {
         customNotes[q.question_id] = note.value.trim();
+        onChange({ selections: { ...selections }, customNotes: { ...customNotes } });
       };
       fieldset.append(note);
     }
@@ -144,18 +149,17 @@ export function mountDecisionBoard({
   }
 
   const actions = el('div', null, 'goal-actions');
-  const oneClickBtn = button('全部按推荐方案直接开工', () => {
+  const oneClickBtn = button('采用本轮推荐选项', () => {
     onSubmit?.({
       board_id: board.board_id,
       use_all_recommended: true,
-      selections: { ...(board.one_click_recommended_payload || selections) },
       custom_notes: { ...customNotes },
     });
   }, 'primary');
   oneClickBtn.id = 'goal-decision-board-recommended';
   oneClickBtn.disabled = disabled;
 
-  const customSubmitBtn = button(questions.length ? '按当前选择提交' : '确认并直接开工', () => {
+  const customSubmitBtn = button(questions.length ? '采用当前选择' : '整理澄清答复', () => {
     onSubmit?.({
       board_id: board.board_id,
       use_all_recommended: false,

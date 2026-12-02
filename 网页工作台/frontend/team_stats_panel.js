@@ -30,7 +30,7 @@ export function mountTeamStatsPanel({
   if (!container || !request) return null;
 
   let days = 30;
-  let loading = false;
+  let loadVersion = 0;
 
   const section = el('section', null, 'goal-team-stats');
   section.id = 'goal-team-stats-panel';
@@ -146,9 +146,9 @@ export function mountTeamStatsPanel({
     if (!agy && !steward) return;
     const card = details('AGY SuperAgent 四核编排状态与旁路管家建议', 'agy-steward-card');
     if (agy) {
-      const badge = agy.sdk_installed && agy.auth_ready
-        ? `AGY SDK ${agy.sdk_version || ''} 已就绪（${agy.active_backend}）`
-        : '离线编排与契约校验已就绪（配置 GEMINI_API_KEY 或本机模型后启用实时 SDK）';
+      const badge = agy.sdk_installed
+        ? `本机已安装 AGY SDK ${agy.sdk_version || ''}。当前工作台在本机整理决策板。`
+        : '当前工作台使用本机决策板，AGY SDK 适配器可在独立环境验证。';
       card.append(el('p', badge, 'goal-muted'));
       if (Array.isArray(agy.agents) && agy.agents.length) {
         const list = el('ul');
@@ -171,25 +171,25 @@ export function mountTeamStatsPanel({
   }
 
   async function load() {
-    if (loading) return;
-    loading = true;
+    const pass = ++loadVersion;
+    const current = () => pass === loadVersion && section.isConnected && container.contains(section);
     refreshBtn.disabled = true;
     const base = config?.teamStatsEndpoint || '/api/outer/team-stats';
     try {
       const data = await request(`${base}?days=${days}`);
+      if (!current()) return;
       render(data);
       if (config?.agyStatusEndpoint || config?.stewardInsightsEndpoint) {
         const [agyRes, stewardRes] = await Promise.all([
           config?.agyStatusEndpoint ? request(config.agyStatusEndpoint).catch(() => null) : Promise.resolve(null),
           config?.stewardInsightsEndpoint ? request(config.stewardInsightsEndpoint).catch(() => null) : Promise.resolve(null),
         ]);
-        renderAgyAndSteward(agyRes, stewardRes);
+        if (current()) renderAgyAndSteward(agyRes, stewardRes);
       }
     } catch (error) {
-      statusEl.textContent = error.message || '暂时无法读取小队统计，请稍后重试。';
+      if (current()) statusEl.textContent = error.message || '暂时无法读取小队统计，请稍后重试。';
     } finally {
-      loading = false;
-      refreshBtn.disabled = false;
+      if (current()) refreshBtn.disabled = false;
     }
   }
 

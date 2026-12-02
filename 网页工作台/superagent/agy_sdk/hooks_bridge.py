@@ -12,6 +12,7 @@ class BranchTelemetry:
     package_id: str
     status: str = 'idle'  # idle | running | awaiting_l2 | completed | failed
     started_monotonic: float = 0.0
+    finished_monotonic: float = 0.0
     tool_calls: int = 0
     tool_errors: int = 0
     latest_event: str = ''
@@ -22,7 +23,7 @@ class BranchTelemetry:
     def elapsed_ms(self) -> int:
         if not self.started_monotonic:
             return 0
-        return max(0, int((time.monotonic() - self.started_monotonic) * 1000))
+        return max(0, int(((self.finished_monotonic or time.monotonic()) - self.started_monotonic) * 1000))
 
     def snapshot(self) -> dict[str, Any]:
         return {
@@ -101,14 +102,27 @@ class SuperAgentHooksBridge:
             b = bridge.branch(package_id, agent_id)
             b.status = 'running'
             b.started_monotonic = time.monotonic()
+            b.finished_monotonic = 0.0
+            b.pending_l2_prompt = None
+            b.tool_calls = 0
+            b.tool_errors = 0
+            consecutive_errors['count'] = 0
             bridge.record(package_id, agent_id, 'session_start', f'{agent_id} 启动分支 {package_id}')
+
+        @hooks.pre_tool_call_decide
+        async def _before_tool(_data: Any) -> Any:
+            if bridge.branch(package_id, agent_id).status == 'failed':
+                return types.HookResult(allow=False, message='本分支已触发停止门禁。')
+            return types.HookResult(allow=True)
 
         @hooks.post_tool_call
         async def _post_tool(data: Any) -> None:
             b = bridge.branch(package_id, agent_id)
             b.tool_calls += 1
+            if data.error or data.exception:
+                return
             consecutive_errors['count'] = 0
-            tool_name = getattr(data, 'name', None) or str(type(data).__name__)
+            tool_name = data.name.value if isinstance(data.name, types.BuiltinTools) else data.name
             bridge.record(package_id, agent_id, 'tool_done', f'完成工具调用 {tool_name}', tool_calls=b.tool_calls)
 
         @hooks.on_tool_error
@@ -120,37 +134,54 @@ class SuperAgentHooksBridge:
                 package_id,
                 agent_id,
                 'tool_error',
-                f'工具报错（连续 {consecutive_errors["count"]} 次）: {str(data)[:160]}',
+                f'工具报错（连续 {consecutive_errors["count"]} 次）',
                 consecutive_errors=consecutive_errors['count'],
             )
-            return None
+            if consecutive_errors['count'] >= bridge.max_consecutive_errors:
+                b.status = 'failed'
+                b.finished_monotonic = time.monotonic()
+                bridge.record(package_id, agent_id, 'watchdog_stop', '连续工具错误达到上限，本分支停止。')
+            return '工具执行失败，请核对输入和授权。'
 
         @hooks.on_interaction
         async def _on_interact(data: Any) -> Any:
             b = bridge.branch(package_id, agent_id)
+            if b.status == 'failed':
+                return types.QuestionHookResult(responses=[], cancelled=True)
             b.status = 'awaiting_l2'
-            prompt_payload = {'raw': str(data)[:800], 'package_id': package_id}
+            b.finished_monotonic = time.monotonic()
+            prompt_payload = {
+                'questions': [question.model_dump(mode='json') for question in data.questions[:4]],
+                'package_id': package_id,
+            }
             b.pending_l2_prompt = prompt_payload
-            bridge.record(package_id, agent_id, 'branch_l2_pause', f'分支 {package_id} 命中 L2 确认门禁，其余分支继续运行')
-            if bridge._interaction_resolver is not None:
+            bridge.record(package_id, agent_id, 'branch_l2_pause', f'分支 {package_id} 正等待确认')
+            try:
+                if bridge._interaction_resolver is None:
+                    return types.QuestionHookResult(responses=[], cancelled=True)
                 resolved = await bridge._interaction_resolver(package_id, prompt_payload)
+                return types.QuestionHookResult.model_validate(resolved)
+            finally:
                 b.status = 'running'
+                b.finished_monotonic = 0.0
                 b.pending_l2_prompt = None
-                return types.QuestionHookResult(
-                    responses=list(resolved.get('responses') or []),
-                    cancelled=bool(resolved.get('cancelled', False)),
-                )
-            return types.QuestionHookResult(responses=[], cancelled=True)
 
         @hooks.stop
         async def _on_stop(data: Any) -> Any:
-            text = str(getattr(data, 'response_text', '') or '')
-            continuation_count = int(getattr(data, 'continuation_count', 0) or 0)
-            if require_evidence_summary and continuation_count == 0 and len(text.strip()) < 20:
-                return types.StopHookResult(
-                    decision=types.StopDecision.CONTINUE,
-                    reason='结束前请补充可核验的检查位置与结果摘要。',
-                )
+            b = bridge.branch(package_id, agent_id)
+            if b.status == 'failed' or data.error_message or data.stop_reason != types.StopReason.UNSPECIFIED:
+                b.status = 'failed'
+                b.finished_monotonic = b.finished_monotonic or time.monotonic()
+                bridge.record(package_id, agent_id, 'stop_gate', '本分支已停止，未确认验收。')
+            elif require_evidence_summary and len(data.response_text.strip()) < 20:
+                if data.continuation_count == 0:
+                    return types.StopHookResult(
+                        decision=types.StopDecision.CONTINUE,
+                        reason='结束前请补充可核验的检查位置与结果摘要。',
+                    )
+                b.status = 'failed'
+                b.finished_monotonic = time.monotonic()
+                bridge.record(package_id, agent_id, 'evidence_missing', '缺少检查摘要，未确认验收。')
             return types.StopHookResult(decision=types.StopDecision.ALLOW_STOP)
 
         @hooks.on_session_end
@@ -158,6 +189,7 @@ class SuperAgentHooksBridge:
             b = bridge.branch(package_id, agent_id)
             if b.status == 'running':
                 b.status = 'completed'
-            bridge.record(package_id, agent_id, 'session_end', f'{agent_id} 完成分支 {package_id}')
+            b.finished_monotonic = b.finished_monotonic or time.monotonic()
+            bridge.record(package_id, agent_id, 'session_end', f'{agent_id} 结束分支 {package_id}')
 
-        return [_on_start, _post_tool, _on_error, _on_interact, _on_stop, _on_end]
+        return [_on_start, _before_tool, _post_tool, _on_error, _on_interact, _on_stop, _on_end]

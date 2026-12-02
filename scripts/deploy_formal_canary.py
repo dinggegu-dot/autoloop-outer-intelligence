@@ -52,11 +52,29 @@ MODULAR_TEAM_CORE = (
     "frontend/formal_bridge.js",
 )
 TEAM_ASSETS = (*LEGACY_TEAM_ASSETS, *(f"frontend/{name}" for name in FRONTEND_MODULES))
+CANARY_RUNTIME_SOURCES = (
+    "server.py",
+    "outer_decision_http.py",
+    "frontend/decision_board.js",
+    *(f"superagent/agy_sdk/{name}.py" for name in (
+        "__init__", "agents", "confirmation_funnel", "hooks_bridge", "policies",
+        "recon", "schemas", "spec_contrast", "workspace_access",
+    )),
+)
 
 
 def require(condition, message):
     if not condition:
         raise RuntimeError(message)
+
+
+def require_candidate_layout(bundle):
+    missing = [f"front/outer-canary/{name}" for name in TEAM_ASSETS
+               if not (bundle / "front/outer-canary" / name).is_file()]
+    missing.extend(f"app/{name}" for name in CANARY_RUNTIME_SOURCES if not (bundle / "app" / name).is_file())
+    require(not missing, "灰度构建包缺少必需文件：" + "、".join(missing))
+    index = (bundle / "front/index.html").read_bytes()
+    require(all(marker in index for marker in (TEAM_BUTTON, AUTHORIZED_GOAL)), "构建包缺少团队工单入口")
 
 
 def sha(path):
@@ -305,6 +323,7 @@ def install():
             atomic(backup / name, original.read_bytes(), original.stat().st_mode & 0o777)
         atomic(backup / PLIST_BACKUP, plist_bytes, 0o600)
         prepare(backup, bundle)
+        require_candidate_layout(bundle)
         baseline = json.loads((bundle / "baseline.json").read_text())
         recovery = {"version": 1, "candidate": candidate, "port": 8765, "legacy_source_sha256": baseline,
                     "legacy_launchagent_sha256": sha(backup / PLIST_BACKUP)}
@@ -611,9 +630,7 @@ def build_upgrade(repo, target, original, staging):
                    check=True)
     for name in SIDE_FILES[1:]:
         shutil.copy2(source / "scripts" / name, bundle / name)
-    require(all((bundle / "front/outer-canary" / name).is_file() for name in TEAM_ASSETS)
-            and all(marker in (bundle / "front/index.html").read_bytes()
-                    for marker in (TEAM_BUTTON, AUTHORIZED_GOAL)), "构建包缺少团队工单入口")
+    require_candidate_layout(bundle)
     return {"front": bundle / "front", "side": bundle}
 
 
