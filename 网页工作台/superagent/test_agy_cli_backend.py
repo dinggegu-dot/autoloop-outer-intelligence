@@ -395,7 +395,7 @@ class AgyCliBackendTests(unittest.TestCase):
                 self.assertEqual(len(launches), 2)
         asyncio.run(run())
 
-    def test_live_seatbelt_profile_and_two_key_unlock_guards(self):
+    def test_live_seatbelt_probe_policy_and_runtime_stays_closed(self):
         with self.assertRaises(ValueError):
             AgyCliBackend(live_boundary_approved=1)
         with self.assertRaises(ValueError):
@@ -416,46 +416,38 @@ class AgyCliBackendTests(unittest.TestCase):
             fake = self._write_mock_agy_cli(Path(tmp))
             self.assertIsNone(cli_module._valid_agy_executable(fake))
 
-        # 实时 Seatbelt 策略必须保持 (deny default)、仅只读钥匙串并明确封禁 8765 与试点端口
-        with cli_module._cli_staging() as tmp:
-            staging = Path(tmp)
-            fake_home = staging / 'fake_owner_home'
-            (fake_home / 'Library/Keychains').mkdir(parents=True)
-            (fake_home / 'Library/Preferences').mkdir(parents=True)
-            (fake_home / 'Library/Preferences/com.apple.security.plist').write_text('fixture', encoding='utf-8')
-            cli_module._prepare_staging(staging, link_keychain=True, owner_home=fake_home)
-            self.assertTrue((staging / 'home/Library/Keychains').is_symlink())
-            self.assertTrue((staging / 'home/Library/Preferences/com.apple.security.plist').is_symlink())
+        cli = AgyCliBackend(live_boundary_approved=True)
+        with (
+            patch.object(cli_module.sys, 'platform', 'darwin'),
+            patch.object(cli_module, '_valid_executable', return_value=Path('/usr/bin/sandbox-exec')),
+            patch.object(cli_module, '_managed_process') as spawn,
+            patch.object(cli_module, 'find_agy_executable') as find,
+        ):
+            for invoke in (
+                lambda: cli.available_slugs(allow_model_input=True),
+                lambda: cli_module.list_cli_models(live_boundary_approved=True, allow_model_input=True),
+                lambda: asyncio.run(cli.run_steward_triage(allow_model_input=True)),
+            ):
+                with self.assertRaises(AgyCliError) as blocked:
+                    invoke()
+                self.assertEqual(blocked.exception.code, 'sandbox_unverified')
+            spawn.assert_not_called()
+            find.assert_not_called()
 
-            profile = cli_module._build_live_seatbelt(
-                Path('/Applications/Gemini.app/Contents/Helpers/agy'),
-                staging,
-                owner_home=fake_home,
-                blocked_ports=(8876,),
-            )
-            self.assertIn('(deny default)', profile)
-            self.assertIn('(deny network-outbound (remote tcp "localhost:8765"))', profile)
-            self.assertIn('(deny network-bind (local tcp "localhost:8765"))', profile)
-            self.assertIn('(deny network-inbound (local tcp "localhost:8765"))', profile)
-            self.assertIn('(deny network-outbound (remote tcp "localhost:8876"))', profile)
-            self.assertIn('(deny network-bind (local tcp "localhost:8876"))', profile)
-            self.assertIn('(deny network-inbound (local tcp "localhost:8876"))', profile)
-            self.assertIn('(allow network-outbound (remote tcp "*:443"))', profile)
-            self.assertIn('(deny file-write* (subpath "' + str(fake_home / 'Library/Keychains'), profile)
-            self.assertNotIn('(allow file-write* (subpath "' + str(fake_home / 'Library/Keychains'), profile)
-            self.assertNotIn(str(fake_home / 'Documents'), profile)
-            self.assertNotIn(str(fake_home / '.ssh'), profile)
-            self.assertNotIn(str(fake_home / '.codex'), profile)
-
-        # 同属 Google TeamIdentifier 但 Identifier 不是 agy/cli 的其他二进制必须被拒绝
-        with tempfile.TemporaryDirectory() as tmp:
-            other_google = self._write_mock_agy_cli(Path(tmp))
-            fake_verify = SimpleNamespace(returncode=0, stdout='', stderr='')
-            fake_inspect = SimpleNamespace(returncode=0, stdout='', stderr='Identifier=com.google.Chrome\nTeamIdentifier=EQHXZ8M8AV\n')
-            cli_module._CODESIGN_CACHE.clear()
-            with patch.object(cli_module.subprocess, 'run', side_effect=[fake_verify, fake_inspect]):
-                self.assertFalse(cli_module._verify_google_codesign(other_google))
-            cli_module._CODESIGN_CACHE.clear()
+        staging = Path('/private/tmp/staging-fixture')
+        keychain = Path('/private/tmp/isolated-fixture/Keychains/diagnostic.fixture')
+        profile = cli_module._build_seatbelt_probe_profile(
+            Path('/usr/bin/python3'), staging, (keychain,), (38654,),
+        )
+        self.assertIn('(deny default)', profile)
+        self.assertIn('(deny network* process-fork)', profile)
+        self.assertNotIn('(allow network', profile)
+        self.assertNotIn('(allow mach-lookup', profile)
+        self.assertIn(f'(allow file-read-data (literal "{keychain}"))', profile)
+        for port in (8765, 8876, 38654):
+            self.assertIn(f'(deny network-outbound (remote tcp "*:{port}"))', profile)
+            self.assertIn(f'(deny network-bind (local tcp "*:{port}"))', profile)
+            self.assertIn(f'(deny network-inbound (local tcp "*:{port}"))', profile)
 
 
 if __name__ == '__main__':
