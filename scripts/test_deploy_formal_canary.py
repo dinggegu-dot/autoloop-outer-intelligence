@@ -123,3 +123,29 @@ class CanaryUpgradeTests(unittest.TestCase):
         deploy.rollback_upgrade(backup)
         self.assertEqual(deploy.code_state(self.live), prior_state)
         self.assertEqual(self.probes.count((True, '/outer-canary/frontend/team_stats_panel.js')), 1)
+
+
+class CandidateLayoutTests(unittest.TestCase):
+    def test_checks_front_module_and_side_package_before_switching(self):
+        with tempfile.TemporaryDirectory() as temp:
+            bundle = Path(temp)
+            CanaryUpgradeTests.write_bundle({'front': bundle / 'front', 'side': bundle}, modular=True)
+            for name in deploy.CANARY_RUNTIME_SOURCES:
+                path = bundle / 'app' / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b'synthetic required module')
+            deploy.require_candidate_layout(bundle)
+
+            candidates = (
+                'front/outer-canary/frontend/decision_board.js',
+                'app/outer_decision_http.py',
+                'app/superagent/agy_sdk/workspace_access.py',
+            )
+            for name in candidates:
+                with self.subTest(name=name):
+                    path = bundle / name
+                    content = path.read_bytes()
+                    path.unlink()
+                    with self.assertRaisesRegex(RuntimeError, name):
+                        deploy.require_candidate_layout(bundle)
+                    path.write_bytes(content)

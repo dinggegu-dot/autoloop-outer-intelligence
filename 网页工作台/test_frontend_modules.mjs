@@ -4,15 +4,17 @@ import assert from 'node:assert/strict';
 import { createApiClient } from './frontend/api.js';
 import { computeLineDiff, diffFileEntries, formatReturnQuote, mountArtifactDiffViewer, readArtifactTextPrefix } from './frontend/artifact_diff.js';
 import { FORMAL_CANARY_CONFIG, STANDALONE_CONFIG, outerCommandUrl, taskArtifactUrl } from './frontend/config.js';
+import { formatDecisionBoardSummary, mountDecisionBoard } from './frontend/decision_board.js';
 import { renderDegradedGoalView } from './frontend/degraded_view.js';
 import { mountFormalShellDom } from './frontend/formal_dom.js';
 import { mountFormalIntake } from './frontend/formal_intake.js';
 import { createLazyCallHistory, mountFormalGoalQueue } from './frontend/home_queue.js';
 import { formatLocalRefsBlock, isSensitiveLocalName, mountLocalRefPicker } from './frontend/local_refs.js';
 import { buildStreamUrl, createOuterStreamClient, formatElapsedSeconds } from './frontend/sse_client.js';
+import { mountTeamStatsPanel } from './frontend/team_stats_panel.js';
 import { createTeamDefaultsSync, teamUsesAntigravity } from './frontend/team_defaults.js';
 import { ordinaryHomeList, projectFormalOrdinaryDecisions } from './frontend/ticket_projection.js';
-import { buildCodexAuditPrompt, parseClarificationOptions } from './frontend/ticket_sections.js';
+import { buildCodexAuditPrompt, createTicketSectionRenderers, parseClarificationOptions } from './frontend/ticket_sections.js';
 import { BUILTIN_TEMPLATES, createTemplateStore, extractCloneConfig } from './frontend/ticket_templates.js';
 import { nextAction, queueFor } from './task_presentation.js';
 
@@ -819,4 +821,172 @@ test('ticket_sections.js 结构化澄清点选解析与 Codex PR 集中审计指
   assert.match(mismatched, /github\.com\/example\/project\/pull\/55/);
   assert.doesNotMatch(mismatched, /other-project/);
   assert.equal(buildCodexAuditPrompt({ authorization: { repo: 'example/project', number: 55, head: 'pending' } }), '');
+});
+
+test('decision_board.js 渲染本机澄清决策板并采用本轮推荐选项', () => {
+  const previous = globalThis.document;
+  globalThis.document = { createElement: tag => makeDomNode(tag) };
+  try {
+    const container = makeDomNode('div');
+    const submitted = [];
+    const board = {
+      board_id: 'board-1234567890ab',
+      round_index: 1,
+      max_rounds: 2,
+      summary_line: '已自动查明 3 项背景 · 1 项按默认推进 · 1 项记入假设账本 · 仅剩 1 个关键决定（已预选推荐项）',
+      skeleton_preview: ['后端编排：新增独立模块', '前端界面：统一单壳卡片'],
+      auto_resolved_facts: [{ summary: '已读取 AGENTS.md 红线', source: 'AGENTS.md' }],
+      auto_defaults: [{ topic: '文案细节', default_decision: '沿用中文规范' }],
+      assumption_log: [{ topic: '历史兼容', default_decision: '字段可选' }],
+      load_bearing_questions: [
+        {
+          question_id: 'lb-arch',
+          title: '核心实现架构路线',
+          why_it_matters: '决定模块边界与后续返工代价',
+          recommended_option_id: 'opt-builder',
+          anchor_ref: '后端编排',
+          contrast_diffs: ['路线差异：增量模块 vs 全量重写'],
+          options: [
+            { id: 'opt-builder', label: '务实增量路线', description: '低风险快交付', recommended: true },
+            { id: 'opt-challenger', label: '插件抽象路线', description: '扩展性更强', recommended: false },
+          ],
+        },
+      ],
+      one_click_recommended_payload: { 'lb-arch': 'opt-builder' },
+    };
+    const dag = {
+      estimated_serial_depth: 2,
+      packages: [
+        { title: '后端模块', write_paths: ['网页工作台/superagent'] },
+        { title: '前端模块', write_paths: ['网页工作台/frontend'] },
+      ],
+    };
+    assert.match(formatDecisionBoardSummary(board), /已自动查明 3 项背景/);
+    const mounted = mountDecisionBoard({
+      container,
+      board,
+      dag,
+      onSubmit: payload => submitted.push(payload),
+    });
+    assert.ok(mounted);
+    assert.deepEqual(mounted.getSelections(), { 'lb-arch': 'opt-builder' });
+
+    const findById = (node, targetId) => {
+      if (node.id === targetId) return node;
+      for (const child of node.children || []) {
+        const hit = findById(child, targetId);
+        if (hit) return hit;
+      }
+      return null;
+    };
+    const oneClickBtn = findById(mounted.root, 'goal-decision-board-recommended');
+    assert.ok(oneClickBtn);
+    oneClickBtn.onclick();
+    assert.equal(submitted.length, 1);
+    assert.equal(submitted[0].use_all_recommended, true);
+    assert.equal(submitted[0].board_id, 'board-1234567890ab');
+    assert.equal(Object.hasOwn(submitted[0], 'selections'), false);
+    assert.equal(STANDALONE_CONFIG.agyStatusEndpoint, '/api/outer/agy-status');
+    assert.equal(FORMAL_CANARY_CONFIG.agyStatusEndpoint, '/api/outer-canary/agy-status');
+  } finally {
+    globalThis.document = previous;
+  }
+});
+
+function decisionViewHarness(transport) {
+  const row = { id: 'wb-' + '3'.repeat(32), revision: 2, ticket_team: true, allow_model_input: true,
+    question: { question_id: 'q-current', question_text: '请确认本次交付', options: [] } };
+  const drafts = { data: {}, save: values => Object.assign(drafts.data, values) };
+  const state = { current: true, consent: null, writes: [] };
+  const api = createApiClient({
+    getCsrf: () => 'test-csrf',
+    fetchImpl: async (url, init) => ({ ok: true, status: 200, json: async () => transport(url, JSON.parse(init.body)) }),
+  });
+  const renderers = createTicketSectionRenderers({
+    config: FORMAL_CANARY_CONFIG, call: (name, body) => api.request(outerCommandUrl(FORMAL_CANARY_CONFIG, name), body),
+    requiresModelConsent: () => true, canSendText: entry => entry.allow_model_input === true,
+    isCurrentBoardView: () => state.current, getDraft: () => drafts,
+    actionStatus: parent => { const text = makeDomNode('p'); parent.append(text); return text; },
+    writeButton: (label, id, handler) => { const btn = makeDomNode('button', id); btn.textContent = label; btn.onclick = handler; return btn; },
+    askModelInputConsent: (_row, _why, _label, onConfirm) => { state.consent = onConfirm; },
+    perform: (...args) => state.writes.push(args),
+  });
+  const parent = makeDomNode();
+  renderers.clarificationForm(row, parent);
+  return { row, parent, renderers, state };
+}
+
+test('原单决策板用标准 POST 处理两轮，在本人确认接收方后才提交', async () => {
+  const previous = globalThis.document;
+  globalThis.document = { createElement: tag => makeDomNode(tag) };
+  try {
+    const calls = [];
+    const { row, parent, state } = decisionViewHarness((url, body) => {
+      calls.push({ url, body });
+      assert.match(body.board_session, /^[0-9a-f]{32}$/);
+      assert.equal(body.board_session, calls[0].body.board_session);
+      if (url.endsWith('/decision_board')) {
+        assert.deepEqual(Object.keys(body).sort(), ['board_session','revision','round_index','ticket_id']);
+        return { board: { board_id: 'b' + body.round_index, ticket_id: row.id, ticket_revision: 2,
+          round_index: body.round_index, max_rounds: 2, load_bearing_questions: [] } };
+      }
+      assert.equal(url, '/api/outer-canary/decision_board_submit');
+      assert.equal(body.use_all_recommended, true);
+      return body.board_id === 'b1' ? { next_round_index: 2 } : {
+        confirmed: { board_id: 'b2', ticket_id: row.id, ticket_revision: 2, formatted_clarification_text: '<b>本机草稿</b>' },
+      };
+    });
+    for (let round = 1; round <= 2; round++) {
+      await parent.querySelector('#goal-generate-decision-board').onclick();
+      await parent.querySelector('#goal-decision-board-recommended').onclick();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      assert.equal(state.consent, null);
+    }
+    assert.equal(calls.length, 4);
+    assert.equal(parent.querySelector('b'), null);
+    assert.match(parent.collectText(), /<b>本机草稿<\/b>/);
+    parent.querySelector('#goal-board-send-answer').onclick();
+    assert.equal(state.writes.length, 0);
+    state.consent({ allow_model_input: true });
+    assert.equal(state.writes.length, 1);
+    assert.equal(state.writes[0][1], 'submit');
+    assert.deepEqual(state.writes[0][2], { question_id: 'q-current', text: '<b>本机草稿</b>', allow_model_input: true });
+  } finally { globalThis.document = previous; }
+});
+
+test('决策板丢弃离开原单后的回执，未授权或未锁票时隐藏生成入口', async () => {
+  const previous = globalThis.document;
+  globalThis.document = { createElement: tag => makeDomNode(tag) };
+  try {
+    let finish;
+    const { row, parent, renderers, state } = decisionViewHarness(() => new Promise(resolve => { finish = resolve; }));
+    const pending = parent.querySelector('#goal-generate-decision-board').onclick();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    state.current = false;
+    finish({ board: { ticket_id: row.id, ticket_revision: 2, round_index: 1, board_id: 'old' } });
+    await pending;
+    assert.equal(parent.querySelector('#goal-decision-board-recommended'), null);
+    assert.equal(state.consent, null);
+    for (const restricted of [{ allow_model_input: false }, { blind_status: 'awaiting_ballot' }]) {
+      const next = makeDomNode();
+      renderers.clarificationForm({ ...row, ...restricted }, next);
+      assert.equal(next.querySelector('#goal-generate-decision-board'), null);
+    }
+  } finally { globalThis.document = previous; }
+});
+
+test('小队统计采用当前时间窗，迟到查询不会改写当前结果', async () => {
+  const previous = globalThis.document;
+  globalThis.document = { createElement: tag => makeDomNode(tag) };
+  try {
+    const calls = new Map();
+    const container = makeDomNode();
+    mountTeamStatsPanel({ container, config: {}, request: path => new Promise(resolve => calls.set(path, resolve)) });
+    container.querySelectorAll('button').find(btn => btn.dataset.days === '7').onclick();
+    calls.get('/api/outer/team-stats?days=7')({ window_days: 7 });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    calls.get('/api/outer/team-stats?days=30')({ window_days: 30 });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.match(container.querySelector('[role=status]').textContent, /近 7 天/);
+  } finally { globalThis.document = previous; }
 });

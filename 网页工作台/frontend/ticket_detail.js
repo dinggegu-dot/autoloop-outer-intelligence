@@ -542,6 +542,8 @@ export function mountGoalTeam(root, {
     getConnected: () => connected,
     getCommandInFlight: () => commandInFlight,
     getFocused: () => focused,
+    isCurrentBoardView: row => row === selectedSnapshot && row.id === focused && connected &&
+      !commandInFlight && !confirmBox.open && !pageSuspended && !document.hidden && !root.closest('[hidden]'),
     getSection: () => section,
     getStreamConnected: () => streamReady && Boolean(streamClient?.isConnected()),
     actionStatus,

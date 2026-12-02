@@ -53,7 +53,7 @@ def resolve_server(match):
                         'degraded_view.js','ticket_projection.js','team_defaults.js','draft_preview.js',
                         'ticket_sections.js','ticket_detail.js','home_queue.js','formal_dom.js',
                         'formal_intake.js','formal_bridge.js','sse_client.js','artifact_diff.js',
-                        'ticket_templates.js','local_refs.js','team_stats_panel.js'):
+                        'ticket_templates.js','local_refs.js','team_stats_panel.js','decision_board.js'):
                 files['/outer-ui/frontend/' + mod] = 'outer-ui/frontend/' + mod
             if getattr(self.server.workbench, 'outer_goal_team', False):
                 files['/workbench'] = 'index.html'
@@ -94,6 +94,8 @@ def source_only(formal):
                 allowed = entry.is_dir() or entry.suffix in asset_extensions
             elif relative.parts == ('frontend',):
                 allowed = entry.is_file() and entry.suffix in ('.js', '.css')
+            elif relative.parts == ('superagent',) and entry.is_dir():
+                allowed = name == 'agy_sdk'
             elif relative.parts == ('vendor',):
                 allowed = entry.is_file() and (entry.suffix == '.js' or name == 'THREE-LICENSE.txt')
             else:
@@ -303,12 +305,14 @@ const initialView = location.hash.slice(1);""")
         shutil.copytree(formal, target, ignore=source_only(formal))
         for name, content in [('server.py', server), ('workbench.py', workbench), ('index.html', html), ('tasks.js', tasks), ('app.js', app), ('research.js', research)]:
             (target / name).write_text(content)
-        for name in ('outer_channels.py', 'outer_workbench.py', 'afr_panel.py', 'afr.html', 'afr.js'):
+        for name in ('outer_channels.py', 'outer_workbench.py', 'outer_decision_http.py', 'afr_panel.py', 'afr.html', 'afr.js'):
             shutil.copy2(BOARD / name, target / name)
         shutil.copy2(REPO / 'scripts' / 'afr_command_agent.py', target / 'afr_command_agent.py')
         for source in (BOARD / 'superagent').glob('*.py'):
             if not source.name.startswith('test_'):
                 shutil.copy2(source, target / 'superagent' / source.name)
+        shutil.copytree(BOARD / 'superagent/agy_sdk', target / 'superagent/agy_sdk',
+                        ignore=source_only(BOARD), dirs_exist_ok=True)
         # CLI 验收复用仓库中的 Seatbelt 策略。正式安装包没有此 V2 依赖。
         verifier_dir = Path('验收样例/目标驱动CSV')
         (target / verifier_dir).mkdir(parents=True)

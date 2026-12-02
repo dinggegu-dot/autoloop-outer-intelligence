@@ -46,6 +46,14 @@ agent_catalog = module_from_spec(catalogue_spec)
 sys.modules['agent_catalog'] = agent_catalog
 catalogue_spec.loader.exec_module(agent_catalog)
 import research_library""")
+    # HTTP 头按字节比较；非 ASCII 值应走正常的鉴权拒绝。
+    server = server.replace(
+        "hmac.compare_digest(token.value, self.server.session_token)",
+        "hmac.compare_digest(token.value.encode(), self.server.session_token.encode())",
+    ).replace(
+        "hmac.compare_digest(self.headers.get('X-Odyssey-CSRF', ''), self.server.csrf)",
+        "hmac.compare_digest(self.headers.get('X-Odyssey-CSRF', '').encode(), self.server.csrf.encode())",
+    )
     server = replace_once(server, "                    result = workbench.create(body)",
                           "                    result = workbench.create(agent_catalog.preserve_implicit_roles(body, workbench.store))")
     server = replace_once(server, "            if path.startswith('/api/afr-handoff/'):", """

@@ -13,7 +13,8 @@ from http.cookies import SimpleCookie, CookieError
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
-from workbench import Workbench, Problem, Store, Hub
+from workbench import Workbench, Problem, Store, Hub, is_blind_goal
+from outer_decision_http import DecisionBoards, blind_ticket, valid_decision_request
 
 ROOT = Path(__file__).resolve().parent
 LEGACY_BOARD = (ROOT/'legacy_snapshot.py').is_file()
@@ -51,7 +52,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             cookie = SimpleCookie(self.headers.get('Cookie', ''))
             token = cookie.get('odyssey_session_'+str(self.server.server_port))
-            return bool(token and hmac.compare_digest(token.value, self.server.session_token))
+            return bool(token and hmac.compare_digest(token.value.encode(), self.server.session_token.encode()))
         except (CookieError, TypeError):
             return False
 
@@ -59,7 +60,8 @@ class Handler(BaseHTTPRequestHandler):
         self.respond(json.dumps(payload, ensure_ascii=False).encode(), 'application/json; charset=utf-8', status, headers)
 
     def do_POST(self):
-        path = urlsplit(self.path).path
+        target = urlsplit(self.path)
+        path = target.path
         dsh = path.startswith('/api/outer-dsh/')
         if dsh:
             token = getattr(self.server, 'dsh_bridge_token', '')
@@ -69,7 +71,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json_response({'error':'DSH 工单通道尚未配对'}, 403)
         elif (not self.local() or not self.session()
               or self.headers.get('Origin') != 'http://' + self.headers['Host']
-              or not hmac.compare_digest(self.headers.get('X-Odyssey-CSRF', ''), self.server.csrf)):
+              or not hmac.compare_digest(self.headers.get('X-Odyssey-CSRF', '').encode(), self.server.csrf.encode())):
             return self.json_response({'error':'请从本机工作台重新打开后操作'}, 403)
         from superagent.outer_intake import operator_kind
         operator_secret = getattr(self.server,'trial_operator_token','')
@@ -78,6 +80,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json_response({'error':'试验操作身份无法确认'},403)
         context = operator_kind.set('acceptance_test' if provided else 'owner')
         try:
+            if target.query and path in ('/api/outer/decision_board', '/api/outer/decision_board_submit'):
+                raise Problem('确认决策板不接受查询参数')
             size = int(self.headers.get('Content-Length', 0))
             if not 0 < size <= 48000 or self.headers.get_content_type() != 'application/json':
                 raise Problem('请求格式无效')
@@ -160,6 +164,18 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json_response(inspect_local_path(
                         body.get('path'), max_files=body.get('max_files', 12), extra_roots=extra,
                     ))
+                if cmd in ('decision_board', 'decision_board_submit'):
+                    if not valid_decision_request(cmd, body):
+                        raise Problem('确认决策板参数无效')
+                    if not workbench.outer_enabled:
+                        raise Problem('当前实例未启用智能接单', 404)
+                    # 单实例工作台只有经过 cookie ＋ CSRF 验证的本人会话。
+                    with self.server.task_actions:
+                        if not hasattr(self.server, '_decision_boards'):
+                            self.server._decision_boards = DecisionBoards()
+                    scope = (self.server.session_token, operator_kind.get(), body['board_session'])
+                    result = self.server._decision_boards.handle(workbench, scope, cmd, body)
+                    return self.json_response(result)
                 if cmd not in ('submit','authorize_model_input','select','get','calls','call','event','approve','pause','resume','stop','accept_artifact','return_artifact','answer_preference','extend_team_budget','lock_blind_ballot'):
                     raise Problem('接口不存在',404)
                 if not workbench.outer_enabled:
@@ -183,7 +199,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json_response(result)
         except Problem as error:
             self.json_response({'error':str(error)}, error.status)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             self.json_response({'error':'请求格式无效'}, 400)
         except (OSError, sqlite3.Error, KeyError):
             self.json_response({'error':'任务服务暂不可用，请刷新核对'}, 503)
@@ -292,6 +308,51 @@ class Handler(BaseHTTPRequestHandler):
                 })
             except (Problem, sqlite3.Error, ValueError, OSError):
                 return self.json_response({'error':'工单模板暂不可用，请刷新核对'},503)
+        if route == '/api/outer/agy-status':
+            if not self.session():
+                return self.json_response({'error':'会话已过期，请刷新'},403)
+            if query:
+                return self.json_response({'error':'AGY 状态查询不接受额外参数'},400)
+            wb = self.server.workbench
+            if not getattr(wb,'outer_enabled',False):
+                return self.json_response({'error':'当前实例未启用智能接单'},404)
+            from superagent.agy_sdk import sdk_runtime_status
+            return self.json_response(sdk_runtime_status())
+        if route == '/api/outer/steward-insights':
+            if not self.session():
+                return self.json_response({'error':'会话已过期，请刷新'},403)
+            if query:
+                return self.json_response({'error':'管家复盘查询不接受额外参数'},400)
+            wb = self.server.workbench
+            if not getattr(wb,'outer_enabled',False):
+                return self.json_response({'error':'当前实例未启用智能接单'},404)
+            try:
+                from superagent.agy_sdk.agents import StewardAnalyzer
+                from superagent.team_stats import compute_team_stats
+                from outer_channels import OWNER
+                stats = compute_team_stats(wb.store, days=30, actor=OWNER)
+                with wb.store.connect() as db:
+                    rows = db.execute(
+                        "SELECT t.body, d.body FROM tasks t JOIN outer_tickets d ON t.id=d.id "
+                        "WHERE d.actor=? AND d.tenant='default' AND NOT EXISTS "
+                        "(SELECT 1 FROM goal_blind_reviews r WHERE r.ticket=t.id) "
+                        "ORDER BY t.updated_at DESC LIMIT 100", (OWNER,),
+                    ).fetchall()
+                notes = []
+                for task_json, ticket_json in rows:
+                    task, ticket = json.loads(task_json), json.loads(ticket_json)
+                    if is_blind_goal(task) or blind_ticket(ticket):
+                        continue
+                    for review in ((task.get('goal_execution') or {}).get('artifact_reviews') or []):
+                        if (isinstance(review, dict) and review.get('state') == 'returned'
+                                and isinstance(review.get('reason'), str) and review['reason'].strip()):
+                            notes.append(review['reason'])
+                insights = [item.to_dict() for item in StewardAnalyzer.distill_insights(
+                    return_annotations=notes, team_stats=stats,
+                )]
+                return self.json_response({'insights': insights, 'checked_returns': len(notes)})
+            except (Problem, sqlite3.Error, ValueError, OSError):
+                return self.json_response({'error':'旁路管家复盘暂不可用，请刷新核对'},503)
         if route == '/api/outer/stream':
             if not self.session():
                 return self.json_response({'error':'会话已过期，请刷新'},403)
@@ -381,7 +442,7 @@ class Handler(BaseHTTPRequestHandler):
                      'frontend/ticket_detail.js','frontend/home_queue.js','frontend/formal_dom.js',
                      'frontend/formal_intake.js','frontend/formal_bridge.js',
                      'frontend/sse_client.js','frontend/artifact_diff.js','frontend/ticket_templates.js',
-                     'frontend/local_refs.js','frontend/team_stats_panel.js'):
+                     'frontend/local_refs.js','frontend/team_stats_panel.js','frontend/decision_board.js'):
             files['/'+name] = name
         if getattr(self.server,'afr_panel',None):
             files.update({'/afr':'afr.html','/afr.js':'afr.js'})

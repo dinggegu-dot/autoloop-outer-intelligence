@@ -833,6 +833,15 @@ process.exit(0);
         self.assertTrue(valid_command("inspect_local_refs", {"path": "/tmp/example"}))
         self.assertFalse(valid_command("inspect_local_refs", {"path": "/tmp/example", "extra": 1}))
         self.assertFalse(valid_command("inspect_local_refs", {"path": ""}))
+        session = "b" * 32
+        ticket = {"ticket_id": "wb-" + "a" * 32, "revision": 1, "board_session": session}
+        confirmation = {"board_id": "board-" + "a" * 32, "use_all_recommended": True, "board_session": session}
+        self.assertTrue(valid_command("decision_board", {**ticket, "round_index": 1}))
+        self.assertFalse(valid_command("decision_board", {**ticket, "round_index": 3}))
+        self.assertFalse(valid_command("decision_board", {**ticket, "extra": 1}))
+        self.assertTrue(valid_command("decision_board_submit", confirmation))
+        self.assertFalse(valid_command("decision_board_submit", {**confirmation, "board_id": ""}))
+        self.assertFalse(valid_command("decision_board_submit", {**confirmation, "use_all_recommended": "yes"}))
 
         class DummyHandler:
             def __init__(self, path):
@@ -867,12 +876,21 @@ process.exit(0);
             h2 = DummyHandler("/api/outer-canary/templates")
             gateway.get(h2, "/api/outer-canary/templates")
             fwd.assert_called_once_with(h2, "/api/outer/templates")
+            fwd.reset_mock()
+            h3 = DummyHandler("/api/outer-canary/agy-status")
+            gateway.get(h3, "/api/outer-canary/agy-status")
+            fwd.assert_called_once_with(h3, "/api/outer/agy-status")
+            fwd.reset_mock()
+            h4 = DummyHandler("/api/outer-canary/steward-insights")
+            gateway.get(h4, "/api/outer-canary/steward-insights")
+            fwd.assert_called_once_with(h4, "/api/outer/steward-insights")
 
         # GET stream 非法 ticket_id 直接拦截
         bad_stream = DummyHandler("/api/outer-canary/stream?ticket_id=bad-id")
         self.assertEqual(gateway.get(bad_stream, "/api/outer-canary/stream")[1], 400)
         for endpoint, query in (("stream", "ticket_id=&other=1"), ("team-stats", "days=30&days=31"),
-                                ("team-stats", "days=0"), ("templates", "extra=1")):
+                                ("team-stats", "days=0"), ("templates", "extra=1"),
+                                ("agy-status", "extra=1"), ("steward-insights", "extra=1")):
             route = "/api/outer-canary/" + endpoint
             self.assertEqual(gateway.get(DummyHandler(route + "?" + query), route)[1], 400)
 

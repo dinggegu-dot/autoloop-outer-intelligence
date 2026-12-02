@@ -1,0 +1,6 @@
+# Google Antigravity (AGY) SDK 依赖（建议 Python 3.11 / 3.12 独立虚拟环境）
+# 安装命令：
+#   uv venv --python 3.12 .venv
+#   uv pip install --python .venv/bin/python -r requirements-agy.txt
+google-antigravity==0.1.24
+pydantic>=2.10.0
