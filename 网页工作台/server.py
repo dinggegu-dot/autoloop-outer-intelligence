@@ -625,7 +625,7 @@ if __name__ == '__main__':
     parser.add_argument('--outer-intelligence',action='store_true',help='在隔离目标试点启用版本化智能接单')
     parser.add_argument('--outer-goal-team',action='store_true',help='只在合成隔离目录启用全 GPT 工单')
     parser.add_argument('--outer-workbench-entry',action='store_true',help='允许从普通建单表单选择目标试点')
-    parser.add_argument('--agy-live-pilot',action='store_true',help='仅在非 8765 隔离临时目录启用免 Key Antigravity CLI 四核试单接口')
+    parser.add_argument('--agy-live-pilot',action='store_true',help='在非 8765 隔离实例启用 Antigravity 试单接口校验，真实 CLI 仍关闭')
     parser.add_argument('--odyssey-assets',type=Path,default=(ROOT/'assets/odyssey' if (ROOT/'assets/odyssey').is_dir() else None),help='本机原版画册目录，仅开放已知地图素材')
     parser.add_argument('--afr-root',type=Path,help='AFR v1 CLI 所在仓库绝对路径')
     parser.add_argument('--afr-python',type=Path,help='本机运行 AFR CLI 的 Python 3.11+')

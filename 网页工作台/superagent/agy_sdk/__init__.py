@@ -154,7 +154,7 @@ def sdk_runtime_status() -> dict[str, Any]:
         except Exception:
             sdk_version = 'installed'
     if cli_detected:
-        setup_hint = '已检测到通过 Google 签名校验的本机 Antigravity CLI（免 API Key）。默认关闭自动外发，经双钥匙授权或隔离试点开启后可在 Seatbelt 沙箱内实时运行。'
+        setup_hint = '已找到符合当前签名要求的 Antigravity CLI。真实调用仍关闭，工作台在本机整理决策板。'
     elif installed:
         setup_hint = '已检测到 SDK。当前工作台在本机整理决策板。'
     else:

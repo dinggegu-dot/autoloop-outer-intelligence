@@ -232,7 +232,7 @@ def valid_agy_pilot_request(body):
 
 
 def run_agy_live_pilot(workbench, body, *, server_port):
-    """隔离试点专属：在非 8765 隔离实例中经双钥匙确认后，用免 Key agy CLI 实跑对比或四核编排。"""
+    """校验隔离试点请求，真实 CLI 受独立的宿主门禁控制。"""
     if not getattr(workbench, 'agy_live_pilot', False) or server_port == 8765:
         raise Problem('当前实例未启用 Antigravity 隔离试单', 404)
     from superagent.outer_intake import operator_kind

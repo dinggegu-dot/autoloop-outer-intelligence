@@ -17,11 +17,11 @@
 | Shadow Verifier | 生成结构化只读核验分析 | 宿主独立核对验收证据并决定能否签发 |
 | Steward | 从复盘材料生成候选规则和路由建议 | 候选经本人复核确认后方可生效 |
 
-CLI 适配器默认处于离线安全锁状态（`live_boundary_approved=False`），且每次调用均强制校验 `allow_model_input is True`。仅当满足以下全部条件时才启用免 API Key 的实时运行：
+CLI 适配器要求本次模型输入许可。真实 `agy` 的启动和模型枚举仍关闭。账号隔离和供应商出站范围需要独立验收。正常启动的 Google CLI 可能使用系统钥匙串。代码签名用于确认程序身份，HTTPS 端口只约束传输目的端口。[Google CLI 认证](https://antigravity.google/docs/cli/install/) · [Google 终端沙箱](https://antigravity.google/docs/sandbox?tab=cli)
 
-- **官方代码签名校验**：仅接受无符号链接、无组/他写权限、无异常 ACL（主目录仅允许 macOS 默认 deny 条目）且通过 macOS `/usr/bin/codesign --verify --strict`（Google LLC `TeamIdentifier=EQHXZ8M8AV` 且 `Identifier` 为官方 `agy`/`cli`）校验的 `agy` 可执行文件；
-- **默认拒绝（`(deny default)`）实时 Seatbelt 沙箱**：使用独立 `/private/tmp/autoloop-agy-*` 0700 临时主目录，仅只读挂载钥匙串目录与 `com.apple.security.plist`（严禁写钥匙串，严禁访问 `~/Documents`、`~/.ssh`、`~/.codex`、`~/.gemini`、工作区与外部临时文件），仅允许 HTTPS 443 出站、DNS 与内部随机本地回环端口，明确封禁 `8765` 与当前试点工作台端口，且 `process-exec` 仅允许已验签 `agy` 与 `/usr/bin/security`；
-- **隔离试点入口**：正式 8765 实例永久关闭试单接口（返回 404）；仅在非 8765 端口且 `/private/tmp` 隔离目录以 `--agy-live-pilot` 启动时，开放受会话、CSRF 与双钥匙布尔确认保护的 `POST /api/outer/agy-pilot-run`。宿主仍须独立验证写域与交付证据才允许签发。[Google CLI 认证](https://antigravity.google/docs/cli/install/) · [Google 终端沙箱](https://antigravity.google/docs/sandbox?tab=cli)
+- 安装探测要求完整路径受管理员保护，拒绝可写目录、符号链接和扩展 ACL。macOS 签名检查绑定 Apple 信任链、Google 团队和指定的 `agy` 标识。[Apple 代码签名要求](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/)
+- Seatbelt 探针只使用合成目录和文件，以内核权限查询确认默认拒绝。真实钥匙串、私人主目录和现役服务均不参与探针。
+- 隔离试点只受理本机回环、非 8765 的实例，工作台和中台目录须放在 `/private/tmp` 下。试点接口检查本人会话、CSRF、当前工单和两项显式确认。真实适配器在账号和出站边界获证前拒绝执行。工作包的路径声明只用于核对写域，宿主独立取证后才可签发。
 
 ## 本机验证
 
