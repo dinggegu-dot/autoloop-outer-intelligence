@@ -16,6 +16,7 @@ import time
 from typing import Any, Awaitable, Callable
 
 from .confirmation_funnel import build_decision_board
+from .spec_contrast import validate_timeout_seconds
 from .hooks_bridge import SuperAgentHooksBridge
 from .policies import build_sdk_budget, build_sdk_policies, build_workspace_reader, sdk_tool_names
 from .workspace_access import checked_path
@@ -396,32 +397,39 @@ class SuperAgentOrchestrator:
         confirmed_text: str = '',
         cli_backend: Any = None,
         worker_timeout: float = 120.0,
+        verifier_run_fn: VerifierRunCallable | None = None,
     ) -> OrchestrationRunResult:
-        """通过本机免 API Key 的 Google Antigravity CLI 并行执行 Worker 1..N ‖ Shadow Verifier（须显式授权）。"""
+        """并行生成工作包方案，由宿主取证回调验收实际交付。"""
         if allow_model_input is not True:
             raise ValueError('Antigravity CLI 并行执行需要本次模型输入授权')
+        if dag.shadow_verifier_enabled is not True:
+            raise ValueError('Antigravity CLI 并行执行必须启用影子取证')
+        worker_timeout = validate_timeout_seconds(worker_timeout, maximum=300.0)
+        verify_timeout = min(90.0, worker_timeout)
+
         from .cli_backend import AgyCliBackend
 
-        cli = cli_backend or AgyCliBackend()
+        cli = cli_backend if cli_backend is not None else AgyCliBackend()
 
         async def _worker(pkg: WorkPackageNode, bridge: SuperAgentHooksBridge) -> dict[str, Any]:
-            res = await cli.run_worker_package(
+            res = await asyncio.wait_for(cli.run_worker_package(
                 pkg,
                 bridge,
                 goal_text=goal_text,
                 allow_model_input=True,
                 confirmed_text=confirmed_text,
                 timeout_seconds=worker_timeout,
-            )
-            blocker = str(res.get('l2_blocker') or '').strip()
+            ), timeout=worker_timeout)
+            blocker = res['l2_blocker'].strip()
             if blocker:
                 raise BranchL2PauseRequired(pkg.package_id, blocker, [{'id': 'approve', 'label': '确认放行'}])
+            pkg.validate_reported_files(res['artifacts_planned'])
             return res
 
         async def _prewarm(d: WorkPackageDAG, bridge: SuperAgentHooksBridge) -> list[str]:
-            return await cli.run_shadow_prewarm(
-                d, bridge, goal_text=goal_text, allow_model_input=True, timeout_seconds=min(90.0, worker_timeout),
-            )
+            return await asyncio.wait_for(cli.run_shadow_prewarm(
+                d, bridge, goal_text=goal_text, allow_model_input=True, timeout_seconds=verify_timeout,
+            ), timeout=verify_timeout)
 
         async def _verify(
             d: WorkPackageDAG,
@@ -429,9 +437,25 @@ class SuperAgentOrchestrator:
             checks: list[str],
             bridge: SuperAgentHooksBridge,
         ) -> ShadowVerifyReport:
-            return await cli.run_shadow_verify(
-                d, results, checks, bridge, goal_text=goal_text, allow_model_input=True, timeout_seconds=min(90.0, worker_timeout),
-            )
+            if len(results) != len(d.packages):
+                return ShadowVerifyReport(
+                    passed=False,
+                    prewarm_checks_ready=checks,
+                    evidence_summary='部分工作包未完成，暂不能签发整体验收。',
+                )
+            report = await asyncio.wait_for(cli.run_shadow_verify(
+                d, results, checks, bridge,
+                goal_text=goal_text, allow_model_input=True, timeout_seconds=verify_timeout,
+            ), timeout=verify_timeout)
+            if verifier_run_fn is None:
+                report.passed = False
+                report.evidence_summary = '缺少宿主对实际交付的独立验收证据，暂不能签发。'
+                return report
+            host_report = await asyncio.wait_for(verifier_run_fn(d, results, checks, bridge), timeout=verify_timeout)
+            if report.passed is not True or report.blocking_defects:
+                report.passed = False
+                return report
+            return host_report
 
         return await self.execute_dag(
             ticket_id=ticket_id,
@@ -747,16 +771,17 @@ class StewardAnalyzer:
         """使用免 API Key 的本机 agy CLI 驱动旁路 Steward 管家输出候选复盘洞察（须显式授权，采纳由本人确认）。"""
         if allow_model_input is not True:
             raise ValueError('Antigravity CLI 管家分析需要本次模型输入授权')
+        timeout_seconds = validate_timeout_seconds(timeout_seconds, maximum=120.0)
         from .cli_backend import AgyCliBackend
 
-        cli = cli_backend or AgyCliBackend()
-        receipt = await cli.run_steward_triage(
+        cli = cli_backend if cli_backend is not None else AgyCliBackend()
+        receipt = await asyncio.wait_for(cli.run_steward_triage(
             allow_model_input=True,
             return_annotations=return_annotations,
             pr_audit_comments=pr_audit_comments,
             team_stats=team_stats,
             timeout_seconds=timeout_seconds,
-        )
+        ), timeout=timeout_seconds)
         out = receipt.structured_output
         insights: list[StewardInsight] = []
         for idx, rule_text in enumerate(out.get('candidate_rules') or [], 1):
@@ -768,7 +793,7 @@ class StewardAnalyzer:
                 kind='repeated_feedback_rule',
                 title=f'Antigravity 管家提炼候选规则 #{idx}',
                 rationale=text,
-                evidence_count=max(2, len(return_annotations or [])),
+                evidence_count=len(return_annotations or []),
                 suggested_action='加入默认快捷模板候选（经本人采纳才生效）',
                 auto_applicable=False,
                 payload={'rule_text': text, 'model': receipt.model, 'conversation_id': receipt.conversation_id},
@@ -780,7 +805,7 @@ class StewardAnalyzer:
                 kind='routing_optimization',
                 title='Antigravity 管家 30 天路由建议',
                 rationale=rec,
-                evidence_count=len((team_stats or {}).get('combos') or []) or 1,
+                evidence_count=len((team_stats or {}).get('combos') or []),
                 suggested_action='设为 Super-Router 候选路由（经本人确认）',
                 auto_applicable=False,
                 payload={'recommendation': rec, 'model': receipt.model},
@@ -791,11 +816,11 @@ class StewardAnalyzer:
             insights.append(StewardInsight(
                 insight_id='agy-pr-audit',
                 kind='pr_audit_triage',
-                title=f'PR 审计分流：{len(defects)} 条可分支内快修，{len(tradeoffs)} 条需你拍板',
-                rationale=f'由 Antigravity CLI ({receipt.model}) 异步旁路完成分流。',
-                evidence_count=len(defects) + len(tradeoffs),
-                suggested_action='启动分支内局部快修并重跑本地回归与隐私检查',
-                auto_applicable=bool(defects) and not tradeoffs,
+                title=f'PR 审计分流建议：{len(defects)} 条快修候选，{len(tradeoffs)} 条需确认',
+                rationale=f'Antigravity CLI ({receipt.model}) 根据本次审计意见提出分流建议。',
+                evidence_count=len(pr_audit_comments or []),
+                suggested_action='由本人复核分流建议并确认后续处理',
+                auto_applicable=False,
                 payload={'auto_fix_defects': defects, 'human_tradeoffs': tradeoffs, 'model': receipt.model},
             ))
         return insights

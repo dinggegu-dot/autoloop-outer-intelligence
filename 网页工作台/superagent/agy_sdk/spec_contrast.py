@@ -18,6 +18,14 @@ from typing import Any, Awaitable, Callable
 from .schemas import ContrastOption, SpecContrastSlice
 
 ContrastRunner = Callable[[str, str, dict[str, Any]], Awaitable[ContrastOption]]
+LIVE_CONTRAST_BACKENDS = ('agy_cli', 'agy_sdk')
+CONTRAST_BACKENDS = ('deterministic', 'auto', *LIVE_CONTRAST_BACKENDS)
+
+
+def validate_timeout_seconds(seconds: float, *, maximum: float) -> float:
+    if type(seconds) not in (int, float) or not 0 < seconds <= maximum:
+        raise ValueError(f'超时参数必须是大于 0 且不超过 {maximum:g} 秒的数值')
+    return float(seconds)
 
 
 def _token_set(text: str) -> set[str]:
@@ -213,19 +221,16 @@ async def run_parallel_spec_contrast(
     - agy_sdk：通过 google-antigravity Python SDK 运行（需显式 allow_model_input=True）；
     - deterministic：离线确定性回退（默认）。
     """
-    if type(use_live_sdk) is not bool or backend not in ('deterministic', 'agy_cli', 'agy_sdk', 'auto'):
+    if type(use_live_sdk) is not bool or type(backend) is not str or backend not in CONTRAST_BACKENDS:
         raise ValueError('在线决策断面对比参数无效')
-
-    effective_backend = backend
-    if effective_backend == 'auto':
-        from . import resolve_antigravity_backend
-        effective_backend = resolve_antigravity_backend('auto')
-    elif use_live_sdk and effective_backend == 'deterministic':
-        effective_backend = 'agy_sdk'
-
-    is_live = effective_backend in ('agy_cli', 'agy_sdk') and runner is None
-    if (use_live_sdk or is_live) and allow_model_input is not True:
+    if (use_live_sdk or backend in LIVE_CONTRAST_BACKENDS) and allow_model_input is not True:
         raise ValueError('在线决策断面对比需要本次模型输入授权')
+    if timeout_seconds is not None:
+        timeout_seconds = validate_timeout_seconds(timeout_seconds, maximum=120.0)
+
+    effective_backend = 'deterministic' if backend == 'auto' else backend
+    if use_live_sdk and effective_backend == 'deterministic':
+        effective_backend = 'agy_sdk'
 
     active_cli = cli_backend
     if effective_backend == 'agy_cli' and active_cli is None and runner is None:
@@ -233,8 +238,8 @@ async def run_parallel_spec_contrast(
         active_cli = AgyCliBackend()
 
     started = time.monotonic()
-    effective_timeout = float(timeout_seconds) if timeout_seconds is not None else (
-        90.0 if effective_backend == 'agy_cli' else 20.0
+    effective_timeout = timeout_seconds if timeout_seconds is not None else (
+        90.0 if effective_backend == 'agy_cli' and runner is None else 20.0
     )
 
     async def _invoke(stance: str) -> ContrastOption:
@@ -254,11 +259,16 @@ async def run_parallel_spec_contrast(
         opt.elapsed_ms = max(1, int((time.monotonic() - t0) * 1000))
         return opt
 
-    tasks = asyncio.gather(_invoke('builder'), _invoke('challenger'))
+    tasks = [asyncio.create_task(_invoke(stance)) for stance in ('builder', 'challenger')]
     try:
-        builder, challenger = await asyncio.wait_for(tasks, timeout=effective_timeout)
+        builder, challenger = await asyncio.wait_for(asyncio.gather(*tasks), timeout=effective_timeout)
     except (TimeoutError, asyncio.TimeoutError):
         raise ValueError('在线决策断面对比超时，请稍后重试') from None
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
     wall_ms = max(1, int((time.monotonic() - started) * 1000))
     serial_ms = builder.elapsed_ms + challenger.elapsed_ms
     return arbitrate_contrast(
