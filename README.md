@@ -1,18 +1,18 @@
 # 目标漫游局 · Autoloop 工作台
 
-Autoloop 是一个在本机运行的任务工作台。你可以提交目标和本机只读参考，在原单补充澄清、确认模型输入许可、批准执行，再核对成果和版本差异。飞书负责提醒，收到消息后回到工作台处理原单。Google Antigravity（AGY）SDK 四核是可单独验证的编排设计，现役工单沿用工作台既有的派工与验收流程。
+Autoloop 是一个在本机运行的任务工作台。你可以提交目标和本机只读参考，在原单补充澄清、确认模型输入许可、批准执行，再核对成果和版本差异。飞书负责提醒，收到消息后回到工作台处理原单。Google Antigravity（优先免 API Key 本机 `agy` CLI，同时兼容 AGY Python SDK）四核是可单独验证的多 Agent 编排适配器，所有在线调用均须显式授权，现役工单沿用工作台既有的派工与验收流程。
 
 [工单怎么跑](#从目标到交付) · [四核 Agent 设计](#agy-sdk-四核-superagent-功能设计) · [复杂确认](#复杂确认与决策断面对比) · [Router 调度](#router-层怎么规划与拆包) · [执行适配器](#执行适配器怎么验证) · [全景架构](#全景架构与审计闭环) · [Agent 小队](#agent-小队) · [使用效果](#使用效果) · [本机预览](#本机预览)
 
 ## 从目标到交付
 
-从「＋ 新建工单」套用快捷模板或「按同配置再来一单」，按需添加本机只读参考，并核对相应的发送许可。工单进入澄清后，可在桌面原单预览批量决策板，把确认结果填入本单澄清。核对内容并明确同意本次澄清送入模型后，再提交澄清。后续执行需要另行批准。成果可在原单核对版本差异、引用退回或打开开发单 PR 审计入口。[AGY SuperAgent 架构说明](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/7f5277c9b04cb850640fb1395b773f185b8bdd2d/docs/architecture/agy-superagent-v3.md) · [工单分工、订阅和验收](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/7f5277c9b04cb850640fb1395b773f185b8bdd2d/docs/product/router-ticket-teams.md)
+从「＋ 新建工单」套用快捷模板或「按同配置再来一单」，按需添加本机只读参考，并核对相应的发送许可。工单进入澄清后，可在桌面原单预览批量决策板，把确认结果填入本单澄清。核对内容并明确同意本次澄清送入模型后，再提交澄清。后续执行需要另行批准。成果可在原单核对版本差异、引用退回或打开开发单 PR 审计入口。[AGY SuperAgent 架构说明](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/462451290b1b2e5ba472adc8b7bafce993182be0/docs/architecture/agy-superagent-v3.md) · [工单分工、订阅和验收](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/462451290b1b2e5ba472adc8b7bafce993182be0/docs/product/router-ticket-teams.md)
 
 ![桌面原单从本机决策板预览、澄清许可与批准执行到版本验收，附 AGY 适配器方案](docs/assets/autoloop-workflow.svg)
 
 ## AGY SDK 四核 SuperAgent 功能设计
 
-可单独验证的四个适配器分别覆盖规划、工作包、独立核验与复盘分析。Router 和 Worker 的 SDK 配置默认只读，可在隔离环境验证。工作包申报写域，实际写入由宿主授权的执行器负责。
+可单独验证的四个 Google Antigravity 适配器（支持免 API Key 本机 `agy` CLI 与 AGY Python SDK）分别覆盖规划、工作包、独立核验与复盘分析。CLI 子进程套用 macOS Seatbelt 与严格权限，SDK 配置默认只读；在线调用须显式授权，实际写入由宿主授权的执行器负责。
 
 ![四核 AGY SDK 适配器及默认权限边界](docs/assets/autoloop-superagent-four-agents.svg)
 
@@ -73,4 +73,4 @@ preview=$(mktemp -d)
 python3 -B 网页工作台/server.py --port 8875 --runtime "$preview/workbench" --hub-home "$preview/hub"
 ~~~
 
-打开 <http://127.0.0.1:8875/> 浏览预览。[AGY SuperAgent 架构说明](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/7f5277c9b04cb850640fb1395b773f185b8bdd2d/docs/architecture/agy-superagent-v3.md) · [试点启动](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/7f5277c9b04cb850640fb1395b773f185b8bdd2d/docs/operations/pilot.md) · [正式升级与回退](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/7f5277c9b04cb850640fb1395b773f185b8bdd2d/docs/operations/formal-outer-canary.md) · [回归入口](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/7f5277c9b04cb850640fb1395b773f185b8bdd2d/scripts/check.py) · [历史两层说明](docs/architecture/workbench-two-layer.md) · [展示图片核对](docs/showcase-verification.md) · [配套知识库 AFR](https://github.com/dinggegu-dot/atom-flow-research-public)
+打开 <http://127.0.0.1:8875/> 浏览预览。[AGY SuperAgent 架构说明](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/462451290b1b2e5ba472adc8b7bafce993182be0/docs/architecture/agy-superagent-v3.md) · [试点启动](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/462451290b1b2e5ba472adc8b7bafce993182be0/docs/operations/pilot.md) · [正式升级与回退](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/462451290b1b2e5ba472adc8b7bafce993182be0/docs/operations/formal-outer-canary.md) · [回归入口](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/462451290b1b2e5ba472adc8b7bafce993182be0/scripts/check.py) · [历史两层说明](docs/architecture/workbench-two-layer.md) · [展示图片核对](docs/showcase-verification.md) · [配套知识库 AFR](https://github.com/dinggegu-dot/atom-flow-research-public)
