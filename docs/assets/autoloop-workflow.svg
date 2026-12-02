@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1150" width="1280" height="1150" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
 <title id="title">Autoloop 的工单怎么跑</title>
-<desc id="desc">在统一单壳层工作台通过快捷模板、本机只读参考和跨浏览器默认小队提交并批准目标。Router 通过 SSE 实时推送进度并支持双端结构化澄清，简单任务直接制作与隔离沙箱自测，复杂任务先比方案后复验，单步局部小错限次快修，外层独立验收提供多版本 Diff 对比与原文批注退回，开发工单推送 GitHub 后可直接发起 Codex 集中审计。</desc>
+<desc id="desc">在工作台通过模板、本机只读摘录和默认小队提交并批准目标。Router 使用 SSE 通知刷新进度，飞书可提醒团队澄清，确认模型接收方和提交澄清在工作台原单完成。简单任务直接制作，复杂任务先比方案后复验，单步确定性局部失败限次快修。外层独立验收可比较允许查看的文本版本并引用原文退回，开发单推送后可复制 Codex 审计指令。</desc>
 <defs>
   <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L10 5L0 10Z" fill="#486674"/></marker>
   <marker id="arrow-green" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L10 5L0 10Z" fill="#176457"/></marker>
@@ -21,13 +21,13 @@
     <rect x="62" y="244" width="340" height="112" rx="14" fill="#e9f0f2" stroke="#aec3cd" stroke-width="1.4"/>
     <text x="80" y="279" font-size="24" font-weight="700" fill="#2b5062">模板建单与只读参考</text>
     <text x="80" y="310" font-size="19" fill="#3d5a68">一键套用模板或同配置复建，</text>
-    <text x="80" y="337" font-size="19" fill="#3d5a68">挂载本机只读参考并选好小队。</text>
+    <text x="80" y="337" font-size="19" fill="#3d5a68">选本机只读摘录与小队。</text>
   </g>
   <g>
     <rect x="470" y="244" width="340" height="112" rx="14" fill="#e6eef8" stroke="#9cb7d7" stroke-width="1.4"/>
     <text x="488" y="279" font-size="24" font-weight="700" fill="#28578a">Router 登记与澄清</text>
     <text x="488" y="310" font-size="19" fill="#3d5a68">核验发送许可与只读文件边界，</text>
-    <text x="488" y="337" font-size="19" fill="#3d5a68">缺项发网页/飞书点选卡澄清。</text>
+    <text x="488" y="337" font-size="19" fill="#3d5a68">飞书提醒，回原单确认澄清。</text>
   </g>
   <g>
     <rect x="878" y="244" width="340" height="112" rx="14" fill="#faf2e5" stroke="#cfb18b" stroke-width="1.4"/>
@@ -44,18 +44,18 @@
   <rect x="39" y="409" width="1202" height="58" rx="17" fill="#e5f1eb"/>
   <rect x="39" y="444" width="1202" height="22" fill="#e5f1eb"/>
   <text x="62" y="447" font-size="27" font-weight="700" fill="#176457">制作与复验</text>
-  <text x="1218" y="446" font-size="18" font-weight="400" fill="#3d5a68" text-anchor="end">SSE 实时推送进度 · 小错快修不惊动协调 · Antigravity 沙箱自测</text>
+  <text x="1218" y="446" font-size="18" font-weight="400" fill="#3d5a68" text-anchor="end">SSE 通知刷新 · 局部小错限次快修 · Antigravity 沙箱自测</text>
 
   <g>
     <rect x="62" y="552" width="340" height="118" rx="14" fill="#e6eef8" stroke="#9cb7d7" stroke-width="1.4"/>
     <text x="80" y="588" font-size="24" font-weight="700" fill="#28578a">判断路线并实时推送</text>
     <text x="80" y="619" font-size="19" fill="#3d5a68">有实质取舍时走四泳道比选，</text>
-    <text x="80" y="647" font-size="19" fill="#3d5a68">SSE 实时显示当前角色与耗时。</text>
+    <text x="80" y="647" font-size="19" fill="#3d5a68">SSE 提示刷新可见进度。</text>
   </g>
   <g>
     <rect x="470" y="490" width="340" height="111" rx="14" fill="#e5f1eb" stroke="#9cbeae" stroke-width="1.4"/>
     <text x="488" y="526" font-size="24" font-weight="700" fill="#176457">简单步骤直接做</text>
-    <text x="488" y="557" font-size="19" fill="#3d5a68">执行者直做并在沙箱受控自测，</text>
+    <text x="488" y="557" font-size="19" fill="#3d5a68">执行者直做，按配置受控自测，</text>
     <text x="488" y="584" font-size="19" fill="#3d5a68">单步可承接完整多条验收标准。</text>
   </g>
   <g>
@@ -87,14 +87,14 @@
   <g>
     <rect x="62" y="902" width="340" height="118" rx="14" fill="#faf2e5" stroke="#cfb18b" stroke-width="1.4"/>
     <text x="80" y="938" font-size="24" font-weight="700" fill="#775221">独立验收与版本 Diff</text>
-    <text x="80" y="969" font-size="19" fill="#3d5a68">对照 v1/v2 文本增删与检查项，</text>
+    <text x="80" y="969" font-size="19" fill="#3d5a68">对照可查看版本的文本增删，</text>
     <text x="80" y="997" font-size="19" fill="#3d5a68">勾选或引用原文片段退回返修。</text>
   </g>
   <g>
     <rect x="470" y="902" width="340" height="118" rx="14" fill="#e5f1eb" stroke="#9cbeae" stroke-width="1.4"/>
     <text x="488" y="938" font-size="24" font-weight="700" fill="#176457">原单预览、归档与 PR</text>
     <text x="488" y="969" font-size="19" fill="#3d5a68">同页预览并按 SHA-256 下载，</text>
-    <text x="488" y="997" font-size="19" fill="#3d5a68">开发单展示分支、PR 与审计卡。</text>
+    <text x="488" y="997" font-size="19" fill="#3d5a68">开发单展示 PR 状态与审计指令。</text>
   </g>
   <g>
     <rect x="878" y="902" width="340" height="118" rx="14" fill="#f0ebf6" stroke="#c0aed3" stroke-width="1.4"/>
@@ -104,7 +104,7 @@
   </g>
   <polyline points="402,961 470,961" fill="none" stroke="#486674" stroke-width="2.2" marker-end="url(#arrow)"/>
   <polyline points="810,961 878,961" fill="none" stroke="#486674" stroke-width="2.2" marker-end="url(#arrow)"/>
-  <text x="63" y="1054" font-size="18" fill="#3d5a68">退回后按引用批注修订；开发工单推送 GitHub 后可直接发起 Codex 集中审计。</text>
+  <text x="63" y="1054" font-size="18" fill="#3d5a68">按引用批注修订；开发工单推送后，可复制指令到 Codex 发起集中审计。</text>
 
   <path d="M48 1094H1232" stroke="#cfdee3"/>
   <rect x="49" y="1112" width="15" height="15" rx="3" fill="#e6eef8" stroke="#9cb7d7" stroke-width="1.4"/>

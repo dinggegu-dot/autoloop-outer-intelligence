@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 612" width="1280" height="612" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
 <title id="title">Router 层怎么安排工单</title>
-<desc id="desc">在统一单壳层工作台通过快捷模板、同配置复建与本机只读参考提交多张工单，Router 绑定默认小队并推送 SSE 实时进度。桌面与飞书双端支持结构化澄清点选，回复沿订阅直达对应原单，等待拍板时自动让出执行名额给其他已批准工单。</desc>
+<desc id="desc">在工作台使用模板或同配置另建一单，并按授权提交本机只读摘录。Router 绑定默认小队并用 SSE 通知原单刷新。团队澄清在飞书展示，须回工作台原单确认模型接收方并提交。等待拍板时自动让出执行名额。</desc>
 <defs>
 <marker id="slate" markerWidth="11" markerHeight="11" refX="10" refY="5.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L11 5.5L0 11Z" fill="#4a6573"/></marker>
 <marker id="green" markerWidth="11" markerHeight="11" refX="10" refY="5.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L11 5.5L0 11Z" fill="#0f6a58"/></marker>
@@ -8,7 +8,7 @@
 <g font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
 <rect x="0" y="0" width="1280" height="612" fill="#f5f7f8"/>
 <text x="43" y="75" font-size="49" font-weight="700" fill="#17323f">Router 层怎么安排工单</text>
-<text x="45" y="115" font-size="22" font-weight="400" fill="#3f5b69">模板与本机只读参考建单，SSE 实时推送进度，双端结构化澄清与回复自动直达原单。</text>
+<text x="45" y="115" font-size="22" font-weight="400" fill="#3f5b69">模板与本机只读摘录建单，SSE 提示刷新，飞书提醒后回工作台原单确认澄清。</text>
 
 <rect x="36" y="148" width="1208" height="430" rx="18" fill="#fdfefe" stroke="#cfdee2" stroke-width="1.5"/>
 <rect x="37" y="149" width="1206" height="59" rx="17" fill="#e7eff4"/>
@@ -27,27 +27,27 @@
 <g>
   <rect x="62" y="274" width="264" height="80" rx="12" fill="#f2f6f8" stroke="#abc0cd" stroke-width="1.5"/>
   <text x="77" y="305" font-size="23" font-weight="700" fill="#17323f">模板建单与只读参考</text>
-  <text x="77" y="332" font-size="15.5" fill="#3f5b69">快捷模板或复建，选本机文件</text>
+  <text x="77" y="332" font-size="15.5" fill="#3f5b69">快捷模板或复建，选用只读摘录</text>
 </g>
 <g>
   <rect x="390" y="274" width="334" height="80" rx="12" fill="#e7effb" stroke="#789ccc" stroke-width="1.5"/>
-  <text x="405" y="305" font-size="23" font-weight="700" fill="#275b96">Router 接单与 SSE 推送</text>
-  <text x="405" y="332" font-size="16" fill="#3f5b69">绑定默认小队、外发许可并推实时进度</text>
+  <text x="405" y="305" font-size="23" font-weight="700" fill="#275b96">Router 接单与 SSE 通知</text>
+  <text x="405" y="332" font-size="16" fill="#3f5b69">绑定默认小队与许可，通知刷新</text>
 </g>
 <g>
   <rect x="914" y="220" width="302" height="80" rx="12" fill="#e8f3ee" stroke="#80b19f" stroke-width="1.5"/>
   <text x="929" y="251" font-size="23" font-weight="700" fill="#0f6a58">工单 A · 亲子导览手册</text>
-  <text x="929" y="278" font-size="16" fill="#3f5b69">A 单独立小队 · 发点选卡等你拍板</text>
+  <text x="929" y="278" font-size="16" fill="#3f5b69">A 单独立小队 · 等你回原单拍板</text>
 </g>
 <g>
   <rect x="914" y="320" width="302" height="80" rx="12" fill="#e8f3ee" stroke="#80b19f" stroke-width="1.5"/>
   <text x="929" y="351" font-size="23" font-weight="700" fill="#0f6a58">工单 B · 发布会核对单</text>
-  <text x="929" y="378" font-size="16" fill="#3f5b69">B 单独立小队 · SSE 实时推进中</text>
+  <text x="929" y="378" font-size="16" fill="#3f5b69">B 单独立小队 · 正在推进</text>
 </g>
 <g>
   <rect x="62" y="392" width="264" height="80" rx="12" fill="#f2f6f8" stroke="#abc0cd" stroke-width="1.5"/>
-  <text x="77" y="423" font-size="23" font-weight="700" fill="#17323f">双端澄清与补充</text>
-  <text x="77" y="450" font-size="16" fill="#3f5b69">桌面或飞书点选答复、补充参考</text>
+  <text x="77" y="423" font-size="23" font-weight="700" fill="#17323f">原单确认澄清与补充</text>
+  <text x="77" y="450" font-size="16" fill="#3f5b69">飞书提醒，原单确认后提交</text>
 </g>
 <g>
   <rect x="390" y="392" width="334" height="80" rx="12" fill="#e8f3ee" stroke="#80b19f" stroke-width="1.5"/>
@@ -55,7 +55,7 @@
   <text x="405" y="450" font-size="16" fill="#3f5b69">精准送回 B 单小队，接着原进度续跑</text>
 </g>
 
-<text x="62" y="516" font-size="18" fill="#3f5b69">· 团队工单已接入 SSE 实时进度流，原单直接展示当前角色、阶段耗时与最新检查，不再 5 秒盲等。</text>
-<text x="62" y="546" font-size="18" fill="#3f5b69">· A 单发结构化点选卡等你拍板时自动让出执行名额，已获批的 B 单有空位即可续跑，互不串单。</text>
+<text x="62" y="516" font-size="18" fill="#3f5b69">· 团队工单通过 SSE 刷新进度，断线时定时刷新。盲评时隐藏角色等敏感明细。</text>
+<text x="62" y="546" font-size="18" fill="#3f5b69">· A 单等待你在原单确认时让出执行名额，已获批的 B 单有空位即可续跑。</text>
 </g>
 </svg>
