@@ -1,62 +1,70 @@
 # 目标漫游局 · Autoloop 工作台
 
-Autoloop 是一个在本机运行的任务工作台，融合 **DeepSeek SuperAgent 自治拆包思想**与 **Google Antigravity (AGY) SDK** 原生编排能力。你在统一单壳层桌面工作台写下想要的结果，外层 `Super-Router` 先静默查明本地背景并把复杂确认压缩成一张一键批量决策板，随后按无冲突写入域横向并行派工、同步并跑影子取证验收；手机端可通过飞书点选回复决策板、补充材料与查看进度（扩大权限与默认小队配置留在桌面工作台确认）。
+Autoloop 是一个在本机运行的任务工作台。你可以提交目标和本机只读参考，在原单补充澄清、确认模型输入许可、批准执行，再核对成果和版本差异。飞书负责提醒，收到消息后回到工作台处理原单。Google Antigravity（AGY）SDK 四核是可单独验证的编排设计，现役工单沿用工作台既有的派工与验收流程。
 
-[工单怎么跑](#从目标到交付) · [四核 Agent 设计](#agy-sdk-四核-superagent-功能设计) · [复杂确认与并发对比](#复杂确认漏斗与并发决策断面对比) · [Super-Router 调度](#router-层怎么调度与拆包) · [横向并行提速](#执行层怎么做得又快又稳) · [全景架构](#全景架构与审计闭环) · [Agent 小队](#agent-小队) · [使用效果](#使用效果) · [本机预览](#本机预览)
+[工单怎么跑](#从目标到交付) · [四核 Agent 设计](#agy-sdk-四核-superagent-功能设计) · [复杂确认](#复杂确认与决策断面对比) · [Router 调度](#router-层怎么规划与拆包) · [执行适配器](#执行适配器怎么验证) · [全景架构](#全景架构与审计闭环) · [Agent 小队](#agent-小队) · [使用效果](#使用效果) · [本机预览](#本机预览)
 
 ## 从目标到交付
 
-从「＋ 新建工单」直接套用快捷模板或「按同配置再来一单」，挂载本机只读参考文件/目录并确认发送许可。外层 `Super-Router` 先用 10 秒静默侦察补齐背景，再通过五步确认漏斗和按需 20 秒并发对比生成一张批量决策板；点一下「全部按推荐方案直接开工」后，内层按写入域横向真并行一次落盘、同步并跑影子取证验真，交付提供多版本 Diff 高亮、L1 假设账本与开发单 PR 审计入口。[AGY SuperAgent 架构说明](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/171146ea4fb46761d3920ca2cb869c742e91061b/docs/architecture/agy-superagent-v3.md) · [工单分工、订阅和验收](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/171146ea4fb46761d3920ca2cb869c742e91061b/docs/product/router-ticket-teams.md)
+从「＋ 新建工单」套用快捷模板或「按同配置再来一单」，按需添加本机只读参考，并核对相应的发送许可。工单进入澄清后，可在桌面原单预览批量决策板，把确认结果填入本单澄清。核对内容并明确同意本次澄清送入模型后，再提交澄清。后续执行需要另行批准。成果可在原单核对版本差异、引用退回或打开开发单 PR 审计入口。[AGY SuperAgent 架构说明](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/7f5277c9b04cb850640fb1395b773f185b8bdd2d/docs/architecture/agy-superagent-v3.md) · [工单分工、订阅和验收](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/7f5277c9b04cb850640fb1395b773f185b8bdd2d/docs/product/router-ticket-teams.md)
 
-![Autoloop 工单在 AGY SuperAgent 四核编排下从模板建单、批量决策板、横向并行 ‖ 影子验真到 Diff 交付与旁路复盘的完整流程](docs/assets/autoloop-workflow.svg)
+![桌面原单从本机决策板预览、澄清许可与批准执行到版本验收，附 AGY 适配器方案](docs/assets/autoloop-workflow.svg)
 
 ## AGY SDK 四核 SuperAgent 功能设计
 
-去掉旧版传声筒式串行角色，整个多 Agent 系统收敛为 **4 个职责正交、互不拖慢主链路的精锐 Agent**，底层由确定性 SQLite 账本与 **L0 / L1 / L2 三级伞形授权**死守权限与隐私红线：
+可单独验证的四个适配器分别覆盖规划、工作包、独立核验与复盘分析。Router 和 Worker 的 SDK 配置默认只读，可在隔离环境验证。工作包申报写域，实际写入由宿主授权的执行器负责。
 
-![基于 Google Antigravity SDK 的四个核心 Agent 功能与安全策略设计：Super-Router、Capability Worker、Shadow Verifier 与 Out-of-Band Steward](docs/assets/autoloop-superagent-four-agents.svg)
+![四核 AGY SDK 适配器及默认权限边界](docs/assets/autoloop-superagent-four-agents.svg)
 
-## 复杂确认漏斗与并发决策断面对比
+## 复杂确认与决策断面对比
 
-针对复杂任务“确认太碎太多”和旧对比方案“串行写两遍初稿导致耗时暴涨”两大痛点，新方案把确认与对比融为一体：先静默查明事实，再按改错代价分三桶（L0 自动默认 / L1 假设账本 / L2 单轮 ≤ 4 题承重墙分叉）；仅对路线分歧用 `asyncio.gather` 并发跑 20 秒正反决策断面（≤ 400 字），共识自动吸收避坑点直走，真分歧提炼 ≤ 3 条核心差异挂进批量决策板供一键点选；高主观盲评保留为双 worktree 真并行专项通道（耗时 `2x → 1x`）。
+桌面原单的本机预览将信息分成 L0 默认项、L1 假设和 L2 关键问题。每轮最多 4 题、最多 2 轮，可选择推荐答案或逐项修改。决策板使用本机规则和固定对比示例。在线决策断面是单独验证的适配器，调用须有本次模型输入授权。正式盲评按原单锁票规则进行。
 
-![五步复杂任务前置确认漏斗与三档精准并发决策断面对比架构图](docs/assets/autoloop-confirmation-contrast.svg)
+![本机确认漏斗、澄清送模许可与在线对比适配器边界](docs/assets/autoloop-confirmation-contrast.svg)
 
-## Router 层怎么调度与拆包
+## Router 层怎么规划与拆包
 
-`Super-Router` 登记工单、读取近 30 天小队统计自动选路，并按互不重叠写入路径横向拆分并行工作包（DAG）；通过 AGY SDK `@hooks.post_tool_call` 与 `@hooks.on_interaction` 原生桥接 SSE 实时进度流和桌面/飞书一键决策板。执行途中若某一分支命中 L2 高风险门禁，只暂停该分支弹 1 题快选卡，兄弟分支与其他工单照常并行推进。
+桌面原单可生成决策板和工作包依赖图（DAG）预览。适配器的合成测试覆盖无环依赖、并行写域冲突以及单分支暂停后独立分支继续运行。飞书提醒返回原单，原单提交澄清和批准执行。
 
-![Super-Router 横向并行拆包、双端一键决策板与单分支非阻塞 L2 门禁调度图](docs/assets/autoloop-router.svg)
+![桌面本机规划、飞书提醒与 DAG 适配器的分支暂停示例](docs/assets/autoloop-router.svg)
 
-## 执行层怎么做得又快又稳
+## 执行适配器怎么验证
 
-废除旧版 7～9 轮串行委员会与“初稿 + 重写”双重落盘，把多 Agent 用在“横向并行写活 + 影子同步预热”。常规任务串行深度压缩为 **2 步**（耗时约单 Agent 的 `1.1～1.2x`）；多模块复杂任务在各自独立 worktree 真并行，整体耗时甚至低于单 Agent 串行；影子取证抓到实锤缺陷时仅靶向重跑受损工作包，不连坐已通过分支。
+测试用回调模拟工作包和影子核验，验证就绪分支可并行、核验可预热，以及暂停分支的后继等待。耗时取决于依赖、回调与运行环境。正式工单的版本 Diff、快修回执和人工验收继续在原单查看。
 
-![执行层新旧串行深度对比及横向并行 Worker ‖ 影子取证 Verifier 零等待合流验收架构图](docs/assets/autoloop-execution.svg)
+![AGY DAG 调度与影子核验适配器的合成执行示例](docs/assets/autoloop-execution.svg)
 
 ## 全景架构与审计闭环
 
-下图把外层 `Super-Router`、内层横向并行执行 ‖ 影子取证、旁路 0 秒阻塞的 `Steward` 管家（异常自愈、PR 审计分流、高频退回规则沉淀），以及开发工单「本地回归与隐私检查 → 推送分支与 PR → 发起 Codex 集中审计 → 管家分流快修 → 合并发布」的完整闭环画在同一张全景图里。
+下图给出桌面原单、飞书提醒、AGY 适配器，以及开发单从本地回归、推送 PR 到 Codex 集中审计的关系。是否修复、合并和发布按对应授权处理。
 
-![Autoloop × AGY SuperAgent 四层全景架构与开发工单 Codex 集中审计闭环图](docs/assets/router-ticket-teams.svg)
+![Autoloop 现役工单流程、AGY 适配器与开发审计闭环](docs/assets/router-ticket-teams.svg)
 
 ## Agent 小队
 
-在左侧「Agent 小队」为五个角色分别选择 Codex 或 Google Antigravity、模型与推理强度，保存后持久化到本机工作台服务端并跨浏览器自动同步；同页内置**近 30 天小队效果复盘看板**以及 **AGY SuperAgent 运行状态与旁路管家建议**（自动提炼高频退回规则与更优模型路由，经本人采纳才生效）。
+在左侧「Agent 小队」为五个角色分别选择 Agent、模型与推理强度，保存后由本机工作台在浏览器间同步。同页可查看近 30 天一审通过率、用时和返修统计。
 
-![Agent 小队设置，五个角色附职责说明分行选择 Agent、模型与推理强度，顶部标记本机已同步跨浏览器通用](docs/assets/autoloop-agent-team.png)
-
-[角色配置说明](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/171146ea4fb46761d3920ca2cb869c742e91061b/docs/product/router-ticket-teams.md#角色与替换) · [AGY SuperAgent 源码包](https://github.com/dinggegu-dot/autoloop-outer-intelligence/tree/171146ea4fb46761d3920ca2cb869c742e91061b/%E7%BD%91%E9%A1%B5%E5%B7%A5%E4%BD%9C%E5%8F%B0/superagent/agy_sdk)
+![Agent 小队设置，五个角色分行选择 Agent、模型与推理强度](docs/assets/autoloop-agent-team.png)
 
 ## 使用效果
 
-前端已收敛为统一 ES Module 架构，将首页汇总条、待办队列、筛选、团队工单簿、前置批量决策板、SSE 实时进度条、v1/v2 多版本 Diff 与原文引用退回、快捷模板、本机只读参考以及开发工单 PR 审计卡整合在同一个单壳层界面中。
+统一单壳界面提供待办队列、筛选、团队工单簿、本机参考、原单进度刷新、版本 Diff 和原文引用退回。下面是隔离环境的合成工单截图。
 
-![新版单壳层工作台实拍，上半部分为首页汇总条、筛选与待我决定队列，下半部分为同页展开的团队工单簿与已验交付详情](docs/assets/autoloop-workbench.png)
+![统一单壳工作台实拍，显示待我决定队列、团队工单簿与已验交付详情](docs/assets/autoloop-workbench.png)
+
+## 正式工作台怎么用
+
+| 想做什么 | 到哪里操作 | 能核对什么 |
+| --- | --- | --- |
+| 提交目标与参考资料 | 首页「＋ 新建工单」，按需套用模板、挂载本机只读参考 | 原话、参考列表、成果与验收条件 |
+| 确认澄清方案 | 桌面原单「前置批量决策板」，选择后填入澄清 | 推荐项、假设、关键选项与补充说明 |
+| 许可发送并批准 | 核对本单澄清送模许可，再按原单步骤批准执行 | 本次送模内容、工作范围与预算 |
+| 配置小队与看进度 | 左侧「Agent 小队」和原单「进度」 | 默认分工、近 30 天复盘与原单进度 |
+| 对比版本、退回与审计 | 原单「成果与验收」 | 版本差异、原文退回批注、归档或 PR 审计入口 |
 
 ## 本机预览
 
-可运行的 V2/AGY 源码在 `codex/v2-outer-intelligence`。具备仓库访问权和本机 Python 3 后，可以在临时目录打开网页预览；如需启用实时 AGY SDK 多 Agent 运行，请按 [AGY SuperAgent 架构说明](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/171146ea4fb46761d3920ca2cb869c742e91061b/docs/architecture/agy-superagent-v3.md) 在独立 Python 3.12 虚拟环境安装 `requirements-agy.txt`。
+可运行源码在 `codex/v2-outer-intelligence`。具备仓库访问权和本机 Python 3 后，可在临时目录打开网页预览。SDK 配置与离线验证入口见架构说明。
 
 ~~~sh
 git clone --branch codex/v2-outer-intelligence https://github.com/dinggegu-dot/autoloop-outer-intelligence.git
@@ -65,4 +73,4 @@ preview=$(mktemp -d)
 python3 -B 网页工作台/server.py --port 8875 --runtime "$preview/workbench" --hub-home "$preview/hub"
 ~~~
 
-打开 <http://127.0.0.1:8875/> 浏览预览。[试点启动](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/171146ea4fb46761d3920ca2cb869c742e91061b/docs/operations/pilot.md) · [正式升级与回退](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/171146ea4fb46761d3920ca2cb869c742e91061b/docs/operations/formal-outer-canary.md) · [展示图片核对](docs/showcase-verification.md) · [历史两层说明](docs/architecture/workbench-two-layer.md) · [配套 AFR 项目介绍](https://github.com/dinggegu-dot/atom-flow-research-public)
+打开 <http://127.0.0.1:8875/> 浏览预览。[AGY SuperAgent 架构说明](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/7f5277c9b04cb850640fb1395b773f185b8bdd2d/docs/architecture/agy-superagent-v3.md) · [试点启动](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/7f5277c9b04cb850640fb1395b773f185b8bdd2d/docs/operations/pilot.md) · [正式升级与回退](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/7f5277c9b04cb850640fb1395b773f185b8bdd2d/docs/operations/formal-outer-canary.md) · [回归入口](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/7f5277c9b04cb850640fb1395b773f185b8bdd2d/scripts/check.py) · [历史两层说明](docs/architecture/workbench-two-layer.md) · [展示图片核对](docs/showcase-verification.md) · [配套知识库 AFR](https://github.com/dinggegu-dot/atom-flow-research-public)

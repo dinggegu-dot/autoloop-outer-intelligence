@@ -1,20 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 612" width="1280" height="612" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
-<title id="title">Router 层怎么安排多工单与横向拆包</title>
-<desc id="desc">外层 Super-Router 执行静默侦察、批量决策板一键确认与无冲突写入域横向拆包；工单 A 仅挂起撞到 L2 门禁的单个分支，兄弟分支与工单 B 照常并行推进，所有进度经 AGY SDK 钩子实时推送至 SSE 与飞书双端。</desc>
+<title id="title">Router 层怎么规划与拆包</title>
+<desc id="desc">桌面原单本机生成确认板及 DAG 预览。飞书只发送提醒。右侧展示合成 DAG 单分支暂停和影子预热测试场景。</desc>
 <defs>
 <marker id="slate" markerWidth="11" markerHeight="11" refX="10" refY="5.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L11 5.5L0 11Z" fill="#4a6573"/></marker>
 <marker id="green" markerWidth="11" markerHeight="11" refX="10" refY="5.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L11 5.5L0 11Z" fill="#0f6a58"/></marker>
 </defs>
 <g font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
 <rect x="0" y="0" width="1280" height="612" fill="#f5f7f8"/>
-<text x="43" y="75" font-size="47" font-weight="700" fill="#17323f">Super-Router 怎么调度与拆包</text>
-<text x="45" y="115" font-size="21.5" font-weight="400" fill="#3f5b69">静默自查减追问，按写入域横向并行拆包；单分支命中 L2 门禁不阻塞兄弟包与其他工单。</text>
+<text x="43" y="75" font-size="47" font-weight="700" fill="#17323f">Super-Router 怎么规划与拆包</text>
+<text x="45" y="115" font-size="21.5" font-weight="400" fill="#3f5b69">桌面原单使用本机预览。DAG 的并行调度与分支暂停由独立测试覆盖。</text>
 
 <rect x="36" y="148" width="1208" height="430" rx="18" fill="#fdfefe" stroke="#cfdee2" stroke-width="1.5"/>
 <rect x="37" y="149" width="1206" height="59" rx="17" fill="#e7eff4"/>
 <rect x="37" y="180" width="1206" height="28" fill="#e7eff4"/>
-<text x="61" y="187" font-size="26" font-weight="700" fill="#244b60">外层 · AGY Super-Router 侦察、拆包与名额调度</text>
-<text x="1217" y="186" font-size="17.5" fill="#3f5b69" text-anchor="end">桌面 + 飞书双端一键决策板 · 订阅记忆自动继承偏好</text>
+<text x="61" y="187" font-size="26" font-weight="700" fill="#244b60">桌面原单预览与 AGY 规划适配器</text>
+<text x="1217" y="186" font-size="17.5" fill="#3f5b69" text-anchor="end">选择填入澄清草稿 · 本次送模需许可 · 执行另行批准</text>
 
 <path d="M326 314H390" fill="none" stroke="#4a6573" stroke-width="2.5" stroke-linecap="round" marker-end="url(#slate)"/>
 <path d="M724 314H826" fill="none" stroke="#4a6573" stroke-width="2.5" stroke-linecap="round"/>
@@ -22,40 +22,39 @@
 <path d="M826 314V360H914" fill="none" stroke="#4a6573" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#slate)"/>
 <circle cx="826" cy="314" r="3.6" fill="#4a6573"/>
 <path d="M326 432H390" fill="none" stroke="#0f6a58" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="7 5" marker-end="url(#green)"/>
-<path d="M724 432H1064V400" fill="none" stroke="#0f6a58" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#green)"/>
 
 <g>
   <rect x="62" y="274" width="264" height="80" rx="12" fill="#f2f6f8" stroke="#abc0cd" stroke-width="1.5"/>
   <text x="77" y="305" font-size="22.5" font-weight="700" fill="#17323f">模板建单与只读参考</text>
-  <text x="77" y="332" font-size="15.5" fill="#3f5b69">自动静默侦察，附 30 天路由数据</text>
+  <text x="77" y="332" font-size="15.5" fill="#3f5b69">本机规则给出推荐与确认问题</text>
 </g>
 <g>
   <rect x="390" y="274" width="334" height="80" rx="12" fill="#e7effb" stroke="#789ccc" stroke-width="1.5"/>
-  <text x="405" y="305" font-size="22.5" font-weight="700" fill="#275b96">Super-Router 拆包与派工</text>
-  <text x="405" y="332" font-size="15.5" fill="#3f5b69">校验写入域无重叠 + 推 SSE 实时流</text>
+  <text x="405" y="305" font-size="22.5" font-weight="700" fill="#275b96">Super-Router 拆包预览</text>
+  <text x="405" y="332" font-size="15.5" fill="#3f5b69">检查依赖图与并行写域声明</text>
 </g>
 <g>
   <rect x="914" y="220" width="302" height="80" rx="12" fill="#e8f3ee" stroke="#80b19f" stroke-width="1.5"/>
-  <text x="929" y="251" font-size="22.5" font-weight="700" fill="#0f6a58">工单 A · 并行包 A1 / A2</text>
-  <text x="929" y="278" font-size="15.5" fill="#3f5b69">A1 等 L2 拍板，A2 照常并行跑完</text>
+  <text x="929" y="251" font-size="22.5" font-weight="700" fill="#0f6a58">测试 A · 工作包 A1 / A2</text>
+  <text x="929" y="278" font-size="15.5" fill="#3f5b69">A1 等确认，独立的 A2 继续</text>
 </g>
 <g>
   <rect x="914" y="320" width="302" height="80" rx="12" fill="#e8f3ee" stroke="#80b19f" stroke-width="1.5"/>
-  <text x="929" y="351" font-size="22.5" font-weight="700" fill="#0f6a58">工单 B · 全栈改造单</text>
-  <text x="929" y="378" font-size="15.5" fill="#3f5b69">后/前/飞书三包 ‖ 影子验真并跑</text>
+  <text x="929" y="351" font-size="22.5" font-weight="700" fill="#0f6a58">测试 B · 核验预热</text>
+  <text x="929" y="378" font-size="15.5" fill="#3f5b69">用合成回调验证独立工作可并行</text>
 </g>
 <g>
   <rect x="62" y="392" width="264" height="80" rx="12" fill="#f2f6f8" stroke="#abc0cd" stroke-width="1.5"/>
-  <text x="77" y="423" font-size="22.5" font-weight="700" fill="#17323f">双端一键决策板</text>
-  <text x="77" y="450" font-size="15.5" fill="#3f5b69">桌面或飞书 1 键按推荐方案开工</text>
+  <text x="77" y="423" font-size="22.5" font-weight="700" fill="#17323f">飞书提醒</text>
+  <text x="77" y="450" font-size="15.5" fill="#3f5b69">从提醒返回相应工单</text>
 </g>
 <g>
   <rect x="390" y="392" width="334" height="80" rx="12" fill="#e8f3ee" stroke="#80b19f" stroke-width="1.5"/>
-  <text x="405" y="423" font-size="22.5" font-weight="700" fill="#0f6a58">按工单与分支订阅直达</text>
-  <text x="405" y="450" font-size="15.5" fill="#3f5b69">精准唤醒等待分支，绝不串单重跑</text>
+  <text x="405" y="423" font-size="22.5" font-weight="700" fill="#0f6a58">桌面批量决策板</text>
+  <text x="405" y="450" font-size="15.5" fill="#3f5b69">选择结果填入本单澄清</text>
 </g>
 
-<text x="62" y="516" font-size="18" fill="#3f5b69">· 通过 AGY SDK @hooks.post_tool_call 与 @hooks.on_interaction 桥接 SSE 进度流与飞书/桌面点选卡。</text>
-<text x="62" y="546" font-size="18" fill="#3f5b69">· L0/L1/L2 伞形授权由确定性策略网关强制校验，任何并行工作包均无法越界写入或自我授权。</text>
+<text x="62" y="516" font-size="18" fill="#3f5b69">· SDK 生命周期钩子可测试进度与 L2 暂停状态。现役工单继续通过既有 SSE 入口刷新。</text>
+<text x="62" y="546" font-size="18" fill="#3f5b69">· 路径范围以实际工具强制的权限为准。工作包声明只用于规划、调度与核对文件回执。</text>
 </g>
 </svg>

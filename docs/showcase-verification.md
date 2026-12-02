@@ -1,20 +1,22 @@
 # GitHub 首页展示核对
 
-本次升级按 **AGY SDK 四核 SuperAgent** 新架构（`网页工作台/superagent/agy_sdk/`、`网页工作台/frontend/decision_board.js` 与双端一键决策板）全面刷新了全部 6 张 SVG 架构/流程图，并移除了已被 `autoloop-superagent-four-agents.svg` 替代的旧版 `autoloop-two-layers.svg`。
+六张 SVG 按桌面原单和 AGY 适配器的实际边界绘制。决策板在本机预览，选定内容填入本单澄清，核对并许可本次送模后提交，执行另行批准。飞书负责提醒。SDK、DAG 和影子核验图表示可独立验证的适配器，现役工单沿用工作台派工与验收。工作包申报写域，实际写入由宿主授权的执行器负责。
 
-两张界面截图沿用 [PR #55](https://github.com/dinggegu-dot/autoloop-outer-intelligence/pull/55) 审核过的隔离环境实拍，展示统一单壳合成工单与跨浏览器小队设置。历史三段流程图保存在 [PR #16 合并提交](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/33d15613ffd4b4fe029a72302494658be057d1c9/docs/assets/workbench-two-layer.svg?raw=true)，从[历史说明页](architecture/workbench-two-layer.md)引用。
+源码链接固定到同一 V2 版本。[桌面澄清与模型输入许可](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/7f5277c9b04cb850640fb1395b773f185b8bdd2d/网页工作台/frontend/ticket_sections.js) · [决策板和批准的服务端入口](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/7f5277c9b04cb850640fb1395b773f185b8bdd2d/网页工作台/server.py) · [现役工单与批准流程](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/7f5277c9b04cb850640fb1395b773f185b8bdd2d/网页工作台/outer_workbench.py) · [飞书提醒与原单入口](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/7f5277c9b04cb850640fb1395b773f185b8bdd2d/网页工作台/outer_channels.py) · [本机确认漏斗](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/7f5277c9b04cb850640fb1395b773f185b8bdd2d/网页工作台/superagent/agy_sdk/confirmation_funnel.py) · [AGY 配置和编排适配器](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/7f5277c9b04cb850640fb1395b773f185b8bdd2d/网页工作台/superagent/agy_sdk/agents.py) · [SDK 与合成测试](https://github.com/dinggegu-dot/autoloop-outer-intelligence/blob/7f5277c9b04cb850640fb1395b773f185b8bdd2d/网页工作台/superagent/test_agy_superagent.py)
 
-[首页](../README.md)直接以 `![...](docs/assets/...)` 表面内嵌 `docs/assets/` 下的全部 **8 张图**，零文字链接藏图、零目录闲置图。以下 SHA-256 对应图文件本身，开发分支与首页展示分支的资产逐字节一致。
+两张 PNG 沿用 [PR #55](https://github.com/dinggegu-dot/autoloop-outer-intelligence/pull/55) 的隔离环境合成工单与小队设置截图。早期三段流程图见[历史说明页](architecture/workbench-two-layer.md)。
+
+[首页](../README.md)直接内嵌全部八张图。摘要计算自图文件，V2 和首页展示分支使用逐字节相同的图。
 
 | 图文件 | 首页展示位置 | SHA-256 |
 | --- | --- | --- |
-| `autoloop-workflow.svg` | [从目标到交付](../README.md#从目标到交付) | `b1dd915fdd1956fae3a0044b26282163210e4d709e8d47b27a06e97292cbb953` |
-| `autoloop-superagent-four-agents.svg` | [AGY SDK 四核 SuperAgent 功能设计](../README.md#agy-sdk-四核-superagent-功能设计) | `4ae1c6fae32a7f0bb1c1c2dc40e19407e738fff28a153d5a7ddc54ea3ae7e54b` |
-| `autoloop-confirmation-contrast.svg` | [复杂确认漏斗与并发决策断面对比](../README.md#复杂确认漏斗与并发决策断面对比) | `6d4891a1ac6d124913b55715963c9fb8538602eaf463c7f8f776ece9dec701c3` |
-| `autoloop-router.svg` | [Router 层怎么调度与拆包](../README.md#router-层怎么调度与拆包) | `9eae0f3ff4d2cfa55be0df723b7892115bfc8ec48b14928b2c0f545014498d23` |
-| `autoloop-execution.svg` | [执行层怎么做得又快又稳](../README.md#执行层怎么做得又快又稳) | `7c764be91fa226c6f3a3725cfca9014b9254d18c23d131b270b7d3c4170564b6` |
-| `router-ticket-teams.svg` | [全景架构与审计闭环](../README.md#全景架构与审计闭环) | `125ed8e88dc5172be1177fecdbe7c678d12c224f8fb07f7ab25f8a54cf56d423` |
+| `autoloop-workflow.svg` | [从目标到交付](../README.md#从目标到交付) | `a7413b12694e45a51efa1bb6fae2aae91b7311d8b573991a28970e6d8ef2b473` |
+| `autoloop-superagent-four-agents.svg` | [AGY SDK 四核 SuperAgent 功能设计](../README.md#agy-sdk-四核-superagent-功能设计) | `83718865c28e2771d9e6d0f97c5b48286c80a56f23f1e5febc8301bfd9e6ce7d` |
+| `autoloop-confirmation-contrast.svg` | [复杂确认与决策断面对比](../README.md#复杂确认与决策断面对比) | `c4d0ef84ba6c46fb96a586a1b6bae309650d5b066aa15e849ea21ec7416c95ba` |
+| `autoloop-router.svg` | [Router 层怎么规划与拆包](../README.md#router-层怎么规划与拆包) | `7ecf7905be20823951cd3c79917804bfb50e6e72e6b5a27d4c26f27b3e419caf` |
+| `autoloop-execution.svg` | [执行适配器怎么验证](../README.md#执行适配器怎么验证) | `362d569b3c3fb7f1382cca868d4b09d09733d2e28eebf5f87a2cd7e87d9317d2` |
+| `router-ticket-teams.svg` | [全景架构与审计闭环](../README.md#全景架构与审计闭环) | `eb9a2019da1a903e0d48c3dff24a33697f4efca76d3bafb060b08336785f90fc` |
 | `autoloop-agent-team.png` | [Agent 小队](../README.md#agent-小队) | `8d2184168e16005c5b119caeac62bbc4802a69f15568e4c92d197ad74bac6bdb` |
 | `autoloop-workbench.png` | [使用效果](../README.md#使用效果) | `b8da6355d4809c2d9f0feee89eb2ae144c552bcc00e34d8f5786ae846f86e762` |
 
-全部 6 张 SVG 均已通过 XML 结构校验与无头 Chrome 1:1 全幅渲染逐张目视复核，确认无文字溢出、重叠或箭头错位；两张 PNG 的 SHA-256 与仓库二进制白名单一致，不含任何隐私或凭据。
+六张 SVG 通过 XML 校验，并使用 Google Chrome 在原尺寸及 620 像素图宽核对布局、文本和箭头。两张 PNG 的摘要与仓库二进制白名单一致。

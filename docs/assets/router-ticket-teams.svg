@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1460" viewBox="0 0 1280 1460" role="img" aria-labelledby="figtitle desc" xml:lang="zh-CN">
 <title id="figtitle">Autoloop × AGY SuperAgent 全景架构与开发审计闭环</title>
-<desc id="desc">全景串联外层 AGY Super-Router（静默侦察、五步确认漏斗、20 秒并发对比、批量决策板）、内层横向并行 Capability Workers 与同步影子取证 Verifier、旁路异步 Steward 管家，以及开发工单本地回归、推送 PR 与 Codex 集中审计的完整闭环。</desc>
+<desc id="desc">全景包括桌面原单的本机澄清预览、送模许可和执行批准，飞书提醒，AGY SDK 四个可独立验证的适配器，以及开发工单的 PR 与审计入口。</desc>
 <defs>
 <marker id="arr-edge" markerUnits="userSpaceOnUse" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" orient="auto"><path d="M1 1 L11 6 L1 11 Z" fill="#4d6775"/></marker>
 <marker id="arr-green" markerUnits="userSpaceOnUse" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" orient="auto"><path d="M1 1 L11 6 L1 11 Z" fill="#116a58"/></marker>
@@ -9,116 +9,114 @@
 <g font-family="PingFang SC, Hiragino Sans GB, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
 <rect x="0" y="0" width="1280" height="1460" fill="#f8fafb"/>
 <text x="42" y="68" font-size="45" font-weight="700" fill="#193442">Autoloop × AGY SuperAgent 全景架构</text>
-<text x="44" y="106" font-size="21" fill="#465f6a">外层一次给够伞形授权并横向拆包；内层一次落盘 ‖ 影子验真；旁路异步自愈与规则沉淀。</text>
+<text x="44" y="106" font-size="21" fill="#465f6a">桌面处理澄清与批准，飞书负责提醒。SDK 编排另行验证，正式工单沿用工作台流程。</text>
 <rect x="1008" y="32" width="234" height="42" rx="21" fill="#edf2f5" stroke="#ccdbe2" stroke-width="1.5"/>
-<text x="1125" y="59" font-size="16.5" font-weight="700" fill="#405969" text-anchor="middle">AGY SDK + Codex 引擎</text>
+<text x="1125" y="59" font-size="16.5" font-weight="700" fill="#405969" text-anchor="middle">工作台 · AGY SDK 适配器</text>
 
 <!-- Layer 1: Outer Super-Router -->
 <rect x="36" y="136" width="1208" height="290" rx="17" fill="#ffffff" stroke="#d4e1e5" stroke-width="1.5"/>
 <rect x="37" y="137" width="1206" height="56" rx="16" fill="#e8f0f6"/>
 <rect x="37" y="172" width="1206" height="21" fill="#e8f0f6"/>
-<text x="60" y="173" font-size="25" font-weight="700" fill="#284d63">外层 · Super-Router 自治治理与五步确认漏斗</text>
-<text x="1218" y="172" font-size="17" fill="#465f6a" text-anchor="end">只做 1 次前置确认 · 桌面与飞书双端一致</text>
+<text x="60" y="173" font-size="25" font-weight="700" fill="#284d63">外层 · 桌面工单与本机决策板</text>
+<text x="1218" y="172" font-size="17" fill="#465f6a" text-anchor="end">本单澄清送模需许可 · 执行另行批准</text>
 
 <rect x="62" y="216" width="248" height="132" rx="12" fill="#f5f8fa" stroke="#abc1ce" stroke-width="1.5"/>
 <text x="80" y="248" font-size="20" font-weight="700" fill="#193442">需求 + 只读参考</text>
-<text x="80" y="276" font-size="15.5" fill="#465f6a">模板/同配置复建或飞书提交，</text>
-<text x="80" y="300" font-size="15.5" fill="#465f6a">自动挂本机只读参考与历史</text>
-<text x="80" y="324" font-size="15.5" fill="#465f6a">30 天小队复盘数据。</text>
+<text x="80" y="276" font-size="15.5" fill="#465f6a">模板或按同配置建单，</text>
+<text x="80" y="300" font-size="15.5" fill="#465f6a">按需加入本机只读参考，</text>
+<text x="80" y="324" font-size="15.5" fill="#465f6a">核对本单资料发送许可。</text>
 
 <path d="M310 282 H352" fill="none" stroke="#4d6775" stroke-width="2.5" marker-end="url(#arr-edge)"/>
 
 <rect x="354" y="216" width="286" height="132" rx="12" fill="#e8f1fc" stroke="#7396c4" stroke-width="1.5"/>
-<text x="372" y="248" font-size="20" font-weight="700" fill="#285c9b">静默侦察 + 20s 并发对比</text>
-<text x="372" y="276" font-size="15.5" fill="#465f6a">先查仓库与红线砍掉 60% 追问；</text>
-<text x="372" y="300" font-size="15.5" fill="#465f6a">仅对路线分歧并发对撞，共识</text>
-<text x="372" y="324" font-size="15.5" fill="#465f6a">自动融合，真分歧提炼 3 条差异。</text>
+<text x="372" y="248" font-size="20" font-weight="700" fill="#285c9b">本机规则与固定示例</text>
+<text x="372" y="276" font-size="15.5" fill="#465f6a">按目标和验收要求整理</text>
+<text x="372" y="300" font-size="15.5" fill="#465f6a">假设、推荐项和取舍，</text>
+<text x="372" y="324" font-size="15.5" fill="#465f6a">复杂路线可看固定示例。</text>
 
 <path d="M640 282 H682" fill="none" stroke="#4d6775" stroke-width="2.5" marker-end="url(#arr-edge)"/>
 
 <rect x="684" y="216" width="256" height="132" rx="12" fill="#fffaf0" stroke="#cfb18b" stroke-width="1.5"/>
-<text x="702" y="248" font-size="20" font-weight="700" fill="#775221">一键批量决策板</text>
-<text x="702" y="276" font-size="15.5" fill="#465f6a">单轮 ≤ 4 题 + 骨架预览；</text>
-<text x="702" y="300" font-size="15.5" fill="#465f6a">预选推荐项，点 1 下即完成</text>
-<text x="702" y="324" font-size="15.5" fill="#465f6a">确认、选路与伞形授权。</text>
+<text x="702" y="248" font-size="20" font-weight="700" fill="#775221">桌面批量决策板</text>
+<text x="702" y="276" font-size="15.5" fill="#465f6a">单轮 ≤ 4 题 + 骨架预览。</text>
+<text x="702" y="300" font-size="15.5" fill="#465f6a">结果填入本单澄清，</text>
+<text x="702" y="324" font-size="15.5" fill="#465f6a">许可后提交，再批准。</text>
 
 <path d="M940 282 H982" fill="none" stroke="#4d6775" stroke-width="2.5" marker-end="url(#arr-edge)"/>
 
 <rect x="984" y="216" width="234" height="132" rx="12" fill="#ebf5f0" stroke="#81b39f" stroke-width="1.5"/>
-<text x="1002" y="248" font-size="20" font-weight="700" fill="#116a58">横向无冲突 DAG</text>
-<text x="1002" y="276" font-size="15.5" fill="#465f6a">校验写入域严格不重叠，</text>
-<text x="1002" y="300" font-size="15.5" fill="#465f6a">按数据选模并同步推 SSE</text>
-<text x="1002" y="324" font-size="15.5" fill="#465f6a">实时分支进度。</text>
+<text x="1002" y="248" font-size="20" font-weight="700" fill="#116a58">DAG 规划预览</text>
+<text x="1002" y="276" font-size="15.5" fill="#465f6a">检查依赖与写域声明，</text>
+<text x="1002" y="300" font-size="15.5" fill="#465f6a">独立测试调度行为。</text>
+<text x="1002" y="324" font-size="15.5" fill="#465f6a">飞书提醒返回桌面。</text>
 
-<text x="62" y="398" font-size="17" fill="#465f6a">确定性护栏（SQLite 唯一账本 + L0/L1/L2 伞形策略 + 敏感路径拦截）在派工前强制校验，不依赖模型自律。</text>
+<text x="62" y="398" font-size="17" fill="#465f6a">工单版本与澄清绑定。执行范围、批准预算、发布与合并按原单和仓库权限校验。</text>
 
 <!-- Down arrow from Outer to Inner -->
-<path d="M1101 348 V452" fill="none" stroke="#116a58" stroke-width="2.8" marker-end="url(#arr-green)"/>
 
 <!-- Layer 2: Inner Parallel Execution + Shadow Verification -->
 <rect x="36" y="454" width="1208" height="442" rx="17" fill="#ffffff" stroke="#d4e1e5" stroke-width="1.5"/>
 <rect x="37" y="455" width="1206" height="56" rx="16" fill="#e5f1eb"/>
 <rect x="37" y="490" width="1206" height="21" fill="#e5f1eb"/>
-<text x="60" y="491" font-size="25" font-weight="700" fill="#195f50">内层 · 横向真并行执行 ‖ 影子取证同步验收（串行深度 = 2）</text>
-<text x="1218" y="490" font-size="17" fill="#465f6a" text-anchor="end">只写一遍成品 · 单分支 L2 冻结不连坐兄弟包</text>
+<text x="60" y="491" font-size="25" font-weight="700" fill="#195f50">内层 · DAG 与影子取证适配器（独立测试）</text>
+<text x="1218" y="490" font-size="17" fill="#465f6a" text-anchor="end">用合成回调验证独立工作可并发和分支暂停</text>
 
 <rect x="62" y="534" width="356" height="126" rx="12" fill="#edf6f1" stroke="#81b39f" stroke-width="1.5"/>
-<text x="82" y="568" font-size="18.5" font-weight="700" fill="#116a58">Capability Worker A（独立 worktree）</text>
-<text x="82" y="598" font-size="15.5" fill="#465f6a">后端/编排/API 独占写入域，一次落盘 +</text>
-<text x="82" y="624" font-size="15.5" fill="#465f6a">OS 级隔离沙箱受控自测。</text>
+<text x="82" y="568" font-size="18.5" font-weight="700" fill="#116a58">Capability Worker A（合成回调）</text>
+<text x="82" y="598" font-size="15.5" fill="#465f6a">后端工作包声明路径范围，</text>
+<text x="82" y="624" font-size="15.5" fill="#465f6a">测试核对报告的文件位置。</text>
 
 <rect x="62" y="680" width="356" height="126" rx="12" fill="#edf6f1" stroke="#81b39f" stroke-width="1.5"/>
-<text x="82" y="714" font-size="18.5" font-weight="700" fill="#116a58">Capability Worker B（独立 worktree）</text>
-<text x="82" y="744" font-size="15.5" fill="#465f6a">前端/飞书/文档独占写入域，与 A 同步并跑，</text>
-<text x="82" y="770" font-size="15.5" fill="#465f6a">撞 L2 门禁仅暂停自身不阻塞全局。</text>
+<text x="82" y="714" font-size="18.5" font-weight="700" fill="#116a58">Capability Worker B（合成回调）</text>
+<text x="82" y="744" font-size="15.5" fill="#465f6a">前端工作包可独立调度。</text>
+<text x="82" y="770" font-size="15.5" fill="#465f6a">暂停仅阻塞自身后继。</text>
 
 <rect x="462" y="534" width="356" height="272" rx="12" fill="#f6f3fa" stroke="#ae97ca" stroke-width="1.5"/>
-<text x="482" y="572" font-size="21" font-weight="700" fill="#6a4e93">影子取证 Verifier（同一秒并跑）</text>
-<text x="482" y="608" font-size="16" fill="#465f6a">1. 执行期间并行预热边界用例与检查单</text>
-<text x="482" y="640" font-size="16" fill="#465f6a">2. 成品落盘后 0 等待启动实物验真</text>
-<text x="482" y="672" font-size="16" fill="#465f6a">3. 核验单测、UI/SVG 渲染与 v1/v2 Diff</text>
-<text x="482" y="704" font-size="16" fill="#465f6a">4. 逐条对照 L1 假设账本，标注潜在风险</text>
-<text x="482" y="736" font-size="16" fill="#465f6a">5. 实锤缺陷直退对应工作包靶向快修</text>
-<text x="482" y="776" font-size="14.5" font-weight="700" fill="#6a4e93">只读隔离 + @hooks.stop 证据门禁</text>
+<text x="482" y="572" font-size="21" font-weight="700" fill="#6a4e93">Shadow Verifier（独立核验）</text>
+<text x="482" y="608" font-size="16" fill="#465f6a">1. 在工作包运行时预热检查清单</text>
+<text x="482" y="640" font-size="16" fill="#465f6a">2. 收集工作包结果后调用核验</text>
+<text x="482" y="672" font-size="16" fill="#465f6a">3. 记录核验结果与责任包</text>
+<text x="482" y="704" font-size="16" fill="#465f6a">4. 实际等待取决于回调与依赖</text>
+<text x="482" y="736" font-size="16" fill="#465f6a">5. 正式工单继续在原单验收</text>
+<text x="482" y="776" font-size="14.5" font-weight="700" fill="#6a4e93">默认只读工具与结构化回执</text>
 
 <path d="M418 597 H460" fill="none" stroke="#116a58" stroke-width="2.4" marker-end="url(#arr-green)"/>
 <path d="M418 743 H460" fill="none" stroke="#116a58" stroke-width="2.4" marker-end="url(#arr-green)"/>
-<path d="M818 670 H860" fill="none" stroke="#116a58" stroke-width="2.6" marker-end="url(#arr-green)"/>
 
 <rect x="862" y="534" width="356" height="272" rx="12" fill="#126752" stroke="#126752" stroke-width="1.5"/>
 <text x="884" y="574" font-size="22" font-weight="700" fill="#ffffff">原单交付与已验归档</text>
 <text x="884" y="612" font-size="16" fill="#e4f6ed">· 展示多版本 Diff 高亮与原文退回批注</text>
-<text x="884" y="644" font-size="16" fill="#e4f6ed">· 置顶呈现 L1 假设清单供 10 秒复核</text>
+<text x="884" y="644" font-size="16" fill="#e4f6ed">· 用户在原单核对交付和验收标准</text>
 <text x="884" y="676" font-size="16" fill="#e4f6ed">· SHA-256 校验下载，支持同单续办 v2/v3</text>
-<text x="884" y="708" font-size="16" fill="#e4f6ed">· 开发单直出分支、SHA、PR 与审计指令</text>
-<text x="884" y="758" font-size="15.5" font-weight="700" fill="#b9edd8">可选盲评通道：双 worktree 真并行（1x 耗时）</text>
+<text x="884" y="708" font-size="16" fill="#e4f6ed">· 授权推送后核对提交与 PR 审计入口</text>
+<text x="884" y="758" font-size="15.5" font-weight="700" fill="#b9edd8">正式盲评：按原单规则匿名呈现并锁票</text>
 
-<text x="62" y="862" font-size="17" fill="#465f6a">实测结构优势：常规任务从 7～9 轮串行压回 2 步串行深度；多模块并行任务整体耗时低于单 Agent 串行。</text>
+<text x="62" y="862" font-size="17" fill="#465f6a">独立测试覆盖调度和工具配置。现役派工与验收继续使用既有工作台流程。</text>
 
 <!-- Layer 3: Out-of-Band Steward -->
 <rect x="36" y="924" width="1208" height="252" rx="17" fill="#ffffff" stroke="#d4e1e5" stroke-width="1.5"/>
 <rect x="37" y="925" width="1206" height="56" rx="16" fill="#faf2e5"/>
 <rect x="37" y="960" width="1206" height="21" fill="#faf2e5"/>
-<text x="60" y="961" font-size="25" font-weight="700" fill="#775221">旁路 · Steward 异步自愈与复盘管家（0 秒阻塞主链路）</text>
-<text x="1218" y="960" font-size="17" fill="#465f6a" text-anchor="end">所有候选规则与路由调优均经本人点采纳才生效</text>
+<text x="60" y="961" font-size="25" font-weight="700" fill="#775221">旁路 · Steward 复盘分析适配器</text>
+<text x="1218" y="960" font-size="17" fill="#465f6a" text-anchor="end">输出候选分析，由本人复核</text>
 
 <rect x="62" y="1004" width="366" height="142" rx="12" fill="#fcf8f0" stroke="#dfc69d" stroke-width="1.4"/>
-<text x="82" y="1038" font-size="20" font-weight="700" fill="#775221">运行看护与异常自愈</text>
-<text x="82" y="1070" font-size="15.5" fill="#465f6a">盯 SSE 与工具报错钩子：限流自动退避换</text>
-<text x="82" y="1096" font-size="15.5" fill="#465f6a">槽位，连续原地打转自动换策略或拉顾问，</text>
-<text x="82" y="1122" font-size="15.5" fill="#465f6a">真缺权限才推带修复按钮的精准卡。</text>
+<text x="82" y="1038" font-size="20" font-weight="700" fill="#775221">生命周期记录示例</text>
+<text x="82" y="1070" font-size="15.5" fill="#465f6a">收集适配器的进度、错误、</text>
+<text x="82" y="1096" font-size="15.5" fill="#465f6a">暂停和核验事件，供调试和</text>
+<text x="82" y="1122" font-size="15.5" fill="#465f6a">测试核对工作包状态。</text>
 
 <rect x="457" y="1004" width="366" height="142" rx="12" fill="#fcf8f0" stroke="#dfc69d" stroke-width="1.4"/>
-<text x="477" y="1038" font-size="20" font-weight="700" fill="#775221">PR 审计意见智能分流</text>
-<text x="477" y="1070" font-size="15.5" fill="#465f6a">开发单推后收到 Codex 审计意见：明确</text>
-<text x="477" y="1096" font-size="15.5" fill="#465f6a">Bug / 漏测自动拉分支快修重跑回归；涉</text>
-<text x="477" y="1122" font-size="15.5" fill="#465f6a">及产品取舍才单列交回给你拍板。</text>
+<text x="477" y="1038" font-size="20" font-weight="700" fill="#775221">PR 审计意见分类示例</text>
+<text x="477" y="1070" font-size="15.5" fill="#465f6a">根据合成审计意见区分</text>
+<text x="477" y="1096" font-size="15.5" fill="#465f6a">可核实缺陷和需要人工</text>
+<text x="477" y="1122" font-size="15.5" fill="#465f6a">判断的产品取舍。</text>
 
 <rect x="852" y="1004" width="366" height="142" rx="12" fill="#fcf8f0" stroke="#dfc69d" stroke-width="1.4"/>
-<text x="872" y="1038" font-size="20" font-weight="700" fill="#775221">退回偏好沉淀与 30 天调优</text>
-<text x="872" y="1070" font-size="15.5" fill="#465f6a">同类退回批注出现 ≥ 2 次自动提炼为候</text>
-<text x="872" y="1096" font-size="15.5" fill="#465f6a">选模板条款；结合 30 天小队统计反哺</text>
-<text x="872" y="1122" font-size="15.5" fill="#465f6a">Super-Router 选模，越用越省心。</text>
+<text x="872" y="1038" font-size="20" font-weight="700" fill="#775221">退回偏好与小队统计</text>
+<text x="872" y="1070" font-size="15.5" fill="#465f6a">从重复退回记录提炼候选，</text>
+<text x="872" y="1096" font-size="15.5" fill="#465f6a">对照小队一次通过率和用时，</text>
+<text x="872" y="1122" font-size="15.5" fill="#465f6a">是否纳入默认配置由本人决定。</text>
 
 <!-- Layer 4: Dev PR & Codex Audit Flow -->
 <rect x="36" y="1204" width="1208" height="122" rx="17" fill="#ffffff" stroke="#d4e1e5" stroke-width="1.5"/>
@@ -129,7 +127,7 @@
 <text x="156" y="1298" font-size="17.5" font-weight="700" fill="#193442" text-anchor="middle">本地回归与隐私检查</text>
 <text x="358" y="1298" font-size="17.5" font-weight="700" fill="#193442" text-anchor="middle">推送分支与 PR</text>
 <text x="548" y="1298" font-size="17.5" font-weight="700" fill="#193442" text-anchor="middle">发起 Codex 审计</text>
-<text x="743" y="1298" font-size="17.5" font-weight="700" fill="#193442" text-anchor="middle">管家分流与快修</text>
+<text x="743" y="1298" font-size="17.5" font-weight="700" fill="#193442" text-anchor="middle">核对意见与修复</text>
 <text x="933" y="1298" font-size="17.5" font-weight="700" fill="#193442" text-anchor="middle">通过检查并合并</text>
 <text x="1124" y="1298" font-size="17.5" font-weight="700" fill="#193442" text-anchor="middle">发布与线上复核</text>
 <path d="M249 1292 H287" fill="none" stroke="#4d6775" stroke-width="2.6" stroke-linecap="round" marker-end="url(#arr-edge)"/>
@@ -140,6 +138,6 @@
 
 <!-- Footer Legend -->
 <path d="M48 1364 H1232" stroke="#cfdee3"/>
-<text x="48" y="1406" font-size="16.5" fill="#465f6a">全部 4 个核心 Agent 均通过 Google Antigravity SDK（google-antigravity）声明策略、预算与生命周期钩子，并在系统 Python 3.9 与 3.12 双环境全量回归通过。</text>
+<text x="48" y="1406" font-size="16.5" fill="#465f6a">SDK 配置和生命周期钩子可在独立环境验证。图中未把合成耗时当作正式工单提速实测。</text>
 </g>
 </svg>
