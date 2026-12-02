@@ -271,12 +271,32 @@ class DecisionContractTest(unittest.TestCase):
         self.assertIs(json.loads(event['body'])['allow_model_input'], True)
         self.assertEqual(json.loads(event['result'])['binding'], {'revision': 4, 'question_id': 'fixture-question'})
 
+    def test_http_preview_cannot_activate_cli_or_sdk(self):
+        from superagent.agy_sdk.agents import SuperAgentOrchestrator
+
+        plan = SuperAgentOrchestrator.plan_ticket
+
+        async def verify_local(agent, **options):
+            self.assertIs(options['use_live_sdk'], False)
+            self.assertIs(options['allow_model_input'], False)
+            self.assertEqual(options['backend'], 'deterministic')
+            return await plan(agent, **options)
+
+        with patch('superagent.agy_sdk.find_agy_executable', return_value=Path('/opt/fixture/agy')), patch(
+            'superagent.agy_sdk.cli_backend.AgyCliBackend.invoke_structured',
+            side_effect=AssertionError('preview called the CLI'),
+        ) as cli, patch.object(SuperAgentOrchestrator, 'plan_ticket', verify_local):
+            self.assertEqual(self.generate()[0], 200)
+            self.assertEqual(self.generate(backend='agy_cli', allow_model_input=True)[0], 400)
+        cli.assert_not_called()
+
     def test_packaged_canary_proves_forwarded_browser_session(self):
         key = 'a' * 64
         with TemporaryDirectory() as scratch:
             app = Path(scratch) / 'app'
             backend(app)
             self.assertTrue((app / 'superagent/agy_sdk/agents.py').is_file())
+            self.assertTrue((app / 'superagent/agy_sdk/cli_backend.py').is_file())
             self.assertTrue((app / 'outer_decision_http.py').is_file())
             spec = spec_from_file_location('signed_board_server', app / 'server.py')
             module = module_from_spec(spec)

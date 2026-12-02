@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from superagent.agy_sdk import AGENT_CATALOG, has_agy_sdk, sdk_runtime_status
+from superagent.agy_sdk import AGENT_CATALOG, has_agy_sdk, resolve_antigravity_backend, sdk_runtime_status
 from superagent.agy_sdk.agents import build_capability_worker_config
 from superagent.agy_sdk.hooks_bridge import SuperAgentHooksBridge
 from superagent.agy_sdk.policies import build_workspace_reader
@@ -89,6 +89,23 @@ class WorkspaceBoundaryTests(unittest.TestCase):
         for role in AGENT_CATALOG:
             self.assertNotIn('SubagentConfig', role['sdk_features'])
             self.assertFalse(any('RunCommand' in item for item in role['sdk_features']))
+
+    def test_cli_detection_does_not_select_or_expose_a_live_backend(self):
+        found = Path('/opt/fixture/agy')
+        with patch('superagent.agy_sdk.find_agy_executable', return_value=found), patch(
+            'superagent.agy_sdk._detect_auth_modes', return_value={}
+        ):
+            status = sdk_runtime_status()
+            self.assertEqual(resolve_antigravity_backend(), 'deterministic')
+        self.assertIs(status['agy_cli_detected'], True)
+        self.assertIs(status['agy_cli_available'], False)
+        self.assertIs(status['live_orchestration_enabled'], False)
+        self.assertIs(status['auth_config_detected'], False)
+        self.assertIsNone(status['active_backend'])
+        self.assertEqual(status['recommended_backend'], 'deterministic')
+        self.assertNotIn(str(found), json.dumps(status))
+        with self.assertRaises(ValueError):
+            resolve_antigravity_backend('unknown')
 
 
 @unittest.skipUnless(has_agy_sdk(), '当前 Python 环境未安装 google-antigravity')

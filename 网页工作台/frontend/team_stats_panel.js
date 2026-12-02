@@ -146,8 +146,8 @@ export function mountTeamStatsPanel({
     if (!agy && !steward) return;
     const card = details('AGY SuperAgent 四核编排状态与旁路管家建议', 'agy-steward-card');
     if (agy) {
-      const badge = agy.agy_cli_available
-        ? '本机已检测到 Google Antigravity CLI（免 API Key 适配器可用）。当前工作台在本机整理决策板。'
+      const badge = agy.agy_cli_detected === true
+        ? '已找到 Google Antigravity CLI。账号和出站隔离待验证，工作台在本机整理决策板。'
         : (agy.sdk_installed
           ? `本机已安装 AGY SDK ${agy.sdk_version || ''}。当前工作台在本机整理决策板。`
           : '当前工作台使用本机决策板，Antigravity CLI 与 AGY SDK 适配器可在独立环境验证。');

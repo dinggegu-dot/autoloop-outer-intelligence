@@ -990,3 +990,21 @@ test('小队统计采用当前时间窗，迟到查询不会改写当前结果',
     assert.match(container.querySelector('[role=status]').textContent, /近 7 天/);
   } finally { globalThis.document = previous; }
 });
+
+test('小队状态把 CLI 文件探测与可在线运行分开', async () => {
+  const previous = globalThis.document;
+  globalThis.document = { createElement: tag => makeDomNode(tag) };
+  try {
+    const container = makeDomNode();
+    const config = { agyStatusEndpoint: '/api/outer/agy-status' };
+    const panel = mountTeamStatsPanel({
+      container, config, request: async path => path === config.agyStatusEndpoint
+        ? { agy_cli_detected: true, agy_cli_available: false, live_orchestration_enabled: false }
+        : { window_days: 30 },
+    });
+    await panel.load();
+    assert.match(container.collectText(), /已找到 Google Antigravity CLI/);
+    assert.match(container.collectText(), /账号和出站隔离待验证/);
+    assert.doesNotMatch(container.collectText(), /适配器可用|已就绪/);
+  } finally { globalThis.document = previous; }
+});

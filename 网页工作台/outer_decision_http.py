@@ -130,6 +130,7 @@ class DecisionBoards:
                 round_index=round_index,
                 use_live_sdk=False,
                 allow_model_input=False,
+                backend='deterministic',
             ))
             board = plan.decision_board.to_dict()
             board['board_id'] = 'board-' + secrets.token_hex(16)
