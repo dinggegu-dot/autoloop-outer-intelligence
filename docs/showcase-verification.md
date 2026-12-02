@@ -1,6 +1,6 @@
 # GitHub 首页展示核对
 
-六张 SVG 按桌面原单和 AGY 适配器的实际边界绘制。决策板在本机预览，选定内容填入本单澄清，核对并许可本次送模后提交，执行另行批准。飞书负责提醒。四核、DAG 和影子核验图表示可独立验证的适配器，现役工单沿用工作台派工与验收。工作包申报写域，实际写入由宿主授权的执行器负责。本机合成测试覆盖 CLI 协议与编排，真实账号、模型和在线调用仍待验证。
+六张 SVG 按桌面原单和 AGY 适配器的实际边界绘制。决策板在本机预览，选定内容填入本单澄清，核对并许可本次送模后提交，执行另行批准。飞书负责提醒。四核、DAG 和影子核验图表示可独立验证的适配器，现役工单沿用工作台派工与验收。工作包申报写域，实际写入由宿主授权的执行器负责。本机合成测试覆盖 CLI 协议与编排。当前入口会在真实 CLI 启动前停止，真实账号、模型和在线调用仍待验证。
 
 源码链接指向同一 V2 工作树。[桌面澄清与模型输入许可](../网页工作台/frontend/ticket_sections.js) · [决策板和批准的服务端入口](../网页工作台/server.py) · [现役工单与批准流程](../网页工作台/outer_workbench.py) · [飞书提醒与原单入口](../网页工作台/outer_channels.py) · [本机确认漏斗](../网页工作台/superagent/agy_sdk/confirmation_funnel.py) · [AGY 配置和编排适配器](../网页工作台/superagent/agy_sdk/agents.py) · [Antigravity CLI 适配器](../网页工作台/superagent/agy_sdk/cli_backend.py) · [CLI 合成测试](../网页工作台/superagent/test_agy_cli_backend.py) · [SDK 与合成测试](../网页工作台/superagent/test_agy_superagent.py)
 

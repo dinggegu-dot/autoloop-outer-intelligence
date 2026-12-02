@@ -17,7 +17,7 @@
 | Shadow Verifier | 生成结构化只读核验分析 | 宿主独立核对验收证据并决定能否签发 |
 | Steward | 从复盘材料生成候选规则和路由建议 | 候选经本人复核确认后方可生效 |
 
-CLI 适配器要求显式传入 `allow_model_input=True`。隔离配置默认拒绝私人主目录、钥匙串和外网访问，所需沙箱不可用时停止。探测到可执行文件只确认程序存在。真实的隔离账号、模型可用性与出站调用尚待验收。合成模型输出仅用于校验协议与编排行为，宿主独立验证后方可签发或生效。
+CLI 适配器要求显式传入 `allow_model_input=True`，当前入口在启动真实 CLI 前停止。用于合成验证的宿主 Seatbelt 配置使用临时主目录，拒绝访问私人主目录、钥匙串和外网。检测到程序只代表安装存在。Google CLI 可尝试使用系统钥匙串中的凭据，终端沙箱开关随平台支持情况而异。真实隔离账号、模型可用性与出站调用仍待验收。宿主必须独立验证才能签发成果。[Google CLI 认证](https://antigravity.google/docs/cli/install/) · [Google 终端沙箱](https://antigravity.google/docs/sandbox?tab=cli)
 
 ## 本机验证
 
