@@ -4,7 +4,7 @@
 
 源码链接指向同一 V2 工作树。[桌面澄清与模型输入许可](../网页工作台/frontend/ticket_sections.js) · [决策板和批准的服务端入口](../网页工作台/server.py) · [现役工单与批准流程](../网页工作台/outer_workbench.py) · [飞书提醒与原单入口](../网页工作台/outer_channels.py) · [本机确认漏斗](../网页工作台/superagent/agy_sdk/confirmation_funnel.py) · [AGY 配置和编排适配器](../网页工作台/superagent/agy_sdk/agents.py) · [Antigravity CLI 适配器](../网页工作台/superagent/agy_sdk/cli_backend.py) · [CLI 合成测试](../网页工作台/superagent/test_agy_cli_backend.py) · [SDK 与合成测试](../网页工作台/superagent/test_agy_superagent.py)
 
-两张 PNG 沿用 [PR #55](https://github.com/dinggegu-dot/autoloop-outer-intelligence/pull/55) 的隔离环境合成工单与小队设置截图。早期三段流程图见[历史说明页](architecture/workbench-two-layer.md)。
+两张 PNG 为隔离环境下基于 [PR #66](https://github.com/dinggegu-dot/autoloop-outer-intelligence/pull/66) 合成公开工单实拍的新版「多 Agent 运行中枢」与「精简工作台 / 前置确认决策板」截图（省略第三方装饰图，不含真实工单与个人数据）。早期三段流程图见[历史说明页](architecture/workbench-two-layer.md)。
 
 [首页](../README.md)直接内嵌全部八张图。摘要计算自图文件，V2 和首页展示分支使用逐字节相同的图。
 
@@ -16,7 +16,7 @@
 | `autoloop-router.svg` | [Router 层怎么规划与拆包](../README.md#router-层怎么规划与拆包) | `7ecf7905be20823951cd3c79917804bfb50e6e72e6b5a27d4c26f27b3e419caf` |
 | `autoloop-execution.svg` | [执行适配器怎么验证](../README.md#执行适配器怎么验证) | `362d569b3c3fb7f1382cca868d4b09d09733d2e28eebf5f87a2cd7e87d9317d2` |
 | `router-ticket-teams.svg` | [全景架构与审计闭环](../README.md#全景架构与审计闭环) | `eb9a2019da1a903e0d48c3dff24a33697f4efca76d3bafb060b08336785f90fc` |
-| `autoloop-agent-team.png` | [Agent 小队](../README.md#agent-小队) | `8d2184168e16005c5b119caeac62bbc4802a69f15568e4c92d197ad74bac6bdb` |
-| `autoloop-workbench.png` | [使用效果](../README.md#使用效果) | `b8da6355d4809c2d9f0feee89eb2ae144c552bcc00e34d8f5786ae846f86e762` |
+| `autoloop-agent-team.png` | [Agent 小队](../README.md#agent-小队) | `62fe5f6a08269cdb35affdaacad775b06181f12a88bc6d98558ae97954ae2add` |
+| `autoloop-workbench.png` | [使用效果](../README.md#使用效果) | `a20257a426d56fa8af351cd62e12d71e289696d24e167a4174f6be9dd73dd4ff` |
 
-两条分支的六张 SVG 均通过 XML 校验。Google Chrome 在原尺寸及 620 像素图宽加载八张图，SVG 文本均在画布内，四核图另经两种图宽截图核对。两张 PNG 的摘要与仓库二进制白名单一致。
+两条分支的六张 SVG 均通过 XML 校验。Google Chrome 在原尺寸（1280 像素）及 620 像素图宽加载并目视核对八张图，文本均在画布内且无截断。两张 PNG 的摘要与仓库二进制白名单一致。
