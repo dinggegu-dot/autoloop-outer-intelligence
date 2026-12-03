@@ -16,7 +16,7 @@
 | `autoloop-router.svg` | [Router 层怎么规划与拆包](../README.md#router-层怎么规划与拆包) | `7ecf7905be20823951cd3c79917804bfb50e6e72e6b5a27d4c26f27b3e419caf` |
 | `autoloop-execution.svg` | [执行适配器怎么验证](../README.md#执行适配器怎么验证) | `362d569b3c3fb7f1382cca868d4b09d09733d2e28eebf5f87a2cd7e87d9317d2` |
 | `router-ticket-teams.svg` | [全景架构与审计闭环](../README.md#全景架构与审计闭环) | `eb9a2019da1a903e0d48c3dff24a33697f4efca76d3bafb060b08336785f90fc` |
-| `autoloop-agent-team.png` | [Agent 小队](../README.md#agent-小队) | `62fe5f6a08269cdb35affdaacad775b06181f12a88bc6d98558ae97954ae2add` |
+| `autoloop-agent-team.png` | [Agent 中枢](../README.md#agent-中枢) | `62fe5f6a08269cdb35affdaacad775b06181f12a88bc6d98558ae97954ae2add` |
 | `autoloop-workbench.png` | [使用效果](../README.md#使用效果) | `a20257a426d56fa8af351cd62e12d71e289696d24e167a4174f6be9dd73dd4ff` |
 
-两条分支的六张 SVG 均通过 XML 校验。Google Chrome 在原尺寸（1280 像素）及 620 像素图宽加载并目视核对八张图，文本均在画布内且无截断。两张 PNG 的摘要与仓库二进制白名单一致。
+六张 SVG 均通过 XML 校验。两张 PNG 已按 1280 像素原宽及 620 像素展示宽度目视核对。两种尺寸下均可辨认主要状态与决策选项，未见文字截断或重叠。620 像素下导航和统计表小字偏小，首页图下提供原图入口。两张 PNG 的 SHA-256 与 V2 的 `scripts/check_repository.py` 白名单一致。
