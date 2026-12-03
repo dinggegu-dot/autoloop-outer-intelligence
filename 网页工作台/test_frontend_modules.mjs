@@ -1091,9 +1091,9 @@ test('decision_board.js 渲染本机澄清决策板并采用本轮推荐选项',
   }
 });
 
-function decisionViewHarness(transport) {
+function decisionViewHarness(transport, callHistory) {
   const row = { id: 'wb-' + '3'.repeat(32), revision: 2, ticket_team: true, allow_model_input: true,
-    question: { question_id: 'q-current', question_text: '请确认本次交付', options: [] } };
+    status: 'AWAITING_CLARIFICATION', question: { question_id: 'q-current', question_text: '请确认本次交付', options: [] } };
   const drafts = { data: {}, save: values => Object.assign(drafts.data, values) };
   const state = { current: true, consent: null, writes: [] };
   const api = createApiClient({
@@ -1101,9 +1101,9 @@ function decisionViewHarness(transport) {
     fetchImpl: async (url, init) => ({ ok: true, status: 200, json: async () => transport(url, JSON.parse(init.body)) }),
   });
   const renderers = createTicketSectionRenderers({
-    config: FORMAL_CANARY_CONFIG, call: (name, body) => api.request(outerCommandUrl(FORMAL_CANARY_CONFIG, name), body),
+    config: FORMAL_CANARY_CONFIG, callHistory, call: (name, body) => api.request(outerCommandUrl(FORMAL_CANARY_CONFIG, name), body),
     requiresModelConsent: () => true, canSendText: entry => entry.allow_model_input === true,
-    isCurrentBoardView: () => state.current, getDraft: () => drafts,
+    isCurrentBoardView: () => state.current, getDraft: () => drafts, getSection: () => 'outer-history',
     actionStatus: parent => { const text = makeDomNode('p'); parent.append(text); return text; },
     writeButton: (label, id, handler) => { const btn = makeDomNode('button', id); btn.textContent = label; btn.onclick = handler; return btn; },
     askModelInputConsent: (_row, _why, _label, onConfirm) => { state.consent = onConfirm; },
@@ -1149,10 +1149,13 @@ test('原单决策板用标准 POST 处理两轮，在本人确认接收方后�
     assert.equal(state.writes.length, 1);
     assert.equal(state.writes[0][1], 'submit');
     assert.deepEqual(state.writes[0][2], { question_id: 'q-current', text: '<b>本机草稿</b>', allow_model_input: true });
+    state.current = false;
+    state.consent({ allow_model_input: true });
+    assert.equal(state.writes.length, 1);
   } finally { globalThis.document = previous; }
 });
 
-test('决策板丢弃离开原单后的回执，未授权或未锁票时隐藏生成入口', async () => {
+test('决策板丢弃离开原单后的回执，只在非盲评的授权澄清态显示', async () => {
   const previous = globalThis.document;
   globalThis.document = { createElement: tag => makeDomNode(tag) };
   try {
@@ -1165,10 +1168,91 @@ test('决策板丢弃离开原单后的回执，未授权或未锁票时隐藏�
     await pending;
     assert.equal(parent.querySelector('#goal-decision-board-recommended'), null);
     assert.equal(state.consent, null);
-    for (const restricted of [{ allow_model_input: false }, { blind_status: 'awaiting_ballot' }]) {
+    for (const restricted of [
+      { allow_model_input: false }, { needs_model_consent: true }, { status: 'AUTHORIZED' },
+      { question: { ...row.question, answer_status: 'ANSWERED' } },
+      { blind_status: 'awaiting_ballot' }, { blind_status: 'locked' },
+      { blind_history: [{ status: 'locked' }] },
+      { acceptance_contract: { criteria: [{ verifier_id: 'blind-projection' }] } },
+    ]) {
       const next = makeDomNode();
       renderers.clarificationForm({ ...row, ...restricted }, next);
       assert.equal(next.querySelector('#goal-generate-decision-board'), null);
+    }
+  } finally { globalThis.document = previous; }
+});
+
+test('原单进度和决定只在当前候选锁票后渲染技术回执', () => {
+  const previous = globalThis.document;
+  globalThis.document = { createElement: tag => makeDomNode(tag) };
+  try {
+    let historyReads = 0;
+    const { renderers } = decisionViewHarness(() => {}, () => ({ refresh: () => { historyReads += 1; } }));
+    const candidate = { assignment: 'fixture-current', artifact_sha256: 'a'.repeat(64), state: 'pending' };
+    const row = {
+      journey: { approve: true }, approval_terms: {},
+      ticket_team: true, allow_model_input: true,
+      execution: {
+        plan: {
+          execution_route: 'compare', route_reason: '合成路线原因',
+          steps: [{ title: '合成执行步骤', execution_route: 'compare' }],
+        },
+        team_activity: [{ role: 'lead', model: 'fixture-model', status: 'completed' }],
+        goal_execution: {
+          artifact_reviews: [candidate],
+          assignments: [{ id: 'fixture-assignment', run: 61 }],
+          decisions: [{ kind: 'run_bound', run: 61 }],
+        },
+      },
+    };
+    const reader = makeDomNode();
+    renderers.displayProgress(row, reader);
+    const box = reader.querySelectorAll('details').find(node => node.dataset.disclosure === 'tech-receipts');
+    assert.equal(box.open, false);
+    assert.match(box.collectText(), /Router 接单回执/);
+    assert.match(box.collectText(), /派工 fixture-assignment/);
+    assert.equal(reader.collectText().match(/比较双方案/g)?.length, 2);
+    const locked = { status: 'locked', current: true, candidate: candidate.assignment, artifact_sha256: candidate.artifact_sha256 };
+    const history = [{ experiment_id: 'fixture-history', candidate: candidate.assignment, status: 'locked' }];
+    const completed = { ...row.execution, status: 'completed', goal_delivery: candidate };
+    const noCandidate = { ...row.execution, goal_execution: { ...row.execution.goal_execution, artifact_reviews: [] } };
+    const cases = [
+      [{ blind_status: 'awaiting_ballot' }, false],
+      [{ blind_status: 'locked', blind_history: history }, false],
+      [{ blind_history: history }, false],
+      [{ blind_review: { ...locked, status: 'awaiting_ballot' } }, false],
+      [{ blind_review: { ...locked, current: false } }, false],
+      [{ blind_review: { ...locked, current: undefined } }, false],
+      [{ blind_review: { ...locked, candidate: 'fixture-earlier' } }, false],
+      [{ blind_review: { ...locked, artifact_sha256: 'b'.repeat(64) } }, false],
+      [{ blind_review: locked, execution: noCandidate }, false],
+      [{ blind_review: locked }, true],
+      [{ execution: completed, blind_history: history }, false],
+      [{ execution: completed, blind_history: history, blind_review: locked }, true],
+    ];
+    for (const [overlay, visible] of cases) {
+      const before = historyReads;
+      for (const render of [renderers.displayProgress, renderers.displayDecisions]) {
+        const view = makeDomNode();
+        render({ ...row, ...overlay }, view);
+        const text = view.collectText();
+        if (visible) assert.match(text, /fixture-model/);
+        else assert.doesNotMatch(text, /技术回执与派工凭据|角色、工具与派工记录|fixture-model|fixture-assignment|Run 61|比较双方案/);
+      }
+      assert.equal(historyReads - before, visible ? 1 : 0);
+    }
+    const requiredBlind = { acceptance_contract: { criteria: [{ required: true, verifier_id: 'blind-projection' }] } };
+    for (const [overlay, canChange] of [
+      [{ execution: noCandidate, ...requiredBlind }, false],
+      [{ ...requiredBlind, execution: { ...row.execution, goal_execution: {
+        ...row.execution.goal_execution, artifact_reviews: [{ ...candidate, state: 'returned' }],
+      } } }, false],
+      [{ blind_history: history }, true],
+      [{ ...requiredBlind, blind_review: locked }, true],
+    ]) {
+      const view = makeDomNode();
+      renderers.displayDecisions({ ...row, ...overlay }, view);
+      assert.equal(Boolean(view.querySelector('#goal-section-revisions')), canChange);
     }
   } finally { globalThis.document = previous; }
 });

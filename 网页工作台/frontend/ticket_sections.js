@@ -4,9 +4,9 @@ import { mountArtifactDiffViewer } from './artifact_diff.js';
 import {
   blindLocked,
   blindRequired,
-  canReadInnerRepairs,
+  canReadTechnicalReceipts,
   currentBlindStatus,
-  isProtectedBlindCandidate,
+  isBlindTicket,
   deliveriesOf,
   sameBlindCandidate,
 } from './blind_visibility.js';
@@ -205,7 +205,7 @@ export function createTicketSectionRenderers({
     const box = details('查看预算并决定', 'extend-budget', true);
     const usage = el('p', '当前授权 v' + row.mandate_revision + ' · ' + currentMinutes + ' 分钟 · ' + currentRoles + ' 个角色轮次');
     const elapsed = execution.elapsed_seconds;
-    const roleCount = execution.team_roles_used ?? (blindRequired(row) ? null : execution.team_activity?.length);
+    const roleCount = execution.team_roles_used ?? (canReadTechnicalReceipts(row) ? execution.team_activity?.length : null);
     box.append(usage);
     const used = [
       Number.isFinite(elapsed) ? '已用 ' + (elapsed / 60).toFixed(1) + ' 分钟' : '',
@@ -372,7 +372,8 @@ export function createTicketSectionRenderers({
         askModelInputConsent(row, '这条澄清答复会用于补齐原单条件。', '同意并提交', send);
       } else send();
     };
-    if (canSendText(row) && !isProtectedBlindCandidate(row, deliveriesOf(row).at(-1))) {
+    if (currentClarification(row) && canSendText(row) && row.allow_model_input === true &&
+        !row.needs_model_consent && !isBlindTicket(row)) {
       const boardHost = el('div', null, 'goal-decision-board-host');
       parent.append(boardHost);
       const key = JSON.stringify([row.id, row.revision, q.question_id]);
@@ -417,7 +418,11 @@ export function createTicketSectionRenderers({
             if (!current()) return;
             const text = state.answer;
             askModelInputConsent(row, '这份澄清答复将发送给本单的模型接收方。', '同意并提交',
-              consent => perform(row, 'submit', { text, question_id: q.question_id, ...consent }, feedback, '澄清回复已登记。', draft));
+              consent => {
+                if (current() && state.answer === text) {
+                  return perform(row, 'submit', { text, question_id: q.question_id, ...consent }, feedback, '澄清回复已登记。', draft);
+                }
+              });
           }, true));
         } else if (state.board) {
           mountDecisionBoard({
@@ -442,7 +447,7 @@ export function createTicketSectionRenderers({
           const launchCopy = el('div', null, 'goal-board-launch-copy');
           launchCopy.append(
             el('strong', '前置确认决策板'),
-            el('small', '本机自动查明授权背景与工作包依赖（DAG），每轮最多 4 题，核对接收方后提交。', 'goal-muted'),
+            el('small', '根据已授权的原话和验收条件在本机整理，每轮最多 4 题。发送前可核对接收方。', 'goal-muted'),
           );
           launchCard.append(
             launchCopy,
@@ -609,7 +614,7 @@ export function createTicketSectionRenderers({
   }
 
   function displayInnerRepairs(row, parent) {
-    if (!canReadInnerRepairs(row)) return;
+    if (!canReadTechnicalReceipts(row)) return;
     const execution = row.execution;
     const records = (execution?.goal_execution?.assignments || []).flatMap(assignment =>
       (assignment.inner_repairs || []).map((repair, index) => ({ assignment, repair, index }))).reverse();
@@ -648,7 +653,7 @@ export function createTicketSectionRenderers({
     parent.append(section);
   }
 
-  function displayLiveActivityBanner(row, parent) {
+  function displayLiveActivityBanner(row, parent, showTechnicalReceipts) {
     const live = row.live_activity || row.execution?.live_activity;
     if (!live || (!live.active && !live.latest_check)) return;
     const banner = el('section', null, 'goal-live-banner' + (live.active ? ' is-running' : ' is-idle'));
@@ -657,7 +662,7 @@ export function createTicketSectionRenderers({
     const dot = el('span', '', 'goal-live-dot');
     dot.setAttribute('aria-hidden', 'true');
     const phaseText = phases[live.phase] || (live.active ? '推进中' : '已暂停');
-    const roleText = live.blind_redacted
+    const roleText = live.blind_redacted || !showTechnicalReceipts
       ? '匿名团队角色'
       : [live.role_label, live.runtime === ANTIGRAVITY_RUNTIME ? agentLabel(live.runtime) : '', live.model]
           .filter(Boolean).join(' · ');
@@ -685,12 +690,12 @@ export function createTicketSectionRenderers({
     if (Number.isInteger(live.completed_roles) && Number.isInteger(live.total_role_limit)) {
       meta.append(el('span', `角色轮次 ${live.completed_roles}/${live.total_role_limit}`, 'goal-muted'));
     }
-    if (live.local_fast_repairs > 0) {
+    if (showTechnicalReceipts && live.local_fast_repairs > 0) {
       meta.append(el('span', `小错快修 ${live.local_fast_repairs} 次`, 'goal-chip'));
     }
     top.append(dot, titleEl, meta);
     banner.append(top);
-    if (live.latest_check?.label) {
+    if (showTechnicalReceipts && live.latest_check?.label) {
       const checkRow = el('p', '最近完成检查：' + live.latest_check.label, 'goal-live-check');
       banner.append(checkRow);
     }
@@ -704,14 +709,15 @@ export function createTicketSectionRenderers({
       return;
     }
     const execution = row.execution, flow = execution?.goal_execution || {};
+    const showTechnicalReceipts = canReadTechnicalReceipts(row);
     const steps = execution?.plan?.steps || [];
     const activeAssignment = flow.assignments?.findLast(item => item.step === execution?.step && item.state === 'dispatched');
     parent.append(el('h3', '执行进度'));
-    displayLiveActivityBanner(row, parent);
+    displayLiveActivityBanner(row, parent, showTechnicalReceipts);
     const routeLabels = { direct: '直接实施', compare: '比较双方案' };
     const route = routeLabels[execution?.plan?.execution_route];
-    if (route) copy(parent, '已定路线 · ' + route, execution.plan.route_reason);
-    if (row.ticket_team) {
+    if (route && showTechnicalReceipts) copy(parent, '已定路线 · ' + route, execution.plan.route_reason);
+    if (showTechnicalReceipts && row.ticket_team) {
       const names = { lead: '负责人', implementer: '执行者', advisor: '只读顾问', design_advisor: '只读顾问', reviewer: '独立验收者' };
       const used = [...new Set((execution?.team_activity || []).filter(entry => entry.status === 'completed' && names[entry.role] && entry.model)
         .map(entry => [names[entry.role], entry.runtime === ANTIGRAVITY_RUNTIME ? agentLabel(entry.runtime) : '',
@@ -736,15 +742,17 @@ export function createTicketSectionRenderers({
         }
         item.append(el('span', label, 'goal-chip'), el('strong', step.title || step.objective));
         const stepRoute = routeLabels[step.execution_route];
-        if (stepRoute) item.append(el('small', stepRoute, 'goal-muted'));
+        if (stepRoute && showTechnicalReceipts) item.append(el('small', stepRoute, 'goal-muted'));
         list.append(item);
       }
       parent.append(list);
     }
-    displayTeamHandoffs(row, parent);
-    displayInnerRepairs(row, parent);
+    if (showTechnicalReceipts) {
+      displayTeamHandoffs(row, parent);
+      displayInnerRepairs(row, parent);
+    }
     const assignments = flow.assignments || [];
-    if (row.ticket_team || assignments.length) {
+    if (showTechnicalReceipts && (row.ticket_team || assignments.length)) {
       const techBox = details('技术回执与派工凭据', 'tech-receipts', false, 'goal-secondary-box');
       if (row.ticket_team) {
         techBox.append(el('h4', 'Router 接单回执'));
@@ -765,7 +773,7 @@ export function createTicketSectionRenderers({
       }
       parent.append(techBox);
     }
-    if (execution?.error) copy(parent, '执行反馈', execution.error);
+    if (showTechnicalReceipts && execution?.error) copy(parent, '执行反馈', execution.error);
     if (!row.journey?.approve || !row.approval_terms) parent.append(scope(row));
   }
 
@@ -1048,7 +1056,7 @@ export function createTicketSectionRenderers({
       parent.append(el('p', row.continuation?.round > 1 ? '第 ' + row.continuation.round + ' 轮尚未交付。' : '尚无经过独立核验的交付文件。', 'goal-muted'));
       if (!preparing) machineChecks(parent, flow.validation?.checks, 'machine');
     }
-    if (!preparing) {
+    if (!preparing && canReadTechnicalReceipts(row)) {
       displayDevelopmentDelivery(parent, row.development_delivery, row);
       displayInnerRepairs(row, parent);
     }
@@ -1172,19 +1180,68 @@ export function createTicketSectionRenderers({
     parent.append(box);
   }
 
+  function displayTechnicalDecisions(row, parent) {
+    const execution = row.execution, decisions = execution?.goal_execution?.decisions || [];
+    if (supportsExperiments) displayBlindHistory(row, parent, { call, getFocused });
+    const diagnostics = details('角色、工具与派工记录', 'outer-history', getSection() === 'outer-history', 'goal-secondary-box');
+    diagnostics.id = 'goal-section-outer-history';
+    for (const item of execution?.team_activity || []) {
+      const roleLabel = { lead: '负责人', advisor: '只读顾问', design_advisor: '设计顾问', implementer: '执行者', reviewer: '独立复核者' }[item.role] || item.role;
+      const google = item.runtime === ANTIGRAVITY_RUNTIME;
+      const activity = details([roleLabel, google ? agentLabel(item.runtime) : '', item.model, effortLabels[item.effort] || item.effort].filter(Boolean).join(' · '),
+        'activity-' + (item.turn || item.assignment));
+      copy(activity, '回执', item.summary);
+      const tokenCount = item.usage?.total_tokens;
+      activity.append(el('p', Number.isSafeInteger(tokenCount) && tokenCount >= 0 ? '已上报 ' + tokenCount.toLocaleString('zh-CN') + ' tokens' : '用量未报告', 'goal-muted'));
+      copy(activity, '会话与轮次', [item.session, item.turn].filter(Boolean).join(' / '));
+      copy(activity, '派工', item.assignment);
+      if (google) {
+        textList(activity, '已提交给本轮的候选文本', item.tools?.flatMap(tool => (tool.candidate_reads || []).map(file => file.path)));
+        const verifications = (item.tools || []).filter(tool => tool.name === 'antigravity_sandbox_verify');
+        if (verifications.length) {
+          textList(activity, '沙箱受控自测回执', verifications.map(v =>
+            `${v.kind} · ${v.target} · ${v.status === 'completed' ? '通过' : '未通过'}（exit ${v.exit_code}, ${v.duration_ms ?? 0}ms）`));
+        }
+      } else textList(activity, '工具记录', item.tools);
+      diagnostics.append(activity);
+    }
+    parent.append(diagnostics);
+    if (callHistory) {
+      const placeholder = el('div');
+      diagnostics.append(placeholder);
+      let calls;
+      const load = () => {
+        if (!diagnostics.open || calls) return;
+        calls = callHistory(placeholder, call);
+        calls.refresh(row.id, () => placeholder.isConnected && getFocused() === row.id);
+      };
+      diagnostics.ontoggle = load;
+      load();
+    }
+    if (decisions.length) {
+      const ledger = details('程序已登记的决定', 'engine-decisions', false, 'goal-secondary-box');
+      textList(ledger, null, decisions);
+      diagnostics.append(ledger);
+    }
+  }
+
   function displayDecisions(row, parent) {
     const execution = row.execution, flow = execution?.goal_execution || {};
     const decisions = flow.decisions || [];
     const candidate = deliveriesOf(row).at(-1);
-    const protectedBallot = ['pending', 'cancelled'].includes(candidate?.state) && blindRequired(row, candidate) && !blindLocked(row, candidate);
+    const showTechnicalReceipts = canReadTechnicalReceipts(row);
+    const changesBlockedByBlindReview = blindRequired(row, candidate) && !blindLocked(row, candidate) &&
+      (execution?.status !== 'completed' || ['pending', 'cancelled'].includes(candidate?.state));
     parent.append(el('h3', '决定与记录'));
     displayRouterFeedback(row, parent);
     if (row.question?.answer && String(row.question.answer_status).toLowerCase() === 'answered') {
       copy(parent, '已记录的澄清', row.question.answer);
     }
-    const answers = execution?.preference_answers || decisions.filter(entry => entry.kind === 'preference_answered');
+    const answers = showTechnicalReceipts
+      ? execution?.preference_answers || decisions.filter(entry => entry.kind === 'preference_answered')
+      : [];
     const question = flow.pending_preference;
-    const answered = !protectedBallot && question?.answer && Array.isArray(question.options) && question.options.length;
+    const answered = showTechnicalReceipts && question?.answer && Array.isArray(question.options) && question.options.length;
     const isQuestion = record => answered && ((question.id && record.question === question.id) ||
       (question.answer.event && (record.answer || record).event === question.answer.event));
     if (answered) {
@@ -1229,48 +1286,8 @@ export function createTicketSectionRenderers({
     }
     if (!history.querySelector('p')) history.append(el('p', '尚无执行记录。', 'goal-muted'));
     parent.append(history);
-    if (protectedBallot || !canReadInnerRepairs(row)) return;
-    if (supportsExperiments) displayBlindHistory(row, parent, { call, getFocused });
-    const diagnostics = details('角色、工具与派工记录', 'outer-history', getSection() === 'outer-history', 'goal-secondary-box');
-    diagnostics.id = 'goal-section-outer-history';
-    for (const item of execution?.team_activity || []) {
-      const roleLabel = { lead: '负责人', advisor: '只读顾问', design_advisor: '设计顾问', implementer: '执行者', reviewer: '独立复核者' }[item.role] || item.role;
-      const google = item.runtime === ANTIGRAVITY_RUNTIME;
-      const activity = details([roleLabel, google ? agentLabel(item.runtime) : '', item.model, effortLabels[item.effort] || item.effort].filter(Boolean).join(' · '),
-        'activity-' + (item.turn || item.assignment));
-      copy(activity, '回执', item.summary);
-      const tokenCount = item.usage?.total_tokens;
-      activity.append(el('p', Number.isSafeInteger(tokenCount) && tokenCount >= 0 ? '已上报 ' + tokenCount.toLocaleString('zh-CN') + ' tokens' : '用量未报告', 'goal-muted'));
-      copy(activity, '会话与轮次', [item.session, item.turn].filter(Boolean).join(' / '));
-      copy(activity, '派工', item.assignment);
-      if (google) {
-        textList(activity, '已提交给本轮的候选文本', item.tools?.flatMap(tool => (tool.candidate_reads || []).map(file => file.path)));
-        const verifications = (item.tools || []).filter(tool => tool.name === 'antigravity_sandbox_verify');
-        if (verifications.length) {
-          textList(activity, '沙箱受控自测回执', verifications.map(v =>
-            `${v.kind} · ${v.target} · ${v.status === 'completed' ? '通过' : '未通过'}（exit ${v.exit_code}, ${v.duration_ms ?? 0}ms）`));
-        }
-      } else textList(activity, '工具记录', item.tools);
-      diagnostics.append(activity);
-    }
-    parent.append(diagnostics);
-    if (callHistory && canReadInnerRepairs(row)) {
-      const placeholder = el('div');
-      diagnostics.append(placeholder);
-      let calls;
-      const load = () => {
-        if (!diagnostics.open || calls) return;
-        calls = callHistory(placeholder, call);
-        calls.refresh(row.id, () => placeholder.isConnected && getFocused() === row.id);
-      };
-      diagnostics.ontoggle = load;
-      load();
-    }
-    if (decisions.length) {
-      const ledger = details('程序已登记的决定', 'engine-decisions', false, 'goal-secondary-box');
-      textList(ledger, null, decisions);
-      diagnostics.append(ledger);
-    }
+    if (showTechnicalReceipts) displayTechnicalDecisions(row, parent);
+    if (changesBlockedByBlindReview) return;
     if (!canSendText(row) || canContinue(row) || row.journey?.modify === false || ['PAUSED', 'STOPPED'].includes(row.status) || row.journey?.artifact_review || preferenceOf(row) || currentClarification(row)) return;
     const update = details(row.ticket_team ? '变更目标或验收要求' : '补充或修改要求', 'revisions', getSection() === 'revisions');
     update.id = 'goal-section-revisions';
