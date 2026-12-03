@@ -438,8 +438,18 @@ export function createTicketSectionRenderers({
             }),
           });
         } else {
-          boardHost.append(writeButton(state.round === 1 ? '在本机整理澄清选项' : '继续整理第二轮选项',
-            'goal-generate-decision-board', generate));
+          const launchCard = el('div', null, 'goal-board-launch-card');
+          const launchCopy = el('div', null, 'goal-board-launch-copy');
+          launchCopy.append(
+            el('strong', '前置确认决策板'),
+            el('small', '本机自动查明授权背景与工作包依赖（DAG），每轮最多 4 题，核对接收方后提交。', 'goal-muted'),
+          );
+          launchCard.append(
+            launchCopy,
+            writeButton(state.round === 1 ? '在本机整理澄清选项' : '继续整理第二轮选项',
+              'goal-generate-decision-board', generate, true),
+          );
+          boardHost.append(launchCard);
         }
         if (state.board || state.answer || state.round === 2) {
           boardHost.append(button('重新整理', () => {
@@ -732,26 +742,28 @@ export function createTicketSectionRenderers({
       parent.append(list);
     }
     displayTeamHandoffs(row, parent);
-    if (row.ticket_team) {
-      const box = details('Router 回执', 'router-dispatch', false, 'goal-secondary-box');
-      box.append(el('p', 'Router 已接单，本单有独立团队。'));
-      const receipts = (flow.decisions || []).filter(item => ['run_bound', 'delivered'].includes(item.kind));
-      for (const receipt of [...receipts].reverse()) {
-        const label = receipt.kind === 'delivered' ? '本单已验收并登记交付' : '中台已接单 · Run ' + receipt.run;
-        box.append(el('p', [time(receipt.at), label].filter(Boolean).join(' · ')));
-      }
-      parent.append(box);
-    }
     displayInnerRepairs(row, parent);
     const assignments = flow.assignments || [];
-    if (assignments.length) {
-      const box = details('派工与执行凭据', 'dispatches', false, 'goal-secondary-box');
-      textList(box, null, assignments.map(a => [
-        phases[a.phase] || a.phase, assignmentStates[a.state] || a.state,
-        a.run == null ? '' : 'Run ' + a.run, a.receipt_source === 'recovery' ? '已核对封存回执并恢复' : '',
-        '派工 ' + a.id,
-      ].filter(Boolean).join(' · ')));
-      parent.append(box);
+    if (row.ticket_team || assignments.length) {
+      const techBox = details('技术回执与派工凭据', 'tech-receipts', false, 'goal-secondary-box');
+      if (row.ticket_team) {
+        techBox.append(el('h4', 'Router 接单回执'));
+        techBox.append(el('p', 'Router 已接单，本单有独立团队。'));
+        const receipts = (flow.decisions || []).filter(item => ['run_bound', 'delivered'].includes(item.kind));
+        for (const receipt of [...receipts].reverse()) {
+          const label = receipt.kind === 'delivered' ? '本单已验收并登记交付' : '中台已接单 · Run ' + receipt.run;
+          techBox.append(el('p', [time(receipt.at), label].filter(Boolean).join(' · ')));
+        }
+      }
+      if (assignments.length) {
+        techBox.append(el('h4', '派工与执行凭据'));
+        textList(techBox, null, assignments.map(a => [
+          phases[a.phase] || a.phase, assignmentStates[a.state] || a.state,
+          a.run == null ? '' : 'Run ' + a.run, a.receipt_source === 'recovery' ? '已核对封存回执并恢复' : '',
+          '派工 ' + a.id,
+        ].filter(Boolean).join(' · ')));
+      }
+      parent.append(techBox);
     }
     if (execution?.error) copy(parent, '执行反馈', execution.error);
     if (!row.journey?.approve || !row.approval_terms) parent.append(scope(row));

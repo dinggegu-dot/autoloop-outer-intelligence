@@ -91,7 +91,10 @@ function makeDomNode(tag = 'div', id = '', cls = '') {
       const match = n => {
         if (!n || typeof n !== 'object' || !n.tagName) return false;
         if (sel.startsWith('#')) return n.id === sel.slice(1);
-        if (sel.startsWith('.')) return n.classList?._s?.has(sel.slice(1));
+        if (sel.startsWith('.')) {
+          const name = sel.slice(1);
+          return n.classList?._s?.has(name) || String(n.className || '').split(/\s+/).includes(name);
+        }
         if (sel === '[role=status]') return n.attributes?.get('role') === 'status';
         if (sel === '[data-desk-list]') return 'deskList' in (n.dataset || {});
         if (sel === '[data-home-key]') return 'homeKey' in (n.dataset || {});
@@ -572,11 +575,17 @@ test('home_queue.js 延迟加载 callHistory 失败重试、搜索清空、导�
   assert.deepEqual(ordinaryHomeList([task, { ...task, id: 'wb-delivered', status: 'completed', cards: [] }], rows).map(r => r.id), ['wb-delivered']);
 });
 
-test('formal_dom.js 幂等挂载全部正式工作台壳体 DOM 节点', () => {
+test('formal_dom.js 幂等挂载全部正式工作台壳体 DOM 节点并收敛历史导航', () => {
   const byId = new Map();
   const root = makeDomNode('body');
   const reg = el => { if (el.id) byId.set(el.id, el); return el; };
+  const nav = makeDomNode('nav');
   const navTasks = makeDomNode('button', '', 'nav-item'); navTasks.dataset.view = 'tasks';
+  const navAgents = makeDomNode('button', '', 'nav-item'); navAgents.dataset.view = 'agents';
+  const navApprovals = makeDomNode('button', '', 'nav-item'); navApprovals.dataset.view = 'approvals';
+  const navActivity = makeDomNode('button', '', 'nav-item'); navActivity.dataset.view = 'activity';
+  const navOverview = makeDomNode('button', '', 'nav-item'); navOverview.dataset.view = 'overview';
+  nav.append(navTasks, navAgents, navApprovals, navActivity, navOverview);
   const subtitle = reg(makeDomNode('p', 'page-subtitle'));
   const liveTasks = reg(makeDomNode('div', 'live-tasks'));
   const histApproval = reg(makeDomNode('details', 'historical-approval-panel'));
@@ -586,7 +595,7 @@ test('formal_dom.js 幂等挂载全部正式工作台壳体 DOM 节点', () => {
   const goalCheck = reg(makeDomNode('input', 'outer-goal-team'));
   const formStatus = reg(makeDomNode('p', 'task-form-status'));
   form.append(createOpts, goalCheck, formStatus);
-  root.append(navTasks, subtitle, liveTasks, histApproval, liveAgents, form);
+  root.append(nav, subtitle, liveTasks, histApproval, liveAgents, form);
 
   const doc = {
     createElement: tag => makeDomNode(tag),
@@ -594,6 +603,10 @@ test('formal_dom.js 幂等挂载全部正式工作台壳体 DOM 节点', () => {
     getElementById: id => root.querySelector('#' + id),
     querySelector: sel => {
       if (sel === '.nav-item[data-view="tasks"]') return navTasks;
+      if (sel === '.nav-item[data-view="agents"]') return navAgents;
+      if (sel === '.nav-item[data-view="approvals"]') return navApprovals;
+      if (sel === '.nav-item[data-view="activity"]') return navActivity;
+      if (sel === '.nav-item[data-view="overview"]') return navOverview;
       return root.querySelector(sel);
     },
   };
@@ -601,9 +614,10 @@ test('formal_dom.js 幂等挂载全部正式工作台壳体 DOM 节点', () => {
   mountFormalShellDom(doc); // 幂等重复调用不重复插入
 
   for (const id of [
-    'nav-team-ledger', 'desk-summary-strip', 'formal-goal-stage', 'formal-home-decisions',
+    'nav-team-ledger', 'nav-legacy-archive', 'desk-summary-strip', 'formal-goal-stage', 'formal-home-decisions',
     'desk-order-switch', 'desk-home-search', 'formal-goal-home', 'formal-goal-approvals',
-    'formal-default-team', 'formal-default-team-anchor', 'formal-team-stats-anchor',
+    'formal-default-team', 'formal-team-stats-anchor', 'formal-team-config-details',
+    'formal-default-team-summary', 'formal-default-team-anchor',
     'outer-template-bar', 'outer-local-refs-anchor', 'outer-team-summary-bar',
     'outer-team-fallback-box', 'outer-team-use-system-default', 'outer-team-retry-sync',
     'outer-team-options', 'outer-team-profile-anchor', 'outer-team-settings',
@@ -611,6 +625,17 @@ test('formal_dom.js 幂等挂载全部正式工作台壳体 DOM 节点', () => {
   ]) {
     assert.ok(doc.getElementById(id), 'missing mounted node #' + id);
   }
+  // 历史三项入口收进可折叠的「历史归档」，主导航不再散落旧页
+  const archive = doc.getElementById('nav-legacy-archive');
+  assert.ok(archive.children.some(child => child.children?.includes(navApprovals)));
+  assert.ok(archive.children.some(child => child.children?.includes(navActivity)));
+  assert.ok(archive.children.some(child => child.children?.includes(navOverview)));
+  assert.equal(form.dataset.devFixtures, 'off');
+  // 多 Agent 中枢中，四核与统计锚点排在可折叠的默认分工配置之前
+  const hubPanel = doc.getElementById('formal-default-team');
+  const statsIdx = hubPanel.children.findIndex(n => n.id === 'formal-team-stats-anchor');
+  const cfgIdx = hubPanel.children.findIndex(n => n.id === 'formal-team-config-details');
+  assert.ok(statsIdx >= 0 && cfgIdx > statsIdx);
 });
 
 test('sse_client.js 支持 SSE 实时快照推送、工单切换与耗时格式化', () => {
@@ -1006,5 +1031,45 @@ test('小队状态把 CLI 文件探测与可在线运行分开', async () => {
     assert.match(container.collectText(), /已找到 Google Antigravity CLI/);
     assert.match(container.collectText(), /账号和出站隔离待验证/);
     assert.doesNotMatch(container.collectText(), /适配器可用|已就绪/);
+  } finally { globalThis.document = previous; }
+});
+
+test('Agent 中枢置顶直接展开四核状态与旁路管家建议，并排在统计看板之前', async () => {
+  const previous = globalThis.document;
+  globalThis.document = { createElement: tag => makeDomNode(tag) };
+  try {
+    const container = makeDomNode();
+    const config = {
+      agyStatusEndpoint: '/api/outer/agy-status',
+      stewardInsightsEndpoint: '/api/outer/steward-insights',
+    };
+    const panel = mountTeamStatsPanel({
+      container,
+      config,
+      request: async path => {
+        if (path === config.agyStatusEndpoint) {
+          return {
+            agy_cli_detected: false,
+            sdk_installed: false,
+            agents: [
+              { name: '自治评估与拆包 Agent', execution_mode: 'single_shot_preflight', summary: '压缩确认问题与规划工作包。' },
+              { name: '独占域执行 Agent', execution_mode: 'horizontal_parallel', summary: '并行推进独立写域工作包。' },
+            ],
+          };
+        }
+        if (path === config.stewardInsightsEndpoint) {
+          return { insights: [{ title: '建议切换默认组合', rationale: '近 30 天一次通过率更高。' }] };
+        }
+        return { window_days: 30, summary: { total_tickets: 2, completed_tickets: 2, first_pass_tickets: 2, first_pass_rate: 1 } };
+      },
+    });
+    await panel.load();
+    const root = container.querySelector('#goal-team-stats-panel');
+    assert.equal(root.children[0].id, 'goal-agy-hub-panel');
+    assert.ok(root.querySelector('.goal-agy-hub'));
+    assert.equal(root.querySelectorAll('.goal-agy-card').length, 2);
+    assert.match(root.collectText(), /前置单发/);
+    assert.match(root.collectText(), /横向并行/);
+    assert.match(root.collectText(), /建议切换默认组合/);
   } finally { globalThis.document = previous; }
 });

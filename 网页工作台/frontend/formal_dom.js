@@ -19,25 +19,69 @@ function make(doc, tag, attrs = {}, children = []) {
 }
 
 export function mountFormalShellDom(doc = document) {
-  // 1) 侧边栏「团队工单簿」入口
+  // 1) 侧边栏「全部工单」入口、精简主导航（工作台 / 全部工单 / Agent 中枢 / 知识库）与「历史归档」收纳
   const navTasks = doc.querySelector('.nav-item[data-view="tasks"]');
   if (navTasks && !doc.getElementById('nav-team-ledger')) {
     const ledgerBtn = make(doc, 'button', {
       className: 'nav-item',
       id: 'nav-team-ledger',
       'data-team-ledger': '',
-      'aria-label': '团队工单簿',
-      title: '团队工单簿',
+      'aria-label': '全部工单',
+      title: '全部工单',
       hidden: true,
     }, [
       make(doc, 'span', { className: 'nav-icon', text: '☰' }),
       ' ',
-      make(doc, 'span', { className: 'nav-ledger-full', text: '团队工单簿' }),
-      make(doc, 'span', { className: 'nav-ledger-compact', text: '工单簿' }),
+      make(doc, 'span', { className: 'nav-ledger-full', text: '全部工单' }),
+      make(doc, 'span', { className: 'nav-ledger-compact', text: '工单' }),
       ' ',
       make(doc, 'span', { className: 'nav-count', id: 'nav-team-count', hidden: true, text: '—' }),
     ]);
     navTasks.after(ledgerBtn);
+  }
+  const navAgents = doc.querySelector('.nav-item[data-view="agents"]');
+  if (navAgents && !navAgents.querySelector('.nav-agents-full')) {
+    navAgents.setAttribute('aria-label', 'Agent 中枢');
+    const icon = navAgents.querySelector('.nav-icon');
+    navAgents.replaceChildren(
+      icon || make(doc, 'span', { className: 'nav-icon', text: '♟' }),
+      ' ',
+      make(doc, 'span', { className: 'nav-agents-full', text: 'Agent 中枢' }),
+      make(doc, 'span', { className: 'nav-agents-compact', text: '中枢' }),
+    );
+  }
+  const navApprovals = doc.querySelector('.nav-item[data-view="approvals"]');
+  if (navApprovals && !navApprovals.querySelector('.nav-approvals-full')) {
+    navApprovals.setAttribute('aria-label', '普通工单审批');
+    const icon = navApprovals.querySelector('.nav-icon');
+    const badge = navApprovals.querySelector('#nav-attention');
+    navApprovals.replaceChildren(
+      icon || make(doc, 'span', { className: 'nav-icon', text: '?' }),
+      ' ',
+      make(doc, 'span', { className: 'nav-approvals-full', text: '普通工单审批' }),
+      make(doc, 'span', { className: 'nav-approvals-compact', text: '旧审批' }),
+      ' ',
+      badge || make(doc, 'span', { className: 'nav-count red', id: 'nav-attention', text: '—' }),
+    );
+  }
+  const navActivity = doc.querySelector('.nav-item[data-view="activity"]');
+  const navOverview = doc.querySelector('.nav-item[data-view="overview"]');
+  const legacyNavItems = [navApprovals, navActivity, navOverview].filter(Boolean);
+  const navContainer = navTasks?.parentNode || legacyNavItems[0]?.parentNode;
+  if (navContainer && legacyNavItems.length && !doc.getElementById('nav-legacy-archive')) {
+    const archiveList = make(doc, 'div', { className: 'nav-archive-list' });
+    const archiveBox = make(doc, 'details', {
+      id: 'nav-legacy-archive',
+      className: 'nav-archive',
+    }, [
+      make(doc, 'summary', { className: 'nav-archive-summary', text: '历史归档' }),
+      archiveList,
+    ]);
+    for (const item of legacyNavItems) {
+      item.remove?.();
+      archiveList.append(item);
+    }
+    navContainer.append(archiveBox);
   }
 
   // 2) 首页顶部紧凑摘要条
@@ -102,8 +146,8 @@ export function mountFormalShellDom(doc = document) {
       hidden: true,
     }, [
       make(doc, 'div', { className: 'desk-switch-pills' }, [
-        make(doc, 'button', { type: 'button', 'data-desk-list': 'team', 'aria-pressed': 'true', 'aria-controls': 'formal-goal-home', text: '团队工单' }),
-        make(doc, 'button', { type: 'button', 'data-desk-list': 'ordinary', 'aria-pressed': 'false', 'aria-controls': 'live-tasks', text: '普通工单' }),
+        make(doc, 'button', { type: 'button', 'data-desk-list': 'team', 'aria-pressed': 'true', 'aria-controls': 'formal-goal-home', text: '多 Agent 工单' }),
+        make(doc, 'button', { type: 'button', 'data-desk-list': 'ordinary', 'aria-pressed': 'false', 'aria-controls': 'live-tasks', text: '历史普通单' }),
       ]),
       make(doc, 'input', {
         type: 'search',
@@ -112,8 +156,8 @@ export function mountFormalShellDom(doc = document) {
         placeholder: '筛选标题或工单号…',
         'aria-label': '筛选工单标题或工单号',
       }),
-      make(doc, 'a', { href: '/workbench', id: 'desk-open-ledger' }, [
-        '完整工单簿 ',
+      make(doc, 'a', { href: '/workbench', id: 'desk-open-ledger', className: 'desk-ledger-link' }, [
+        '全部工单 ',
         make(doc, 'span', { 'aria-hidden': 'true', text: '›' }),
       ]),
     ]);
@@ -156,24 +200,10 @@ export function mountFormalShellDom(doc = document) {
   if (gameOpen?.parentElement && gameOpen.parentElement.firstChild?.nodeType === 3) {
     gameOpen.parentElement.firstChild.textContent = '普通工单审批 ';
   }
-  const navApprovals = doc.querySelector('.nav-item[data-view="approvals"]');
-  if (navApprovals && !navApprovals.querySelector('.nav-approvals-full')) {
-    navApprovals.setAttribute('aria-label', '普通工单审批');
-    const icon = navApprovals.querySelector('.nav-icon');
-    const badge = navApprovals.querySelector('#nav-attention');
-    navApprovals.replaceChildren(
-      icon || make(doc, 'span', { className: 'nav-icon', text: '?' }),
-      ' ',
-      make(doc, 'span', { className: 'nav-approvals-full', text: '普通工单审批' }),
-      make(doc, 'span', { className: 'nav-approvals-compact', text: '工单审批' }),
-      ' ',
-      badge || make(doc, 'span', { className: 'nav-count red', id: 'nav-attention', text: '—' }),
-    );
-  }
   const notifBtn = doc.querySelector('.notification-button[data-view="approvals"]');
   if (notifBtn) notifBtn.setAttribute('aria-label', '查看普通工单审批');
 
-  // 5) Agent 小队服务端同步默认配置面板
+  // 5) 多 Agent 运行中枢（四核状态与管家建议置顶 -> 近 30 天效果复盘 -> 可折叠默认分工与模型配置）
   const liveAgents = doc.getElementById('live-agents');
   if (liveAgents && !doc.getElementById('formal-default-team')) {
     const defaultPanel = make(doc, 'section', {
@@ -181,13 +211,28 @@ export function mountFormalShellDom(doc = document) {
       id: 'formal-default-team',
       hidden: true,
     }, [
-      make(doc, 'h2', { text: '团队工单默认配置' }),
+      make(doc, 'h2', { text: '多 Agent 运行中枢' }),
       make(doc, 'p', {
         className: 'view-intro',
-        text: '为每个角色选择默认 Agent、模型和推理强度。保存后会同步到本机工作台，新建团队工单与跨浏览器访问都会自动沿用。',
+        text: '聚焦四核 SuperAgent 状态、旁路管家建议与近 30 天执行复盘；默认角色与模型配置收拢在下方按需调整。',
       }),
-      make(doc, 'span', { id: 'formal-default-team-anchor', hidden: true }),
       make(doc, 'div', { id: 'formal-team-stats-anchor' }),
+      make(doc, 'details', {
+        id: 'formal-team-config-details',
+        className: 'agent-hub-config',
+      }, [
+        make(doc, 'summary', { className: 'agent-hub-config-summary' }, [
+          make(doc, 'strong', { text: '默认分工与模型配置' }),
+          make(doc, 'span', {
+            id: 'formal-default-team-summary',
+            className: 'agent-hub-config-meta',
+            text: '点击展开调整各角色默认 Agent、模型与推理强度（保存后跨浏览器同步）',
+          }),
+        ]),
+        make(doc, 'div', { className: 'agent-hub-config-body' }, [
+          make(doc, 'span', { id: 'formal-default-team-anchor', hidden: true }),
+        ]),
+      ]),
     ]);
     liveAgents.before(defaultPanel);
   }
@@ -200,11 +245,15 @@ export function mountFormalShellDom(doc = document) {
   const chatDay = doc.querySelector('#mobile-dialog .chat-day');
   if (chatDay) chatDay.textContent = '飞书跨端接续 · 卡片示意图';
 
-  // 7) 新建工单弹窗增强（摘要条、回退框、团队审稿选项、发送许可、状态与放弃按钮）
+  // 7) 新建工单弹窗增强（默认隐去开发试单夹具、摘要条、回退框、团队审稿选项、发送许可、状态与放弃按钮）
   const form = doc.getElementById('draft-form');
   if (form) {
+    const search = typeof location !== 'undefined' && typeof location.search === 'string' ? location.search : '';
+    const params = new URLSearchParams(search);
+    const devFixtures = params.get('dev') === '1' || params.get('canary_fixtures') === '1';
+    if (form.dataset) form.dataset.devFixtures = devFixtures ? 'on' : 'off';
     const dialogDesc = doc.querySelector('#task-dialog .dialog-description');
-    if (dialogDesc) dialogDesc.textContent = '只要写下想得到的结果。需要取舍时，团队会带着方案回来。';
+    if (dialogDesc) dialogDesc.textContent = '只要写下想得到的结果。需要取舍时，多 Agent 团队会带着方案与决策板回来。';
     const goalInput = doc.getElementById('task-goal');
     if (goalInput) goalInput.placeholder = '例如，帮我做一份适合第一次来访的旅行计划。';
 

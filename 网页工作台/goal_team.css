@@ -1010,12 +1010,95 @@ body:has(.goal-formal) > .mast nav a[href="/workbench"] { background: #edf3f8; }
   font-size: .8rem;
 }
 
-/* Agent 小队近 30 天本机效果复盘统计看板 */
+/* 多 Agent 运行中枢（四核状态 + 旁路管家建议 + 近 30 天复盘统计看板） */
 .goal-team-stats {
-  margin-top: 20px;
-  padding-top: 16px;
+  margin-top: 12px;
+  display: grid;
+  gap: 18px;
+}
+.goal-stats-block {
+  padding-top: 14px;
   border-top: 1px solid var(--team-line, #dbe5ec);
 }
+.goal-agy-hub {
+  padding: 16px 18px;
+  border: 1px solid #d0e0ea;
+  border-radius: 14px;
+  background: linear-gradient(125deg, #f6fbfd 0%, #ffffff 58%, #fffaf2 100%);
+  display: grid;
+  gap: 14px;
+}
+.goal-agy-head h3 { margin: 0 0 4px; font-size: 1.02rem; color: #16303d; }
+.goal-agy-head p { margin: 0; font-size: .84rem; }
+.goal-agy-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+@media (min-width: 680px) {
+  .goal-agy-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.goal-agy-card {
+  padding: 11px 13px;
+  border: 1px solid #dce7ef;
+  border-radius: 10px;
+  background: #ffffff;
+  display: grid;
+  gap: 6px;
+  align-content: start;
+}
+.goal-agy-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.goal-agy-card-head strong { font-size: .88rem; color: #18323f; }
+.goal-agy-mode {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 99px;
+  background: #eaf3f8;
+  color: #21516e;
+  font-size: .72rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.goal-agy-card p { margin: 0; font-size: .8rem; line-height: 1.48; }
+.goal-steward-callout {
+  padding: 11px 14px;
+  border: 1px solid #e3ebf0;
+  border-radius: 10px;
+  background: #fafcfd;
+}
+.goal-steward-callout.has-insights {
+  border-color: #e6cfa8;
+  border-inline-start: 3px solid #cf8a2e;
+  background: #fffaf0;
+}
+.goal-steward-callout h4 { margin: 0 0 6px; font-size: .88rem; color: #6c4610; }
+.goal-steward-callout ul { margin: 0; padding-left: 18px; display: grid; gap: 5px; font-size: .84rem; color: #2b3f4c; }
+.goal-steward-callout p { margin: 0; font-size: .82rem; }
+.goal-board-launch-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  margin-block: 8px 14px;
+  padding: 12px 15px;
+  border: 1px solid #c6dbe7;
+  border-inline-start: 3px solid #2b6f97;
+  border-radius: 11px;
+  background: linear-gradient(120deg, #f5fafd 0%, #ffffff 100%);
+}
+.goal-board-launch-copy { display: grid; gap: 3px; min-width: 0; flex: 1 1 220px; }
+.goal-board-launch-copy strong { font-size: .92rem; color: #16303d; }
+.goal-board-launch-copy small { font-size: .8rem; line-height: 1.45; }
 .goal-team-stats-head {
   display: flex;
   flex-wrap: wrap;
@@ -1025,6 +1108,32 @@ body:has(.goal-formal) > .mast nav a[href="/workbench"] { background: #edf3f8; }
   margin-bottom: 10px;
 }
 .goal-team-stats-head h3 { margin: 0 0 4px; font-size: 1rem; }
+.goal-team-stats-head .goal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.goal-team-stats-head .goal-actions button {
+  padding: 5px 11px;
+  border: 1px solid #d4e0e8;
+  border-radius: 9px;
+  background: #ffffff;
+  color: #425b6b;
+  font-size: .8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.goal-team-stats-head .goal-actions button:hover {
+  background: #f1f6fa;
+  border-color: #b7cad6;
+}
+.goal-team-stats-head .goal-actions button[aria-pressed="true"] {
+  background: #e9f3fa;
+  border-color: #84b3cf;
+  color: #154059;
+  font-weight: 700;
+}
 .goal-stats-kpis {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));

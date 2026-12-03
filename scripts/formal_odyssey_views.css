@@ -189,35 +189,69 @@
   margin: 0;
 }
 .sidebar .nav-approvals-compact,
+.sidebar .nav-agents-compact,
 .sidebar .nav-ledger-compact { display:none; }
+.sidebar .nav-archive {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid #e7edf1;
+}
+.sidebar .nav-archive-summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  color: #7c8c99;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 8px;
+}
+.sidebar .nav-archive-summary::-webkit-details-marker { display: none; }
+.sidebar .nav-archive-summary::after { content: "▸"; font-size: 11px; opacity: .75; }
+.sidebar .nav-archive[open] > .nav-archive-summary::after { content: "▾"; }
+.sidebar .nav-archive-summary:hover { background: #f2f6f9; color: #4c6270; }
+.sidebar .nav-archive-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+}
+.sidebar .nav-archive-list .nav-item {
+  font-size: 12.5px;
+  color: #6b7d8a;
+  padding: 7px 10px;
+  white-space: nowrap;
+}
 @media (min-width:601px) {
   .sidebar nav { display:flex; flex-direction:column; gap:2px; }
   .sidebar .nav-item[data-view="tasks"] { order:1; }
   .sidebar #nav-team-ledger { order:2; }
   .sidebar .nav-item[data-view="agents"] { order:3; }
-  .sidebar .nav-item[data-view="approvals"] { order:4; }
-  .sidebar .nav-item[data-view="library"] { order:5; margin-top:16px; position:relative; color:#7c8c99; }
+  .sidebar .nav-item[data-view="library"] { order:4; margin-top:12px; position:relative; color:#5a707e; }
   .sidebar .nav-item[data-view="library"]::before {
-    content:""; position:absolute; left:10px; right:10px; top:-9px; height:1px; background:#e7edf1; pointer-events:none;
+    content:""; position:absolute; left:10px; right:10px; top:-7px; height:1px; background:#e7edf1; pointer-events:none;
   }
-  .sidebar .nav-item[data-view="activity"] { order:6; color:#7c8c99; }
-  .sidebar .nav-item[data-view="overview"] { order:7; color:#7c8c99; }
+  .sidebar #nav-legacy-archive { order:5; }
   .sidebar .nav-item[data-view="overview"] kbd { opacity:.7; }
   body:has(#formal-home-decisions) .sidebar :is(.sidebar-caption, .project-link, .side-divider) { display:none; }
+  body:has(#formal-home-decisions:not([hidden])) .notification-button[data-view="approvals"] { display:none; }
 }
 @media (max-width:600px) {
   .sidebar .nav-approvals-full,
+  .sidebar .nav-agents-full,
   .sidebar .nav-ledger-full { display:none; }
   .sidebar .nav-approvals-compact,
+  .sidebar .nav-agents-compact,
   .sidebar .nav-ledger-compact { display:block; }
   .sidebar .nav-item[data-view="tasks"] { order:1; }
   .sidebar #nav-team-ledger { order:2; }
   .sidebar .nav-item[data-view="agents"] { order:3; }
-  .sidebar .nav-item[data-view="approvals"] { order:4; }
-  .sidebar .nav-item[data-view="library"] { order:5; }
-  .sidebar .nav-item[data-view="overview"],
-  .sidebar .nav-item[data-view="activity"] { display:none; }
+  .sidebar .nav-item[data-view="library"] { order:4; }
+  .sidebar #nav-legacy-archive { display:none; }
   .sidebar .nav-item { font-size:10px; padding:6px 4px; }
+  body:has(#formal-home-decisions:not([hidden])) .notification-button[data-view="approvals"] { display:none; }
 }
 
 /* 次级页面把空间留给审批、角色和记录；新建入口始终可用。 */
@@ -234,14 +268,37 @@
 
 
 /* 标题和说明沿同一内侧边缘排列，避开卡片圆角。 */
-#formal-default-team { --team-header-inset: clamp(16px, 2vw, 24px); }
+#formal-default-team { --team-header-inset: clamp(16px, 2vw, 24px); padding-bottom: 18px; }
 #formal-default-team > :is(h2, .view-intro) { margin-inline: var(--team-header-inset); }
 #formal-default-team > h2 { margin-block: var(--team-header-inset) 6px; line-height: 1.35; }
-
+#formal-default-team > #formal-team-stats-anchor { margin-inline: var(--team-header-inset); }
+#formal-default-team .agent-hub-config {
+  margin: 18px var(--team-header-inset) 0;
+  border: 1px solid #dbe5ec;
+  border-radius: 12px;
+  background: #fafcfd;
+}
+#formal-default-team .agent-hub-config-summary {
+  cursor: pointer;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 12px 16px;
+  color: #16303d;
+}
+#formal-default-team .agent-hub-config-summary strong { font-size: .95rem; }
+#formal-default-team .agent-hub-config-meta { font-size: .8rem; color: #546d7d; }
+#formal-default-team .agent-hub-config-body {
+  padding: 4px 16px 16px;
+  border-top: 1px solid #e6eef3;
+}
 #formal-default-team .team-profile-options {
-  margin-inline: var(--team-header-inset);
+  margin-inline: 0;
 }
 #view-agents #live-agents[hidden],
+#view-agents:has(#formal-default-team:not([hidden])) > .legacy-panel,
 .workspace:has(#view-agents:not([hidden])) .page-heading #page-subtitle {
   display: none;
 }

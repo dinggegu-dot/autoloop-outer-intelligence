@@ -185,6 +185,14 @@ export function mountFormalIntake({
     };
     teamSummaryTitle.textContent = '由工单团队处理 · ' + info.label;
     teamSummaryDetail.textContent = modeText + ' · ' + info.detail;
+    const hubSummary = node('#formal-default-team-summary');
+    const hubConfig = node('#formal-team-config-details');
+    if (hubSummary) {
+      hubSummary.textContent = `当前默认：${info.label} · 点击展开调整各角色模型与推理强度`;
+    }
+    if (hubConfig && (sync.state === 'error' || defaultTeamControl?.isDirty?.())) {
+      hubConfig.open = true;
+    }
   }
 
   function syncConsentRecipient() {

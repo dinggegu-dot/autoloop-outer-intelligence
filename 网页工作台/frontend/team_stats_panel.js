@@ -1,6 +1,13 @@
-// 「Agent 小队」近 30 天本机表现复盘统计面板：一次通过率、平均耗时、返修次数、Token 用量与小错快修统计。
+// 「多 Agent 运行中枢」：置顶展示 AGY SuperAgent 四核编排状态与旁路管家建议，下方展示近 7/30/90 天小队复盘统计看板。
 
 import { button, details, el } from './dom_helpers.js';
+
+const MODE_LABELS = {
+  single_shot_preflight: '前置单发',
+  horizontal_parallel: '横向并行',
+  shadow_concurrent: '影子并跑',
+  async_background: '旁路异步',
+};
 
 function pct(rate) {
   if (typeof rate !== 'number' || Number.isNaN(rate)) return '—';
@@ -35,6 +42,10 @@ export function mountTeamStatsPanel({
   const section = el('section', null, 'goal-team-stats');
   section.id = 'goal-team-stats-panel';
 
+  const agyHost = el('div', null, 'goal-steward-panel');
+  agyHost.id = 'goal-agy-hub-panel';
+
+  const statsBlock = el('div', null, 'goal-stats-block');
   const header = el('div', null, 'goal-team-stats-head');
   const titleBox = el('div');
   titleBox.append(
@@ -55,9 +66,9 @@ export function mountTeamStatsPanel({
   statusEl.setAttribute('role', 'status');
   const kpiGrid = el('div', null, 'goal-stats-kpis');
   const tableHost = el('div', null, 'goal-stats-tables');
-  const agyHost = el('div', null, 'goal-steward-panel');
 
-  section.append(header, statusEl, kpiGrid, tableHost, agyHost);
+  statsBlock.append(header, statusEl, kpiGrid, tableHost);
+  section.append(agyHost, statsBlock);
   container.replaceChildren(section);
 
   function syncButtons() {
@@ -144,31 +155,51 @@ export function mountTeamStatsPanel({
   function renderAgyAndSteward(agy, steward) {
     agyHost.replaceChildren();
     if (!agy && !steward) return;
-    const card = details('AGY SuperAgent 四核编排状态与旁路管家建议', 'agy-steward-card');
+    const card = el('section', null, 'goal-agy-hub');
+    card.setAttribute('aria-label', 'AGY SuperAgent 四核编排状态与旁路管家建议');
+    const head = el('div', null, 'goal-agy-head');
+    head.append(el('h3', 'AGY SuperAgent 四核编排状态与旁路管家建议'));
     if (agy) {
       const badge = agy.agy_cli_detected === true
         ? '已找到 Google Antigravity CLI。账号和出站隔离待验证，工作台在本机整理决策板。'
         : (agy.sdk_installed
           ? `本机已安装 AGY SDK ${agy.sdk_version || ''}。当前工作台在本机整理决策板。`
           : '当前工作台使用本机决策板，Antigravity CLI 与 AGY SDK 适配器可在独立环境验证。');
-      card.append(el('p', badge, 'goal-muted'));
-      if (Array.isArray(agy.agents) && agy.agents.length) {
-        const list = el('ul');
-        for (const agent of agy.agents) {
-          list.append(el('li', `${agent.name}（${agent.execution_mode}）：${agent.summary}`));
-        }
-        card.append(list);
-      }
+      head.append(el('p', badge, 'goal-muted'));
     }
+    card.append(head);
+
+    if (Array.isArray(agy?.agents) && agy.agents.length) {
+      const grid = el('div', null, 'goal-agy-grid');
+      for (const agent of agy.agents) {
+        const item = el('article', null, 'goal-agy-card');
+        const modeText = MODE_LABELS[agent.execution_mode] || agent.execution_mode;
+        const top = el('div', null, 'goal-agy-card-head');
+        top.append(
+          el('strong', agent.name),
+          el('span', modeText, 'goal-agy-mode'),
+        );
+        item.append(top, el('p', agent.summary, 'goal-muted'));
+        grid.append(item);
+      }
+      card.append(grid);
+    }
+
     const insights = Array.isArray(steward?.insights) ? steward.insights : [];
+    const stewardBox = el('div', null, 'goal-steward-callout' + (insights.length ? ' has-insights' : ''));
     if (insights.length) {
-      card.append(el('h4', `旁路管家提炼的 ${insights.length} 条优化建议`));
+      stewardBox.append(el('h4', `旁路管家提炼的 ${insights.length} 条优化建议`));
       const ul = el('ul');
       for (const item of insights) {
-        ul.append(el('li', `${item.title} — ${item.rationale}`));
+        const li = el('li');
+        li.append(el('strong', item.title), el('span', ` — ${item.rationale}`));
+        ul.append(li);
       }
-      card.append(ul);
+      stewardBox.append(ul);
+    } else if (steward) {
+      stewardBox.append(el('p', '旁路管家已连接本机复盘账本，积累更多退回批注或模型组合对照后会自动生成优化建议。', 'goal-muted'));
     }
+    if (stewardBox.children.length) card.append(stewardBox);
     agyHost.append(card);
   }
 
