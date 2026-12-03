@@ -1180,7 +1180,10 @@ test('小队统计采用当前时间窗，迟到查询不会改写当前结果',
     const calls = new Map();
     const container = makeDomNode();
     mountTeamStatsPanel({ container, config: {}, request: path => new Promise(resolve => calls.set(path, resolve)) });
-    container.querySelectorAll('button').find(btn => btn.dataset.days === '7').onclick();
+    const periods = container.querySelectorAll('button').filter(btn => btn.dataset.days);
+    assert.deepEqual(periods.map(btn => btn.attributes.get('aria-pressed')), ['false', 'true', 'false']);
+    periods[0].onclick();
+    assert.deepEqual(periods.map(btn => btn.attributes.get('aria-pressed')), ['true', 'false', 'false']);
     calls.get('/api/outer/team-stats?days=7')({ window_days: 7 });
     await new Promise(resolve => setTimeout(resolve, 0));
     calls.get('/api/outer/team-stats?days=30')({ window_days: 30 });
@@ -1203,6 +1206,7 @@ test('小队状态把 CLI 文件探测与可在线运行分开', async () => {
     await panel.load();
     assert.match(container.collectText(), /已找到 Google Antigravity CLI/);
     assert.match(container.collectText(), /账号和出站隔离待验证/);
+    assert.match(container.collectText(), /离线锁定/);
     assert.doesNotMatch(container.collectText(), /适配器可用|已就绪/);
   } finally { globalThis.document = previous; }
 });
@@ -1227,6 +1231,8 @@ test('Agent 中枢置顶直接展开四核状态与旁路管家建议，并排�
             agents: [
               { name: '自治评估与拆包 Agent', execution_mode: 'single_shot_preflight', summary: '压缩确认问题与规划工作包。' },
               { name: '独占域执行 Agent', execution_mode: 'horizontal_parallel', summary: '并行推进独立写域工作包。' },
+              { name: '影子核验 Agent', execution_mode: 'shadow_concurrent', summary: '同步对照执行证据。' },
+              { name: '记忆与证据 Agent', execution_mode: 'async_background', summary: '<em>保留工作记录</em>' },
             ],
           };
         }
@@ -1240,9 +1246,107 @@ test('Agent 中枢置顶直接展开四核状态与旁路管家建议，并排�
     const root = container.querySelector('#goal-team-stats-panel');
     assert.equal(root.children[0].id, 'goal-agy-hub-panel');
     assert.ok(root.querySelector('.goal-agy-hub'));
-    assert.equal(root.querySelectorAll('.goal-agy-card').length, 2);
+    assert.equal(root.querySelectorAll('.goal-agy-card').length, 4);
+    assert.equal(root.querySelector('em'), null);
+    assert.ok(root.collectText().includes('<em>保留工作记录</em>'));
     assert.match(root.collectText(), /前置单发/);
     assert.match(root.collectText(), /横向并行/);
     assert.match(root.collectText(), /建议切换默认组合/);
+  } finally { globalThis.document = previous; }
+});
+
+test('统计切换失败时清除旧周期，四核状态和旁路管家继续可读', async () => {
+  const previous = globalThis.document;
+  globalThis.document = { createElement: tag => makeDomNode(tag) };
+  try {
+    const container = makeDomNode();
+    const paths = [];
+    const config = { agyStatusEndpoint: '/agy-status', stewardInsightsEndpoint: '/steward-insights' };
+    const panel = mountTeamStatsPanel({
+      container,
+      config,
+      request: async path => {
+        paths.push(path);
+        if (path === config.agyStatusEndpoint) return { agy_cli_detected: true };
+        if (path === config.stewardInsightsEndpoint) return { insights: [{ title: '整理合成工单', rationale: '便于复盘' }] };
+        if (path.endsWith('days=30')) return { window_days: 30, summary: { total_tickets: 2, completed_tickets: 2 } };
+        throw new Error('synthetic stats failure');
+      },
+    });
+    await panel.load();
+    assert.equal(container.querySelectorAll('.goal-stats-kpi').length, 4);
+    const requestCount = paths.length;
+    await container.querySelectorAll('button').find(btn => btn.dataset.days === '90').onclick();
+    assert.deepEqual(paths.slice(requestCount), ['/api/outer/team-stats?days=90']);
+    assert.equal(container.querySelectorAll('.goal-stats-kpi').length, 0);
+    assert.match(container.querySelector('[role=status]').textContent, /暂时无法读取近 90 天/);
+
+    await panel.load();
+    assert.match(container.collectText(), /离线锁定/);
+    assert.match(container.collectText(), /整理合成工单/);
+  } finally { globalThis.document = previous; }
+});
+
+test('四核和旁路管家各自显示加载结果，刷新时取消旧请求', async () => {
+  const previous = globalThis.document;
+  globalThis.document = { createElement: tag => makeDomNode(tag) };
+  try {
+    const container = makeDomNode();
+    const reads = new Map();
+    const request = (path, _body, { signal }) => new Promise((resolve, reject) =>
+      reads.set(path, { resolve, reject, signal }));
+    const panel = mountTeamStatsPanel({
+      container, request,
+      config: { agyStatusEndpoint: '/agy-status', stewardInsightsEndpoint: '/steward-insights' },
+    });
+    const staleSteward = reads.get('/steward-insights');
+    reads.get('/agy-status').resolve({ agy_cli_detected: true });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(container.collectText(), /离线锁定/);
+    assert.match(container.collectText(), /正在读取旁路管家建议/);
+
+    const refreshed = panel.load();
+    assert.equal(staleSteward.signal.aborted, true);
+    assert.doesNotMatch(container.collectText(), /离线锁定/);
+    assert.match(container.collectText(), /正在读取四核编排状态/);
+    reads.get('/steward-insights').resolve({ insights: [{ title: '刚返回的建议', rationale: '本次刷新' }] });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(container.collectText(), /刚返回的建议/);
+    assert.match(container.collectText(), /正在读取四核编排状态/);
+    staleSteward.resolve({ insights: [{ title: '上一轮的旧建议', rationale: '已过时' }] });
+    reads.get('/agy-status').reject(new Error('synthetic endpoint failure'));
+    reads.get('/api/outer/team-stats?days=30').resolve({ window_days: 30 });
+    await refreshed;
+    assert.match(container.collectText(), /暂时无法读取四核编排状态/);
+    assert.match(container.collectText(), /刚返回的建议/);
+    assert.doesNotMatch(container.collectText(), /上一轮的旧建议/);
+  } finally { globalThis.document = previous; }
+});
+
+test('统计请求超时会取消读取并恢复刷新入口', async context => {
+  const previous = globalThis.document;
+  globalThis.document = { createElement: tag => makeDomNode(tag) };
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const container = makeDomNode();
+    const signals = [];
+    mountTeamStatsPanel({
+      container,
+      request: (_path, _body, { signal }) => {
+        signals.push(signal);
+        return new Promise(() => {});
+      },
+    });
+    const refresh = container.querySelectorAll('button').find(btn => btn.textContent === '刷新统计');
+    assert.equal(refresh.disabled, true);
+    context.mock.timers.tick(15000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(signals[0].aborted, true);
+    assert.equal(refresh.disabled, false);
+    assert.match(container.querySelector('[role=status]').textContent, /请刷新重试/);
+    const retry = refresh.onclick();
+    assert.equal(signals.length, 2);
+    context.mock.timers.tick(15000);
+    await retry;
   } finally { globalThis.document = previous; }
 });
