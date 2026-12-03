@@ -286,6 +286,44 @@ test('team_defaults.js 单调版本守卫、延迟保存/409 冲突保护与旧�
   assert.equal(sync.editorVersion, 0);
 });
 
+test('team_defaults.js 保存收到 409 后保留草稿，确认前不发请求', async () => {
+  const draft = { lead: { runtime: 'codex-app-server', model: 'gpt-6.2-astra', effort: '' } };
+  const latest = { lead: { runtime: 'codex-app-server', model: 'gpt-6.2-sol', effort: 'high' } };
+  const requests = [];
+  let confirmed = false;
+  const sync = createTeamDefaultsSync({
+    config: FORMAL_CANARY_CONFIG,
+    storage: null,
+    confirmFn: () => confirmed,
+    getDefaultTeamControl: () => ({ isDirty: () => true }),
+    request: async (_, body) => {
+      requests.push(body);
+      if (body.expected_version === 2) {
+        throw Object.assign(Error('版本冲突'), {
+          status: 409,
+          payload: { conflict: true, saved_defaults: latest, saved_defaults_version: 3 },
+        });
+      }
+      assert.equal(body.expected_version, 3);
+      return { saved_defaults: body.team_roles, saved_defaults_version: 4 };
+    },
+  });
+  sync.adoptServerDefaults({ saved_defaults: null, saved_defaults_configured: true, saved_defaults_version: 2 }, 'defaultTeam');
+
+  await assert.rejects(() => sync.saveDefaults(draft), /您的未保存修改已保留/);
+  assert.equal(sync.editorVersion, 2);
+  assert.equal(sync.savedVersion, 3);
+  assert.deepEqual(sync.savedRoles, latest);
+  await assert.rejects(() => sync.saveDefaults(draft), /已取消覆盖/);
+  assert.equal(requests.length, 1);
+
+  confirmed = true;
+  assert.equal((await sync.saveDefaults(draft)).synced, true);
+  assert.deepEqual(requests.map(({ team_roles, expected_version }) => [team_roles, expected_version]), [[draft, 2], [draft, 3]]);
+  assert.equal(sync.editorVersion, 4);
+  assert.equal(sync.pendingConflictVersion, null);
+});
+
 test('degraded_view.js 按显式配置渲染正式/独立降级视图，严格保护盲评锁票前隐私与自动交付去重', async () => {
   const prevDoc = globalThis.document;
   const prevLoc = globalThis.location;
@@ -417,6 +455,8 @@ test('formal_intake.js 支持目录失败显式系统默认回退、冻结重试
   const accIn = reg(makeDomNode('textarea', 'task-acceptance')); accIn.value = '';
   form.elements = { name: nameIn, goal: goalIn, acceptance: accIn };
 
+  const hubConfig = reg(makeDomNode('details', 'formal-team-config-details'));
+  const hubSummary = reg(makeDomNode('span', 'formal-default-team-summary'));
   const teamSummaryBar = reg(makeDomNode('div', 'outer-team-summary-bar')); teamSummaryBar.hidden = true;
   const teamSummaryTitle = reg(makeDomNode('strong', 'outer-team-summary-title'));
   const teamSummaryDetail = reg(makeDomNode('small', 'outer-team-summary-detail'));
@@ -460,6 +500,17 @@ test('formal_intake.js 支持目录失败显式系统默认回退、冻结重试
       config: FORMAL_CANARY_CONFIG,
       storage,
     });
+
+    assert.equal(hubConfig.open, false);
+    assert.match(hubSummary.textContent, /当前默认：已自定义小队/);
+
+    // 中枢配置读取故障独立于当前新单处理模式和摘要。
+    teamMode.checked = false;
+    intake.sync.state = 'error';
+    intake.syncTeamMode();
+    assert.equal(hubConfig.open, true);
+    assert.match(hubSummary.textContent, /暂未读取本机配置/);
+    teamMode.checked = true;
 
     let syncResult = false;
     intake.sync.state = 'error';
@@ -525,6 +576,109 @@ test('formal_intake.js 支持目录失败显式系统默认回退、冻结重试
   }
 });
 
+test('formal_intake.js 中枢在配置加载失败后保留统计，可就地重读目录与脏草稿', async () => {
+  const previous = {
+    document: globalThis.document, location: globalThis.location,
+    Option: globalThis.Option, MutationObserver: globalThis.MutationObserver,
+  };
+  const root = makeDomNode('body');
+  const form = makeDomNode('form', 'draft-form');
+  const dialog = makeDomNode('dialog', 'task-dialog');
+  dialog.append(form);
+  form.append(makeDomNode('span', 'outer-team-profile-anchor'), makeDomNode('input', 'outer-goal-team'));
+  const panel = makeDomNode('section', 'formal-default-team'); panel.hidden = true;
+  const liveAgents = makeDomNode('div', 'live-agents');
+  const stats = makeDomNode('div', 'formal-team-stats-anchor');
+  const details = makeDomNode('details', 'formal-team-config-details');
+  const retry = makeDomNode('button', 'formal-team-config-retry');
+  details.append(makeDomNode('span', 'formal-default-team-summary'), retry, makeDomNode('span', 'formal-default-team-anchor'));
+  panel.append(stats, details);
+  root.append(dialog, panel, liveAgents);
+  globalThis.document = {
+    querySelector: sel => root.querySelector(sel),
+    createElement(tag) {
+      const node = makeDomNode(tag);
+      if (tag === 'select') Object.defineProperty(node, 'options', { get: () => node.children });
+      return node;
+    },
+  };
+  globalThis.location = { origin: 'http://synthetic.invalid' };
+  globalThis.Option = class { constructor(label, value) { this.textContent = label; this.value = value; } };
+  let dialogChanged;
+  globalThis.MutationObserver = class {
+    constructor(callback) { dialogChanged = callback; }
+    observe() {}
+  };
+  const attempts = [];
+  let directoryGets = 0;
+  let directoryUnavailable = true;
+  try {
+    mountFormalIntake({
+      form,
+      config: FORMAL_CANARY_CONFIG,
+      storage: null,
+      importModule: async url => {
+        attempts.push(url);
+        if (attempts.length === 1) throw Error('合成模块读取失败');
+        return import('./frontend/team_defaults.js');
+      },
+      canaryRequest: async path => {
+        if (!path.endsWith('/team-options')) return { window_days: 30, summary: { total_tickets: 1, completed_tickets: 1 } };
+        directoryGets += 1;
+        if (directoryUnavailable) throw Error('合成目录读取失败');
+        return {
+          roles: { lead: '负责人' },
+          defaults: { runtime: 'codex-app-server', roles: { lead: 'sol' } },
+          efforts: {},
+          agents: { 'codex-app-server': { label: 'Codex', roles: ['lead'], models: { sol: 'Sol', astra: 'Astra' }, efforts: [] } },
+          saved_defaults_configured: true, saved_defaults_version: 2,
+        };
+      },
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(panel.hidden, false);
+    assert.equal(liveAgents.hidden, true);
+    assert.ok(stats.querySelector('.goal-stats-kpi'));
+    assert.equal(details.open, true);
+    assert.equal(retry.hidden, false);
+    assert.equal(attempts.length, 1);
+
+    await retry.dispatch('click');
+    assert.equal(new URL(attempts[1]).searchParams.get('retry'), '1');
+    assert.equal(directoryGets, 1);
+    assert.equal(retry.hidden, false);
+    assert.match(details.collectText(), /暂时无法读取小队选项/);
+
+    directoryUnavailable = false;
+    await retry.dispatch('click');
+    assert.equal(directoryGets, 2);
+    assert.equal(retry.hidden, true);
+    const editor = details.querySelector('.team-profile-options');
+    assert.equal(editor.tagName, 'SECTION');
+    const model = editor.querySelectorAll('select')[1];
+    details.open = false;
+    model.value = 'astra';
+    await model.dispatch('input');
+    assert.equal(details.open, true);
+    assert.match(details.collectText(), /有未保存修改/);
+
+    directoryUnavailable = true;
+    dialog.open = true;
+    dialogChanged();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(directoryGets, 3);
+    assert.equal(retry.hidden, false);
+    directoryUnavailable = false;
+    await retry.dispatch('click');
+    assert.equal(directoryGets, 4);
+    assert.equal(retry.hidden, true);
+    assert.equal(editor.querySelectorAll('select')[1].value, 'astra');
+    assert.equal(details.open, true);
+  } finally {
+    Object.assign(globalThis, previous);
+  }
+});
+
 test('home_queue.js 延迟加载 callHistory 失败重试、搜索清空、导航取消与模块重试恢复', async () => {
   // 1) createLazyCallHistory 首载失败后点重试恢复
   const prevDoc = globalThis.document;
@@ -575,7 +729,7 @@ test('home_queue.js 延迟加载 callHistory 失败重试、搜索清空、导�
   assert.deepEqual(ordinaryHomeList([task, { ...task, id: 'wb-delivered', status: 'completed', cards: [] }], rows).map(r => r.id), ['wb-delivered']);
 });
 
-test('formal_dom.js 幂等挂载全部正式工作台壳体 DOM 节点并收敛历史导航', () => {
+test('formal_dom.js 幂等挂载全部正式工作台壳体 DOM 节点并收敛历史导航', async () => {
   const byId = new Map();
   const root = makeDomNode('body');
   const reg = el => { if (el.id) byId.set(el.id, el); return el; };
@@ -585,6 +739,10 @@ test('formal_dom.js 幂等挂载全部正式工作台壳体 DOM 节点并收敛�
   const navApprovals = makeDomNode('button', '', 'nav-item'); navApprovals.dataset.view = 'approvals';
   const navActivity = makeDomNode('button', '', 'nav-item'); navActivity.dataset.view = 'activity';
   const navOverview = makeDomNode('button', '', 'nav-item'); navOverview.dataset.view = 'overview';
+  const activation = [];
+  for (const button of [navApprovals, navActivity, navOverview]) {
+    button.addEventListener('click', () => activation.push(button.dataset.view));
+  }
   nav.append(navTasks, navAgents, navApprovals, navActivity, navOverview);
   const subtitle = reg(makeDomNode('p', 'page-subtitle'));
   const liveTasks = reg(makeDomNode('div', 'live-tasks'));
@@ -598,6 +756,7 @@ test('formal_dom.js 幂等挂载全部正式工作台壳体 DOM 节点并收敛�
   root.append(nav, subtitle, liveTasks, histApproval, liveAgents, form);
 
   const doc = {
+    defaultView: { location: { search: '' } },
     createElement: tag => makeDomNode(tag),
     createTextNode: text => ({ textContent: text }),
     getElementById: id => root.querySelector('#' + id),
@@ -617,7 +776,7 @@ test('formal_dom.js 幂等挂载全部正式工作台壳体 DOM 节点并收敛�
     'nav-team-ledger', 'nav-legacy-archive', 'desk-summary-strip', 'formal-goal-stage', 'formal-home-decisions',
     'desk-order-switch', 'desk-home-search', 'formal-goal-home', 'formal-goal-approvals',
     'formal-default-team', 'formal-team-stats-anchor', 'formal-team-config-details',
-    'formal-default-team-summary', 'formal-default-team-anchor',
+    'formal-default-team-summary', 'formal-default-team-anchor', 'formal-team-config-retry',
     'outer-template-bar', 'outer-local-refs-anchor', 'outer-team-summary-bar',
     'outer-team-fallback-box', 'outer-team-use-system-default', 'outer-team-retry-sync',
     'outer-team-options', 'outer-team-profile-anchor', 'outer-team-settings',
@@ -631,6 +790,20 @@ test('formal_dom.js 幂等挂载全部正式工作台壳体 DOM 节点并收敛�
   assert.ok(archive.children.some(child => child.children?.includes(navActivity)));
   assert.ok(archive.children.some(child => child.children?.includes(navOverview)));
   assert.equal(form.dataset.devFixtures, 'off');
+  for (const button of [navApprovals, navActivity, navOverview]) await button.dispatch('click');
+  assert.deepEqual(activation, ['approvals', 'activity', 'overview']);
+
+  for (const [search, expected] of [
+    ['?dev=1', 'on'],
+    ['?canary_fixtures=1', 'on'],
+    ['?dev=0&canary_fixtures=0', 'off'],
+  ]) {
+    doc.defaultView.location.search = search;
+    mountFormalShellDom(doc);
+    assert.equal(form.dataset.devFixtures, expected, search);
+  }
+  assert.equal(nav.children.filter(el => el.id === archive.id).length, 1);
+  assert.equal(archive.open, false);
   // 多 Agent 中枢中，四核与统计锚点排在可折叠的默认分工配置之前
   const hubPanel = doc.getElementById('formal-default-team');
   const statsIdx = hubPanel.children.findIndex(n => n.id === 'formal-team-stats-anchor');

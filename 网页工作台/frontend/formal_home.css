@@ -25,7 +25,7 @@
 #formal-goal-home .goal-flight .goal-count { background:var(--goal-run);color:var(--goal-run-ink); }
 #formal-goal-home .goal-card h4 { display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden; }
 #draft-form [hidden], #outer-intake-status:empty, #task-form-status:empty,
-#draft-form[data-dev-fixtures="off"] #outer-sample-orders,
+#draft-form:not([data-dev-fixtures="on"]) #outer-sample-orders,
 #draft-form:not(:has(.create-options[open])) #outer-sample-orders { display:none !important; }
 #view-tasks[data-desk-list="team"] > .legacy-panel { display:none; }
 @media (min-width:601px) {

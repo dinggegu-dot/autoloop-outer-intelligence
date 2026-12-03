@@ -230,6 +230,13 @@ export function mountFormalShellDom(doc = document) {
           }),
         ]),
         make(doc, 'div', { className: 'agent-hub-config-body' }, [
+          make(doc, 'button', {
+            id: 'formal-team-config-retry',
+            type: 'button',
+            className: 'secondary-button',
+            text: '重新读取配置',
+            hidden: true,
+          }),
           make(doc, 'span', { id: 'formal-default-team-anchor', hidden: true }),
         ]),
       ]),
@@ -248,8 +255,7 @@ export function mountFormalShellDom(doc = document) {
   // 7) 新建工单弹窗增强（默认隐去开发试单夹具、摘要条、回退框、团队审稿选项、发送许可、状态与放弃按钮）
   const form = doc.getElementById('draft-form');
   if (form) {
-    const search = typeof location !== 'undefined' && typeof location.search === 'string' ? location.search : '';
-    const params = new URLSearchParams(search);
+    const params = new URLSearchParams(doc.defaultView?.location.search);
     const devFixtures = params.get('dev') === '1' || params.get('canary_fixtures') === '1';
     if (form.dataset) form.dataset.devFixtures = devFixtures ? 'on' : 'off';
     const dialogDesc = doc.querySelector('#task-dialog .dialog-description');

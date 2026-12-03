@@ -78,9 +78,15 @@ export function summarizeTeamChoices(choices, catalogue = null) {
   };
 }
 
-export function mountTeamProfileControl(anchor, loadOptions, { initial = null, onSave = null, onLoaded = null } = {}) {
-  const panel = el('details', null, 'team-profile-options');
-  const summary = el('summary');
+export function mountTeamProfileControl(anchor, loadOptions, {
+  initial = null,
+  onSave = null,
+  onLoaded = null,
+  onEditStateChange = null,
+  embedded = false,
+} = {}) {
+  const panel = el(embedded ? 'section' : 'details', null, 'team-profile-options');
+  const summary = embedded ? el('div', null, 'team-profile-heading') : el('summary');
   const summaryTitle = el('span', null, 'team-profile-title');
   const summaryBadge = el('span', null, 'team-profile-badge');
   summary.append(summaryTitle, summaryBadge);
@@ -114,6 +120,7 @@ export function mountTeamProfileControl(anchor, loadOptions, { initial = null, o
     }
     return Object.keys(result).length ? result : null;
   };
+  const isDirty = () => Boolean(userEdited || saving || (onSave && localUnsynced));
   const invalid = () => unresolved.size || [...fields.values()].some(field => !field.model.value);
   const refresh = () => {
     const selection = choices();
@@ -142,6 +149,7 @@ export function mountTeamProfileControl(anchor, loadOptions, { initial = null, o
     }
     save.disabled = Boolean(invalid() || saving);
     reset.disabled = Boolean(saving);
+    onEditStateChange?.(isDirty());
   };
   const labelSelect = (label, select) => {
     const control = el('label');
@@ -241,7 +249,7 @@ export function mountTeamProfileControl(anchor, loadOptions, { initial = null, o
   const load = async ({ force = false } = {}) => {
     if (fields.size) return loadedOptions;
     if (loadPromise) return loadPromise;
-    if (!force && !panel.open) return loadedOptions;
+    if (!force && !embedded && !panel.open) return loadedOptions;
     loadState = 'loading';
     refresh();
     status.textContent = '正在读取小队选项…';
@@ -268,7 +276,7 @@ export function mountTeamProfileControl(anchor, loadOptions, { initial = null, o
         rows.replaceChildren();
         fields.clear();
         refresh();
-        status.textContent = '暂时无法读取小队选项。重新展开可重试。';
+        status.textContent = embedded ? '暂时无法读取小队选项。' : '暂时无法读取小队选项。重新展开可重试。';
         return null;
       } finally {
         loadPromise = null;
@@ -367,12 +375,13 @@ export function mountTeamProfileControl(anchor, loadOptions, { initial = null, o
       userEdited = edited;
       apply(selection);
     },
-    isDirty: () => Boolean(userEdited || saving || (onSave && localUnsynced)),
+    isDirty,
     load,
     reload,
     options: () => loadedOptions,
     show(enabled) {
       panel.hidden = !enabled;
+      if (embedded) return;
       if (!enabled) panel.open = false;
       else if (onSave) { panel.open = true; load(); }
     },
