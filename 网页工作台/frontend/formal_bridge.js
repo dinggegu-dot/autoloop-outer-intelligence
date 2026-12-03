@@ -19,7 +19,7 @@ export function mountFormalWorkbench(host, config = ENTRY_CONFIG) {
     setCsrf: host.setCsrf,
     renewSession: host.renewSession,
   });
-  const canaryRequest = (path, body) => api.request(path, body);
+  const canaryRequest = api.request;
 
   let intake = null;
   const homeQueue = mountFormalGoalQueue(

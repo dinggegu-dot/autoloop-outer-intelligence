@@ -46,6 +46,9 @@ export function mountFormalIntake({
   const teamFallbackBox = node('#outer-team-fallback-box');
   const useSystemDefaultInput = node('#outer-team-use-system-default');
   const retrySyncBtn = node('#outer-team-retry-sync');
+  const hubSummary = node('#formal-default-team-summary');
+  const hubConfig = node('#formal-team-config-details');
+  const hubRetry = node('#formal-team-config-retry');
 
   let teamProfile = null;
   let defaultTeamControl = null;
@@ -78,8 +81,8 @@ export function mountFormalIntake({
       if (wasFallback && teamConsent) teamConsent.checked = false;
     },
     onStateChange: () => {
-      syncConsentRecipient();
-      syncTeamSummary();
+      if (teamConsent) syncConsentRecipient();
+      else syncTeamSummary();
     },
     initialState: node('#outer-team-profile-anchor') ? 'loading' : 'ready',
   });
@@ -133,7 +136,22 @@ export function mountFormalIntake({
     if (currentTeamDraft() !== pendingTeamDraft) clearPendingSubmit(false);
   };
 
+  function syncHubConfig(dirty = Boolean(defaultTeamControl?.isDirty())) {
+    if (!hubConfig) return;
+    const failed = sync.state === 'error';
+    if (failed || dirty) hubConfig.open = true;
+    if (hubRetry) hubRetry.hidden = !failed;
+    if (!hubSummary) return;
+    const label = summarizeTeamFn?.(sync.savedRoles, sync.catalogue).label
+      || (sync.savedRoles ? '已自定义小队' : '系统默认小队');
+    hubSummary.textContent = failed ? '暂未读取本机配置'
+      : dirty ? '有未保存修改'
+      : sync.state === 'loading' ? '正在读取本机配置…'
+      : `当前默认：${label}`;
+  }
+
   function syncTeamSummary() {
+    syncHubConfig();
     if (!teamSummaryBar || !teamMode) return;
     teamSummaryBar.hidden = false;
     const enabled = Boolean(teamMode.checked);
@@ -307,6 +325,12 @@ export function mountFormalIntake({
   });
 
   if (node('#outer-team-profile-anchor')) {
+    const defaultPanel = node('#formal-default-team');
+    const liveAgents = node('#live-agents');
+    if (defaultPanel) {
+      defaultPanel.hidden = false;
+      if (liveAgents) liveAgents.hidden = true;
+    }
     let teamModule = null, teamModuleInFlight = null, teamModuleAttempt = 0;
     const loadTeamModule = () => {
       if (teamModule) return Promise.resolve(teamModule);
@@ -327,6 +351,8 @@ export function mountFormalIntake({
         const defaultTeam = mountTeamProfileControl(node('#formal-default-team-anchor'), () => sync.loadOptions(), {
           initial: sync.savedRoles,
           onLoaded: options => sync.adoptServerDefaults(options, 'defaultTeam'),
+          onEditStateChange: syncHubConfig,
+          embedded: true,
           async onSave(choices) {
             const result = await sync.saveDefaults(choices);
             if (!pendingTeamSubmit && result.synced) setRequestId(null);
@@ -335,29 +361,10 @@ export function mountFormalIntake({
         });
         defaultTeamControl = defaultTeam;
         defaultTeam.show(true);
-        const defaultPanel = node('#formal-default-team');
-        const liveAgents = node('#live-agents');
-        if (defaultPanel) defaultPanel.hidden = false;
-        if (liveAgents) liveAgents.hidden = true;
-        const intro = node('#formal-default-team .view-intro');
-        if (intro && intro.dataset.defaultText) intro.textContent = intro.dataset.defaultText;
         syncTeamMode();
         teamModule = { teamProfile, defaultTeam, resetCache: () => sync.resetCache() };
         return teamModule;
-      }).catch(() => {
-        sync.state = 'error';
-        syncTeamSummary();
-        const defaultPanel = node('#formal-default-team');
-        const liveAgents = node('#live-agents');
-        if (defaultPanel) defaultPanel.hidden = true;
-        if (liveAgents) liveAgents.hidden = false;
-        const intro = node('#formal-default-team .view-intro');
-        if (intro) {
-          if (!intro.dataset.defaultText) intro.dataset.defaultText = intro.textContent;
-          intro.textContent = '暂时无法打开设置，请点击「调整分工」或重试提交，也可刷新工作台。';
-        }
-        return null;
-      }).finally(() => {
+      }).catch(() => null).finally(() => {
         teamModuleInFlight = null;
       });
       return teamModuleInFlight;
@@ -367,14 +374,30 @@ export function mountFormalIntake({
       const loaded = await loadTeamModule();
       if (!loaded) { sync.state = 'error'; syncTeamSummary(); return false; }
       if (refresh) loaded.resetCache();
-      const opts = refresh ? await loaded.teamProfile.reload() : await loaded.teamProfile.load({ force: true });
-      if (!opts) { sync.state = 'error'; syncTeamSummary(); return false; }
-      if (refresh) await loaded.defaultTeam.reload();
+      const [opts, defaultOpts] = await Promise.all([
+        refresh ? loaded.teamProfile.reload() : loaded.teamProfile.load({ force: true }),
+        refresh ? loaded.defaultTeam.reload() : loaded.defaultTeam.load({ force: true }),
+      ]);
+      if (!opts || !defaultOpts) {
+        sync.state = 'error';
+        syncTeamSummary();
+        return false;
+      }
       sync.state = 'ready';
       sync.clearFallbackIfSafe();
       syncConsentRecipient();
       return true;
     };
+
+    hubRetry?.addEventListener('click', async () => {
+      if (hubRetry.disabled) return;
+      hubRetry.disabled = true;
+      try {
+        await ensureTeamDefaultsReady({ refresh: true });
+      } finally {
+        hubRetry.disabled = false;
+      }
+    });
 
     const dialogNode = node('#task-dialog');
     if (dialogNode && typeof MutationObserver !== 'undefined') {

@@ -78,16 +78,18 @@ class DecisionBoards:
         self.planning_slots = threading.BoundedSemaphore(4)
 
     @staticmethod
-    def ticket_context(workbench, ticket_id, revision, *, require_model_consent=False):
+    def ticket_context(workbench, ticket_id, revision):
         from outer_channels import OWNER
 
         ticket = workbench.outer().get(ticket_id, OWNER)
         if blind_ticket(ticket):
             raise Problem('此工单请在原单使用匿名评阅流程', 409)
-        if require_model_consent and ticket.get('needs_model_consent'):
+        if ticket.get('allow_model_input') is not True or ticket.get('needs_model_consent'):
             raise Problem('请先在原单核对并授权发送原话', 409)
-        question = (ticket.get('question') or {}).get('question_id')
-        if ticket.get('revision') != revision or ticket.get('status') != 'AWAITING_CLARIFICATION' or not question:
+        clarification = ticket.get('question') or {}
+        question = clarification.get('question_id')
+        if (ticket.get('revision') != revision or ticket.get('status') != 'AWAITING_CLARIFICATION'
+                or not question or str(clarification.get('answer_status')).lower() == 'answered'):
             raise Problem('原工单澄清已变化，请刷新后重试', 409)
         original = ticket.get('original_request') or {}
         goal = original.get('goal') or original.get('text')
@@ -250,11 +252,11 @@ def run_agy_live_pilot(workbench, body, *, server_port):
 
         async def _execute():
             cli = AgyCliBackend(live_boundary_approved=True, blocked_ports=(8765, int(server_port)))
-            approved = DecisionBoards.ticket_context(workbench, ticket_id, revision, require_model_consent=True)
+            approved = DecisionBoards.ticket_context(workbench, ticket_id, revision)
             _, goal, acceptance = approved
 
             def check_current():
-                current = DecisionBoards.ticket_context(workbench, ticket_id, revision, require_model_consent=True)
+                current = DecisionBoards.ticket_context(workbench, ticket_id, revision)
                 if current != approved:
                     raise Problem('原工单澄清已变化，请刷新后重试', 409)
 

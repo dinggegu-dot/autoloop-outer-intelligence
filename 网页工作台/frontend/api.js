@@ -26,7 +26,7 @@ export function createApiClient({
     return '';
   }
 
-  async function request(path, body) {
+  async function request(path, body, { signal } = {}) {
     const isPost = body !== undefined;
     const send = async () => {
       if (isPost) {
@@ -38,7 +38,8 @@ export function createApiClient({
           credentials: 'same-origin',
         });
       }
-      return fetchImpl(path, { cache: 'no-store', credentials: 'same-origin' });
+      signal?.throwIfAborted();
+      return fetchImpl(path, { cache: 'no-store', credentials: 'same-origin', signal });
     };
 
     let response = await send();

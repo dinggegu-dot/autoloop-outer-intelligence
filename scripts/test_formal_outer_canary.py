@@ -276,6 +276,7 @@ class FormalOuterCanaryTests(unittest.TestCase):
             self.assertIn(f"'{name}'", pilot_src)
 
     def test_prepare_formal_canary_copies_workbench_assets_verbatim_with_explicit_config(self):
+        from deploy_formal_canary import require_candidate_layout
         import prepare_formal_canary
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -372,6 +373,7 @@ class FormalOuterCanaryTests(unittest.TestCase):
             )
             bundle = root / "bundle"
             prepare_formal_canary.prepare(formal, bundle)
+            require_candidate_layout(bundle)
 
             front = bundle / "front"
             ui = front / "outer-canary"

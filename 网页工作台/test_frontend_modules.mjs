@@ -91,7 +91,10 @@ function makeDomNode(tag = 'div', id = '', cls = '') {
       const match = n => {
         if (!n || typeof n !== 'object' || !n.tagName) return false;
         if (sel.startsWith('#')) return n.id === sel.slice(1);
-        if (sel.startsWith('.')) return n.classList?._s?.has(sel.slice(1));
+        if (sel.startsWith('.')) {
+          const name = sel.slice(1);
+          return n.classList?._s?.has(name) || String(n.className || '').split(/\s+/).includes(name);
+        }
         if (sel === '[role=status]') return n.attributes?.get('role') === 'status';
         if (sel === '[data-desk-list]') return 'deskList' in (n.dataset || {});
         if (sel === '[data-home-key]') return 'homeKey' in (n.dataset || {});
@@ -283,6 +286,44 @@ test('team_defaults.js 单调版本守卫、延迟保存/409 冲突保护与旧�
   assert.equal(sync.editorVersion, 0);
 });
 
+test('team_defaults.js 保存收到 409 后保留草稿，确认前不发请求', async () => {
+  const draft = { lead: { runtime: 'codex-app-server', model: 'gpt-6.2-astra', effort: '' } };
+  const latest = { lead: { runtime: 'codex-app-server', model: 'gpt-6.2-sol', effort: 'high' } };
+  const requests = [];
+  let confirmed = false;
+  const sync = createTeamDefaultsSync({
+    config: FORMAL_CANARY_CONFIG,
+    storage: null,
+    confirmFn: () => confirmed,
+    getDefaultTeamControl: () => ({ isDirty: () => true }),
+    request: async (_, body) => {
+      requests.push(body);
+      if (body.expected_version === 2) {
+        throw Object.assign(Error('版本冲突'), {
+          status: 409,
+          payload: { conflict: true, saved_defaults: latest, saved_defaults_version: 3 },
+        });
+      }
+      assert.equal(body.expected_version, 3);
+      return { saved_defaults: body.team_roles, saved_defaults_version: 4 };
+    },
+  });
+  sync.adoptServerDefaults({ saved_defaults: null, saved_defaults_configured: true, saved_defaults_version: 2 }, 'defaultTeam');
+
+  await assert.rejects(() => sync.saveDefaults(draft), /您的未保存修改已保留/);
+  assert.equal(sync.editorVersion, 2);
+  assert.equal(sync.savedVersion, 3);
+  assert.deepEqual(sync.savedRoles, latest);
+  await assert.rejects(() => sync.saveDefaults(draft), /已取消覆盖/);
+  assert.equal(requests.length, 1);
+
+  confirmed = true;
+  assert.equal((await sync.saveDefaults(draft)).synced, true);
+  assert.deepEqual(requests.map(({ team_roles, expected_version }) => [team_roles, expected_version]), [[draft, 2], [draft, 3]]);
+  assert.equal(sync.editorVersion, 4);
+  assert.equal(sync.pendingConflictVersion, null);
+});
+
 test('degraded_view.js 按显式配置渲染正式/独立降级视图，严格保护盲评锁票前隐私与自动交付去重', async () => {
   const prevDoc = globalThis.document;
   const prevLoc = globalThis.location;
@@ -414,6 +455,8 @@ test('formal_intake.js 支持目录失败显式系统默认回退、冻结重试
   const accIn = reg(makeDomNode('textarea', 'task-acceptance')); accIn.value = '';
   form.elements = { name: nameIn, goal: goalIn, acceptance: accIn };
 
+  const hubConfig = reg(makeDomNode('details', 'formal-team-config-details'));
+  const hubSummary = reg(makeDomNode('span', 'formal-default-team-summary'));
   const teamSummaryBar = reg(makeDomNode('div', 'outer-team-summary-bar')); teamSummaryBar.hidden = true;
   const teamSummaryTitle = reg(makeDomNode('strong', 'outer-team-summary-title'));
   const teamSummaryDetail = reg(makeDomNode('small', 'outer-team-summary-detail'));
@@ -457,6 +500,17 @@ test('formal_intake.js 支持目录失败显式系统默认回退、冻结重试
       config: FORMAL_CANARY_CONFIG,
       storage,
     });
+
+    assert.equal(hubConfig.open, false);
+    assert.match(hubSummary.textContent, /当前默认：已自定义小队/);
+
+    // 中枢配置读取故障独立于当前新单处理模式和摘要。
+    teamMode.checked = false;
+    intake.sync.state = 'error';
+    intake.syncTeamMode();
+    assert.equal(hubConfig.open, true);
+    assert.match(hubSummary.textContent, /暂未读取本机配置/);
+    teamMode.checked = true;
 
     let syncResult = false;
     intake.sync.state = 'error';
@@ -522,6 +576,109 @@ test('formal_intake.js 支持目录失败显式系统默认回退、冻结重试
   }
 });
 
+test('formal_intake.js 中枢在配置加载失败后保留统计，可就地重读目录与脏草稿', async () => {
+  const previous = {
+    document: globalThis.document, location: globalThis.location,
+    Option: globalThis.Option, MutationObserver: globalThis.MutationObserver,
+  };
+  const root = makeDomNode('body');
+  const form = makeDomNode('form', 'draft-form');
+  const dialog = makeDomNode('dialog', 'task-dialog');
+  dialog.append(form);
+  form.append(makeDomNode('span', 'outer-team-profile-anchor'), makeDomNode('input', 'outer-goal-team'));
+  const panel = makeDomNode('section', 'formal-default-team'); panel.hidden = true;
+  const liveAgents = makeDomNode('div', 'live-agents');
+  const stats = makeDomNode('div', 'formal-team-stats-anchor');
+  const details = makeDomNode('details', 'formal-team-config-details');
+  const retry = makeDomNode('button', 'formal-team-config-retry');
+  details.append(makeDomNode('span', 'formal-default-team-summary'), retry, makeDomNode('span', 'formal-default-team-anchor'));
+  panel.append(stats, details);
+  root.append(dialog, panel, liveAgents);
+  globalThis.document = {
+    querySelector: sel => root.querySelector(sel),
+    createElement(tag) {
+      const node = makeDomNode(tag);
+      if (tag === 'select') Object.defineProperty(node, 'options', { get: () => node.children });
+      return node;
+    },
+  };
+  globalThis.location = { origin: 'http://synthetic.invalid' };
+  globalThis.Option = class { constructor(label, value) { this.textContent = label; this.value = value; } };
+  let dialogChanged;
+  globalThis.MutationObserver = class {
+    constructor(callback) { dialogChanged = callback; }
+    observe() {}
+  };
+  const attempts = [];
+  let directoryGets = 0;
+  let directoryUnavailable = true;
+  try {
+    mountFormalIntake({
+      form,
+      config: FORMAL_CANARY_CONFIG,
+      storage: null,
+      importModule: async url => {
+        attempts.push(url);
+        if (attempts.length === 1) throw Error('合成模块读取失败');
+        return import('./frontend/team_defaults.js');
+      },
+      canaryRequest: async path => {
+        if (!path.endsWith('/team-options')) return { window_days: 30, summary: { total_tickets: 1, completed_tickets: 1 } };
+        directoryGets += 1;
+        if (directoryUnavailable) throw Error('合成目录读取失败');
+        return {
+          roles: { lead: '负责人' },
+          defaults: { runtime: 'codex-app-server', roles: { lead: 'sol' } },
+          efforts: {},
+          agents: { 'codex-app-server': { label: 'Codex', roles: ['lead'], models: { sol: 'Sol', astra: 'Astra' }, efforts: [] } },
+          saved_defaults_configured: true, saved_defaults_version: 2,
+        };
+      },
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(panel.hidden, false);
+    assert.equal(liveAgents.hidden, true);
+    assert.ok(stats.querySelector('.goal-stats-kpi'));
+    assert.equal(details.open, true);
+    assert.equal(retry.hidden, false);
+    assert.equal(attempts.length, 1);
+
+    await retry.dispatch('click');
+    assert.equal(new URL(attempts[1]).searchParams.get('retry'), '1');
+    assert.equal(directoryGets, 1);
+    assert.equal(retry.hidden, false);
+    assert.match(details.collectText(), /暂时无法读取小队选项/);
+
+    directoryUnavailable = false;
+    await retry.dispatch('click');
+    assert.equal(directoryGets, 2);
+    assert.equal(retry.hidden, true);
+    const editor = details.querySelector('.team-profile-options');
+    assert.equal(editor.tagName, 'SECTION');
+    const model = editor.querySelectorAll('select')[1];
+    details.open = false;
+    model.value = 'astra';
+    await model.dispatch('input');
+    assert.equal(details.open, true);
+    assert.match(details.collectText(), /有未保存修改/);
+
+    directoryUnavailable = true;
+    dialog.open = true;
+    dialogChanged();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(directoryGets, 3);
+    assert.equal(retry.hidden, false);
+    directoryUnavailable = false;
+    await retry.dispatch('click');
+    assert.equal(directoryGets, 4);
+    assert.equal(retry.hidden, true);
+    assert.equal(editor.querySelectorAll('select')[1].value, 'astra');
+    assert.equal(details.open, true);
+  } finally {
+    Object.assign(globalThis, previous);
+  }
+});
+
 test('home_queue.js 延迟加载 callHistory 失败重试、搜索清空、导航取消与模块重试恢复', async () => {
   // 1) createLazyCallHistory 首载失败后点重试恢复
   const prevDoc = globalThis.document;
@@ -572,11 +729,21 @@ test('home_queue.js 延迟加载 callHistory 失败重试、搜索清空、导�
   assert.deepEqual(ordinaryHomeList([task, { ...task, id: 'wb-delivered', status: 'completed', cards: [] }], rows).map(r => r.id), ['wb-delivered']);
 });
 
-test('formal_dom.js 幂等挂载全部正式工作台壳体 DOM 节点', () => {
+test('formal_dom.js 幂等挂载全部正式工作台壳体 DOM 节点并收敛历史导航', async () => {
   const byId = new Map();
   const root = makeDomNode('body');
   const reg = el => { if (el.id) byId.set(el.id, el); return el; };
+  const nav = makeDomNode('nav');
   const navTasks = makeDomNode('button', '', 'nav-item'); navTasks.dataset.view = 'tasks';
+  const navAgents = makeDomNode('button', '', 'nav-item'); navAgents.dataset.view = 'agents';
+  const navApprovals = makeDomNode('button', '', 'nav-item'); navApprovals.dataset.view = 'approvals';
+  const navActivity = makeDomNode('button', '', 'nav-item'); navActivity.dataset.view = 'activity';
+  const navOverview = makeDomNode('button', '', 'nav-item'); navOverview.dataset.view = 'overview';
+  const activation = [];
+  for (const button of [navApprovals, navActivity, navOverview]) {
+    button.addEventListener('click', () => activation.push(button.dataset.view));
+  }
+  nav.append(navTasks, navAgents, navApprovals, navActivity, navOverview);
   const subtitle = reg(makeDomNode('p', 'page-subtitle'));
   const liveTasks = reg(makeDomNode('div', 'live-tasks'));
   const histApproval = reg(makeDomNode('details', 'historical-approval-panel'));
@@ -586,14 +753,19 @@ test('formal_dom.js 幂等挂载全部正式工作台壳体 DOM 节点', () => {
   const goalCheck = reg(makeDomNode('input', 'outer-goal-team'));
   const formStatus = reg(makeDomNode('p', 'task-form-status'));
   form.append(createOpts, goalCheck, formStatus);
-  root.append(navTasks, subtitle, liveTasks, histApproval, liveAgents, form);
+  root.append(nav, subtitle, liveTasks, histApproval, liveAgents, form);
 
   const doc = {
+    defaultView: { location: { search: '' } },
     createElement: tag => makeDomNode(tag),
     createTextNode: text => ({ textContent: text }),
     getElementById: id => root.querySelector('#' + id),
     querySelector: sel => {
       if (sel === '.nav-item[data-view="tasks"]') return navTasks;
+      if (sel === '.nav-item[data-view="agents"]') return navAgents;
+      if (sel === '.nav-item[data-view="approvals"]') return navApprovals;
+      if (sel === '.nav-item[data-view="activity"]') return navActivity;
+      if (sel === '.nav-item[data-view="overview"]') return navOverview;
       return root.querySelector(sel);
     },
   };
@@ -601,9 +773,10 @@ test('formal_dom.js 幂等挂载全部正式工作台壳体 DOM 节点', () => {
   mountFormalShellDom(doc); // 幂等重复调用不重复插入
 
   for (const id of [
-    'nav-team-ledger', 'desk-summary-strip', 'formal-goal-stage', 'formal-home-decisions',
+    'nav-team-ledger', 'nav-legacy-archive', 'desk-summary-strip', 'formal-goal-stage', 'formal-home-decisions',
     'desk-order-switch', 'desk-home-search', 'formal-goal-home', 'formal-goal-approvals',
-    'formal-default-team', 'formal-default-team-anchor', 'formal-team-stats-anchor',
+    'formal-default-team', 'formal-team-stats-anchor', 'formal-team-config-details',
+    'formal-default-team-summary', 'formal-default-team-anchor', 'formal-team-config-retry',
     'outer-template-bar', 'outer-local-refs-anchor', 'outer-team-summary-bar',
     'outer-team-fallback-box', 'outer-team-use-system-default', 'outer-team-retry-sync',
     'outer-team-options', 'outer-team-profile-anchor', 'outer-team-settings',
@@ -611,6 +784,31 @@ test('formal_dom.js 幂等挂载全部正式工作台壳体 DOM 节点', () => {
   ]) {
     assert.ok(doc.getElementById(id), 'missing mounted node #' + id);
   }
+  // 历史三项入口收进可折叠的「历史归档」，主导航不再散落旧页
+  const archive = doc.getElementById('nav-legacy-archive');
+  assert.ok(archive.children.some(child => child.children?.includes(navApprovals)));
+  assert.ok(archive.children.some(child => child.children?.includes(navActivity)));
+  assert.ok(archive.children.some(child => child.children?.includes(navOverview)));
+  assert.equal(form.dataset.devFixtures, 'off');
+  for (const button of [navApprovals, navActivity, navOverview]) await button.dispatch('click');
+  assert.deepEqual(activation, ['approvals', 'activity', 'overview']);
+
+  for (const [search, expected] of [
+    ['?dev=1', 'on'],
+    ['?canary_fixtures=1', 'on'],
+    ['?dev=0&canary_fixtures=0', 'off'],
+  ]) {
+    doc.defaultView.location.search = search;
+    mountFormalShellDom(doc);
+    assert.equal(form.dataset.devFixtures, expected, search);
+  }
+  assert.equal(nav.children.filter(el => el.id === archive.id).length, 1);
+  assert.equal(archive.open, false);
+  // 多 Agent 中枢中，四核与统计锚点排在可折叠的默认分工配置之前
+  const hubPanel = doc.getElementById('formal-default-team');
+  const statsIdx = hubPanel.children.findIndex(n => n.id === 'formal-team-stats-anchor');
+  const cfgIdx = hubPanel.children.findIndex(n => n.id === 'formal-team-config-details');
+  assert.ok(statsIdx >= 0 && cfgIdx > statsIdx);
 });
 
 test('sse_client.js 支持 SSE 实时快照推送、工单切换与耗时格式化', () => {
@@ -893,9 +1091,9 @@ test('decision_board.js 渲染本机澄清决策板并采用本轮推荐选项',
   }
 });
 
-function decisionViewHarness(transport) {
+function decisionViewHarness(transport, callHistory) {
   const row = { id: 'wb-' + '3'.repeat(32), revision: 2, ticket_team: true, allow_model_input: true,
-    question: { question_id: 'q-current', question_text: '请确认本次交付', options: [] } };
+    status: 'AWAITING_CLARIFICATION', question: { question_id: 'q-current', question_text: '请确认本次交付', options: [] } };
   const drafts = { data: {}, save: values => Object.assign(drafts.data, values) };
   const state = { current: true, consent: null, writes: [] };
   const api = createApiClient({
@@ -903,9 +1101,9 @@ function decisionViewHarness(transport) {
     fetchImpl: async (url, init) => ({ ok: true, status: 200, json: async () => transport(url, JSON.parse(init.body)) }),
   });
   const renderers = createTicketSectionRenderers({
-    config: FORMAL_CANARY_CONFIG, call: (name, body) => api.request(outerCommandUrl(FORMAL_CANARY_CONFIG, name), body),
+    config: FORMAL_CANARY_CONFIG, callHistory, call: (name, body) => api.request(outerCommandUrl(FORMAL_CANARY_CONFIG, name), body),
     requiresModelConsent: () => true, canSendText: entry => entry.allow_model_input === true,
-    isCurrentBoardView: () => state.current, getDraft: () => drafts,
+    isCurrentBoardView: () => state.current, getDraft: () => drafts, getSection: () => 'outer-history',
     actionStatus: parent => { const text = makeDomNode('p'); parent.append(text); return text; },
     writeButton: (label, id, handler) => { const btn = makeDomNode('button', id); btn.textContent = label; btn.onclick = handler; return btn; },
     askModelInputConsent: (_row, _why, _label, onConfirm) => { state.consent = onConfirm; },
@@ -951,10 +1149,13 @@ test('原单决策板用标准 POST 处理两轮，在本人确认接收方后�
     assert.equal(state.writes.length, 1);
     assert.equal(state.writes[0][1], 'submit');
     assert.deepEqual(state.writes[0][2], { question_id: 'q-current', text: '<b>本机草稿</b>', allow_model_input: true });
+    state.current = false;
+    state.consent({ allow_model_input: true });
+    assert.equal(state.writes.length, 1);
   } finally { globalThis.document = previous; }
 });
 
-test('决策板丢弃离开原单后的回执，未授权或未锁票时隐藏生成入口', async () => {
+test('决策板丢弃离开原单后的回执，只在非盲评的授权澄清态显示', async () => {
   const previous = globalThis.document;
   globalThis.document = { createElement: tag => makeDomNode(tag) };
   try {
@@ -967,10 +1168,91 @@ test('决策板丢弃离开原单后的回执，未授权或未锁票时隐藏�
     await pending;
     assert.equal(parent.querySelector('#goal-decision-board-recommended'), null);
     assert.equal(state.consent, null);
-    for (const restricted of [{ allow_model_input: false }, { blind_status: 'awaiting_ballot' }]) {
+    for (const restricted of [
+      { allow_model_input: false }, { needs_model_consent: true }, { status: 'AUTHORIZED' },
+      { question: { ...row.question, answer_status: 'ANSWERED' } },
+      { blind_status: 'awaiting_ballot' }, { blind_status: 'locked' },
+      { blind_history: [{ status: 'locked' }] },
+      { acceptance_contract: { criteria: [{ verifier_id: 'blind-projection' }] } },
+    ]) {
       const next = makeDomNode();
       renderers.clarificationForm({ ...row, ...restricted }, next);
       assert.equal(next.querySelector('#goal-generate-decision-board'), null);
+    }
+  } finally { globalThis.document = previous; }
+});
+
+test('原单进度和决定只在当前候选锁票后渲染技术回执', () => {
+  const previous = globalThis.document;
+  globalThis.document = { createElement: tag => makeDomNode(tag) };
+  try {
+    let historyReads = 0;
+    const { renderers } = decisionViewHarness(() => {}, () => ({ refresh: () => { historyReads += 1; } }));
+    const candidate = { assignment: 'fixture-current', artifact_sha256: 'a'.repeat(64), state: 'pending' };
+    const row = {
+      journey: { approve: true }, approval_terms: {},
+      ticket_team: true, allow_model_input: true,
+      execution: {
+        plan: {
+          execution_route: 'compare', route_reason: '合成路线原因',
+          steps: [{ title: '合成执行步骤', execution_route: 'compare' }],
+        },
+        team_activity: [{ role: 'lead', model: 'fixture-model', status: 'completed' }],
+        goal_execution: {
+          artifact_reviews: [candidate],
+          assignments: [{ id: 'fixture-assignment', run: 61 }],
+          decisions: [{ kind: 'run_bound', run: 61 }],
+        },
+      },
+    };
+    const reader = makeDomNode();
+    renderers.displayProgress(row, reader);
+    const box = reader.querySelectorAll('details').find(node => node.dataset.disclosure === 'tech-receipts');
+    assert.equal(box.open, false);
+    assert.match(box.collectText(), /Router 接单回执/);
+    assert.match(box.collectText(), /派工 fixture-assignment/);
+    assert.equal(reader.collectText().match(/比较双方案/g)?.length, 2);
+    const locked = { status: 'locked', current: true, candidate: candidate.assignment, artifact_sha256: candidate.artifact_sha256 };
+    const history = [{ experiment_id: 'fixture-history', candidate: candidate.assignment, status: 'locked' }];
+    const completed = { ...row.execution, status: 'completed', goal_delivery: candidate };
+    const noCandidate = { ...row.execution, goal_execution: { ...row.execution.goal_execution, artifact_reviews: [] } };
+    const cases = [
+      [{ blind_status: 'awaiting_ballot' }, false],
+      [{ blind_status: 'locked', blind_history: history }, false],
+      [{ blind_history: history }, false],
+      [{ blind_review: { ...locked, status: 'awaiting_ballot' } }, false],
+      [{ blind_review: { ...locked, current: false } }, false],
+      [{ blind_review: { ...locked, current: undefined } }, false],
+      [{ blind_review: { ...locked, candidate: 'fixture-earlier' } }, false],
+      [{ blind_review: { ...locked, artifact_sha256: 'b'.repeat(64) } }, false],
+      [{ blind_review: locked, execution: noCandidate }, false],
+      [{ blind_review: locked }, true],
+      [{ execution: completed, blind_history: history }, false],
+      [{ execution: completed, blind_history: history, blind_review: locked }, true],
+    ];
+    for (const [overlay, visible] of cases) {
+      const before = historyReads;
+      for (const render of [renderers.displayProgress, renderers.displayDecisions]) {
+        const view = makeDomNode();
+        render({ ...row, ...overlay }, view);
+        const text = view.collectText();
+        if (visible) assert.match(text, /fixture-model/);
+        else assert.doesNotMatch(text, /技术回执与派工凭据|角色、工具与派工记录|fixture-model|fixture-assignment|Run 61|比较双方案/);
+      }
+      assert.equal(historyReads - before, visible ? 1 : 0);
+    }
+    const requiredBlind = { acceptance_contract: { criteria: [{ required: true, verifier_id: 'blind-projection' }] } };
+    for (const [overlay, canChange] of [
+      [{ execution: noCandidate, ...requiredBlind }, false],
+      [{ ...requiredBlind, execution: { ...row.execution, goal_execution: {
+        ...row.execution.goal_execution, artifact_reviews: [{ ...candidate, state: 'returned' }],
+      } } }, false],
+      [{ blind_history: history }, true],
+      [{ ...requiredBlind, blind_review: locked }, true],
+    ]) {
+      const view = makeDomNode();
+      renderers.displayDecisions({ ...row, ...overlay }, view);
+      assert.equal(Boolean(view.querySelector('#goal-section-revisions')), canChange);
     }
   } finally { globalThis.document = previous; }
 });
@@ -982,7 +1264,10 @@ test('小队统计采用当前时间窗，迟到查询不会改写当前结果',
     const calls = new Map();
     const container = makeDomNode();
     mountTeamStatsPanel({ container, config: {}, request: path => new Promise(resolve => calls.set(path, resolve)) });
-    container.querySelectorAll('button').find(btn => btn.dataset.days === '7').onclick();
+    const periods = container.querySelectorAll('button').filter(btn => btn.dataset.days);
+    assert.deepEqual(periods.map(btn => btn.attributes.get('aria-pressed')), ['false', 'true', 'false']);
+    periods[0].onclick();
+    assert.deepEqual(periods.map(btn => btn.attributes.get('aria-pressed')), ['true', 'false', 'false']);
     calls.get('/api/outer/team-stats?days=7')({ window_days: 7 });
     await new Promise(resolve => setTimeout(resolve, 0));
     calls.get('/api/outer/team-stats?days=30')({ window_days: 30 });
@@ -1005,6 +1290,147 @@ test('小队状态把 CLI 文件探测与可在线运行分开', async () => {
     await panel.load();
     assert.match(container.collectText(), /已找到 Google Antigravity CLI/);
     assert.match(container.collectText(), /账号和出站隔离待验证/);
+    assert.match(container.collectText(), /离线锁定/);
     assert.doesNotMatch(container.collectText(), /适配器可用|已就绪/);
+  } finally { globalThis.document = previous; }
+});
+
+test('Agent 中枢置顶直接展开四核状态与旁路管家建议，并排在统计看板之前', async () => {
+  const previous = globalThis.document;
+  globalThis.document = { createElement: tag => makeDomNode(tag) };
+  try {
+    const container = makeDomNode();
+    const config = {
+      agyStatusEndpoint: '/api/outer/agy-status',
+      stewardInsightsEndpoint: '/api/outer/steward-insights',
+    };
+    const panel = mountTeamStatsPanel({
+      container,
+      config,
+      request: async path => {
+        if (path === config.agyStatusEndpoint) {
+          return {
+            agy_cli_detected: false,
+            sdk_installed: false,
+            agents: [
+              { name: '自治评估与拆包 Agent', execution_mode: 'single_shot_preflight', summary: '压缩确认问题与规划工作包。' },
+              { name: '独占域执行 Agent', execution_mode: 'horizontal_parallel', summary: '并行推进独立写域工作包。' },
+              { name: '影子核验 Agent', execution_mode: 'shadow_concurrent', summary: '同步对照执行证据。' },
+              { name: '记忆与证据 Agent', execution_mode: 'async_background', summary: '<em>保留工作记录</em>' },
+            ],
+          };
+        }
+        if (path === config.stewardInsightsEndpoint) {
+          return { insights: [{ title: '建议切换默认组合', rationale: '近 30 天一次通过率更高。' }] };
+        }
+        return { window_days: 30, summary: { total_tickets: 2, completed_tickets: 2, first_pass_tickets: 2, first_pass_rate: 1 } };
+      },
+    });
+    await panel.load();
+    const root = container.querySelector('#goal-team-stats-panel');
+    assert.equal(root.children[0].id, 'goal-agy-hub-panel');
+    assert.ok(root.querySelector('.goal-agy-hub'));
+    assert.equal(root.querySelectorAll('.goal-agy-card').length, 4);
+    assert.equal(root.querySelector('em'), null);
+    assert.ok(root.collectText().includes('<em>保留工作记录</em>'));
+    assert.match(root.collectText(), /前置单发/);
+    assert.match(root.collectText(), /横向并行/);
+    assert.match(root.collectText(), /建议切换默认组合/);
+  } finally { globalThis.document = previous; }
+});
+
+test('统计切换失败时清除旧周期，四核状态和旁路管家继续可读', async () => {
+  const previous = globalThis.document;
+  globalThis.document = { createElement: tag => makeDomNode(tag) };
+  try {
+    const container = makeDomNode();
+    const paths = [];
+    const config = { agyStatusEndpoint: '/agy-status', stewardInsightsEndpoint: '/steward-insights' };
+    const panel = mountTeamStatsPanel({
+      container,
+      config,
+      request: async path => {
+        paths.push(path);
+        if (path === config.agyStatusEndpoint) return { agy_cli_detected: true };
+        if (path === config.stewardInsightsEndpoint) return { insights: [{ title: '整理合成工单', rationale: '便于复盘' }] };
+        if (path.endsWith('days=30')) return { window_days: 30, summary: { total_tickets: 2, completed_tickets: 2 } };
+        throw new Error('synthetic stats failure');
+      },
+    });
+    await panel.load();
+    assert.equal(container.querySelectorAll('.goal-stats-kpi').length, 4);
+    const requestCount = paths.length;
+    await container.querySelectorAll('button').find(btn => btn.dataset.days === '90').onclick();
+    assert.deepEqual(paths.slice(requestCount), ['/api/outer/team-stats?days=90']);
+    assert.equal(container.querySelectorAll('.goal-stats-kpi').length, 0);
+    assert.match(container.querySelector('[role=status]').textContent, /暂时无法读取近 90 天/);
+
+    await panel.load();
+    assert.match(container.collectText(), /离线锁定/);
+    assert.match(container.collectText(), /整理合成工单/);
+  } finally { globalThis.document = previous; }
+});
+
+test('四核和旁路管家各自显示加载结果，刷新时取消旧请求', async () => {
+  const previous = globalThis.document;
+  globalThis.document = { createElement: tag => makeDomNode(tag) };
+  try {
+    const container = makeDomNode();
+    const reads = new Map();
+    const request = (path, _body, { signal }) => new Promise((resolve, reject) =>
+      reads.set(path, { resolve, reject, signal }));
+    const panel = mountTeamStatsPanel({
+      container, request,
+      config: { agyStatusEndpoint: '/agy-status', stewardInsightsEndpoint: '/steward-insights' },
+    });
+    const staleSteward = reads.get('/steward-insights');
+    reads.get('/agy-status').resolve({ agy_cli_detected: true });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(container.collectText(), /离线锁定/);
+    assert.match(container.collectText(), /正在读取旁路管家建议/);
+
+    const refreshed = panel.load();
+    assert.equal(staleSteward.signal.aborted, true);
+    assert.doesNotMatch(container.collectText(), /离线锁定/);
+    assert.match(container.collectText(), /正在读取四核编排状态/);
+    reads.get('/steward-insights').resolve({ insights: [{ title: '刚返回的建议', rationale: '本次刷新' }] });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(container.collectText(), /刚返回的建议/);
+    assert.match(container.collectText(), /正在读取四核编排状态/);
+    staleSteward.resolve({ insights: [{ title: '上一轮的旧建议', rationale: '已过时' }] });
+    reads.get('/agy-status').reject(new Error('synthetic endpoint failure'));
+    reads.get('/api/outer/team-stats?days=30').resolve({ window_days: 30 });
+    await refreshed;
+    assert.match(container.collectText(), /暂时无法读取四核编排状态/);
+    assert.match(container.collectText(), /刚返回的建议/);
+    assert.doesNotMatch(container.collectText(), /上一轮的旧建议/);
+  } finally { globalThis.document = previous; }
+});
+
+test('统计请求超时会取消读取并恢复刷新入口', async context => {
+  const previous = globalThis.document;
+  globalThis.document = { createElement: tag => makeDomNode(tag) };
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const container = makeDomNode();
+    const signals = [];
+    mountTeamStatsPanel({
+      container,
+      request: (_path, _body, { signal }) => {
+        signals.push(signal);
+        return new Promise(() => {});
+      },
+    });
+    const refresh = container.querySelectorAll('button').find(btn => btn.textContent === '刷新统计');
+    assert.equal(refresh.disabled, true);
+    context.mock.timers.tick(15000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(signals[0].aborted, true);
+    assert.equal(refresh.disabled, false);
+    assert.match(container.querySelector('[role=status]').textContent, /请刷新重试/);
+    const retry = refresh.onclick();
+    assert.equal(signals.length, 2);
+    context.mock.timers.tick(15000);
+    await retry;
   } finally { globalThis.document = previous; }
 });

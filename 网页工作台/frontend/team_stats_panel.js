@@ -1,6 +1,15 @@
-// 「Agent 小队」近 30 天本机表现复盘统计面板：一次通过率、平均耗时、返修次数、Token 用量与小错快修统计。
+// 「多 Agent 运行中枢」：置顶展示 AGY SuperAgent 四核编排状态与旁路管家建议，下方展示近 7/30/90 天小队复盘统计看板。
 
 import { button, details, el } from './dom_helpers.js';
+
+const READ_TIMEOUT_MS = 15000;
+
+const MODE_LABELS = {
+  single_shot_preflight: '前置单发',
+  horizontal_parallel: '横向并行',
+  shadow_concurrent: '影子并跑',
+  async_background: '旁路异步',
+};
 
 function pct(rate) {
   if (typeof rate !== 'number' || Number.isNaN(rate)) return '—';
@@ -30,11 +39,33 @@ export function mountTeamStatsPanel({
   if (!container || !request) return null;
 
   let days = 30;
-  let loadVersion = 0;
+  let statsRead;
+  let agyRead;
+  let stewardRead;
 
   const section = el('section', null, 'goal-team-stats');
   section.id = 'goal-team-stats-panel';
 
+  const agyHost = el('div', null, 'goal-steward-panel');
+  agyHost.id = 'goal-agy-hub-panel';
+
+  const agyCard = el('section', null, 'goal-agy-hub');
+  agyCard.setAttribute('aria-label', 'AGY SuperAgent 四核编排状态与旁路管家建议');
+  const agyHead = el('div', null, 'goal-agy-head');
+  agyHead.append(el('h3', 'AGY SuperAgent 四核编排状态与旁路管家建议'));
+  const agyStatus = el('div');
+  agyStatus.setAttribute('aria-live', 'polite');
+  const agyAgents = el('div', null, 'goal-agy-grid');
+  agyAgents.hidden = true;
+  const stewardBox = el('div', null, 'goal-steward-callout');
+  stewardBox.setAttribute('aria-live', 'polite');
+  agyHead.append(agyStatus);
+  agyCard.append(agyHead);
+  if (config?.agyStatusEndpoint) agyCard.append(agyAgents);
+  if (config?.stewardInsightsEndpoint) agyCard.append(stewardBox);
+  if (config?.agyStatusEndpoint || config?.stewardInsightsEndpoint) agyHost.append(agyCard);
+
+  const statsBlock = el('div', null, 'goal-stats-block');
   const header = el('div', null, 'goal-team-stats-head');
   const titleBox = el('div');
   titleBox.append(
@@ -42,8 +73,15 @@ export function mountTeamStatsPanel({
     el('p', '仅统计本机已完成和运行中的团队工单指标，不读取原文或未解锁盲评。', 'goal-muted'),
   );
   const controls = el('div', null, 'goal-actions');
+  controls.setAttribute('role', 'group');
+  controls.setAttribute('aria-label', '复盘统计周期与刷新');
   const dayButtons = [7, 30, 90].map(value => {
-    const btn = button(`近 ${value} 天`, () => { days = value; syncButtons(); load(); }, 'quiet');
+    const btn = button(`近 ${value} 天`, () => {
+      if (days === value) return;
+      days = value;
+      syncButtons();
+      return loadStats();
+    }, 'quiet');
     btn.dataset.days = String(value);
     return btn;
   });
@@ -55,9 +93,9 @@ export function mountTeamStatsPanel({
   statusEl.setAttribute('role', 'status');
   const kpiGrid = el('div', null, 'goal-stats-kpis');
   const tableHost = el('div', null, 'goal-stats-tables');
-  const agyHost = el('div', null, 'goal-steward-panel');
 
-  section.append(header, statusEl, kpiGrid, tableHost, agyHost);
+  statsBlock.append(header, statusEl, kpiGrid, tableHost);
+  section.append(agyHost, statsBlock);
   container.replaceChildren(section);
 
   function syncButtons() {
@@ -67,8 +105,6 @@ export function mountTeamStatsPanel({
   }
 
   function render(data) {
-    kpiGrid.replaceChildren();
-    tableHost.replaceChildren();
     const s = data?.summary || {};
     if (!s.total_tickets) {
       statusEl.textContent = `近 ${data?.window_days || days} 天还没有可统计的团队工单记录。`;
@@ -101,7 +137,7 @@ export function mountTeamStatsPanel({
       for (const combo of data.combos) {
         const tr = el('tr');
         tr.append(
-          el('td', combo.label),
+          el('td', combo.label, 'goal-stats-model'),
           el('td', `${combo.tickets}（${combo.completed}）`),
           el('td', pct(combo.first_pass_rate)),
           el('td', duration(combo.avg_elapsed_seconds)),
@@ -128,7 +164,7 @@ export function mountTeamStatsPanel({
         const tr = el('tr');
         tr.append(
           el('td', item.role_label || item.role),
-          el('td', item.model_label || item.model),
+          el('td', item.model_label || item.model, 'goal-stats-model'),
           el('td', `${item.completed_calls}/${item.calls}`),
           el('td', item.avg_duration_ms == null ? '—' : `${(item.avg_duration_ms / 1000).toFixed(1)} 秒`),
           el('td', tokensText(item.total_tokens || 0, item.token_reported_calls || 0, item.calls || 0)),
@@ -141,58 +177,113 @@ export function mountTeamStatsPanel({
     }
   }
 
-  function renderAgyAndSteward(agy, steward) {
-    agyHost.replaceChildren();
-    if (!agy && !steward) return;
-    const card = details('AGY SuperAgent 四核编排状态与旁路管家建议', 'agy-steward-card');
-    if (agy) {
-      const badge = agy.agy_cli_detected === true
-        ? '已找到 Google Antigravity CLI。账号和出站隔离待验证，工作台在本机整理决策板。'
-        : (agy.sdk_installed
-          ? `本机已安装 AGY SDK ${agy.sdk_version || ''}。当前工作台在本机整理决策板。`
-          : '当前工作台使用本机决策板，Antigravity CLI 与 AGY SDK 适配器可在独立环境验证。');
-      card.append(el('p', badge, 'goal-muted'));
-      if (Array.isArray(agy.agents) && agy.agents.length) {
-        const list = el('ul');
-        for (const agent of agy.agents) {
-          list.append(el('li', `${agent.name}（${agent.execution_mode}）：${agent.summary}`));
-        }
-        card.append(list);
-      }
+  function renderAgy(agy) {
+    const online = agy.live_orchestration_enabled === true;
+    const cliStatus = agy.agy_cli_available === true
+      ? 'Google Antigravity CLI 已验证可用。'
+      : (agy.agy_cli_detected === true
+        ? '已找到 Google Antigravity CLI。账号和出站隔离待验证。'
+        : '未检测到 Google Antigravity CLI。');
+    const sdkStatus = agy.sdk_installed ? ` 本机已安装 AGY SDK${agy.sdk_version ? ` ${agy.sdk_version}` : ''}。` : '';
+    agyStatus.replaceChildren(
+      el('p', online ? '在线编排已启用' : '离线锁定 · 工作台在本机整理决策板', 'goal-agy-status'),
+      el('p', cliStatus + sdkStatus, 'goal-muted'),
+    );
+    for (const agent of Array.isArray(agy.agents) ? agy.agents : []) {
+      const item = el('article', null, 'goal-agy-card');
+      const modeText = Object.hasOwn(MODE_LABELS, agent.execution_mode)
+        ? MODE_LABELS[agent.execution_mode]
+        : agent.execution_mode;
+      const top = el('div', null, 'goal-agy-card-head');
+      top.append(el('strong', agent.name), el('span', modeText, 'goal-agy-mode'));
+      item.append(top, el('p', agent.summary, 'goal-muted'));
+      agyAgents.append(item);
     }
-    const insights = Array.isArray(steward?.insights) ? steward.insights : [];
-    if (insights.length) {
-      card.append(el('h4', `旁路管家提炼的 ${insights.length} 条优化建议`));
-      const ul = el('ul');
-      for (const item of insights) {
-        ul.append(el('li', `${item.title} — ${item.rationale}`));
-      }
-      card.append(ul);
-    }
-    agyHost.append(card);
+    agyAgents.hidden = !agyAgents.children.length;
   }
 
-  async function load() {
-    const pass = ++loadVersion;
-    const current = () => pass === loadVersion && section.isConnected && container.contains(section);
+  function renderSteward(steward) {
+    const insights = Array.isArray(steward.insights) ? steward.insights : [];
+    if (!insights.length) {
+      stewardBox.replaceChildren(el('p', '旁路管家已连接本机复盘账本，积累更多退回批注或模型组合对照后会自动生成优化建议。', 'goal-muted'));
+      return;
+    }
+    const ul = el('ul');
+    for (const item of insights) {
+      const li = el('li');
+      li.append(el('strong', item.title), el('span', ` — ${item.rationale}`));
+      ul.append(li);
+    }
+    stewardBox.classList.add('has-insights');
+    stewardBox.replaceChildren(el('h4', `旁路管家提炼的 ${insights.length} 条优化建议`), ul);
+  }
+
+  async function read(path, controller) {
+    const { signal } = controller;
+    const timeout = setTimeout(() => controller.abort(), READ_TIMEOUT_MS);
+    const aborted = new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    try {
+      return await Promise.race([aborted, request(path, undefined, { signal })]);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  function mounted() {
+    return section.isConnected && container.contains(section);
+  }
+
+  async function loadStats() {
+    statsRead?.abort();
+    const controller = statsRead = new AbortController();
+    const windowDays = days;
+    const current = () => controller === statsRead && mounted();
     refreshBtn.disabled = true;
+    statusEl.textContent = `正在读取近 ${windowDays} 天的本机统计…`;
+    kpiGrid.replaceChildren();
+    tableHost.replaceChildren();
     const base = config?.teamStatsEndpoint || '/api/outer/team-stats';
     try {
-      const data = await request(`${base}?days=${days}`);
-      if (!current()) return;
-      render(data);
-      if (config?.agyStatusEndpoint || config?.stewardInsightsEndpoint) {
-        const [agyRes, stewardRes] = await Promise.all([
-          config?.agyStatusEndpoint ? request(config.agyStatusEndpoint).catch(() => null) : Promise.resolve(null),
-          config?.stewardInsightsEndpoint ? request(config.stewardInsightsEndpoint).catch(() => null) : Promise.resolve(null),
-        ]);
-        if (current()) renderAgyAndSteward(agyRes, stewardRes);
-      }
-    } catch (error) {
-      if (current()) statusEl.textContent = error.message || '暂时无法读取小队统计，请稍后重试。';
+      const data = await read(`${base}?days=${windowDays}`, controller);
+      if (current()) render(data);
+    } catch {
+      if (current()) statusEl.textContent = `暂时无法读取近 ${windowDays} 天的本机统计，请刷新重试。`;
     } finally {
       if (current()) refreshBtn.disabled = false;
     }
+  }
+
+  async function loadAgy() {
+    if (!config?.agyStatusEndpoint) return;
+    agyRead?.abort();
+    const controller = agyRead = new AbortController();
+    agyAgents.replaceChildren();
+    agyAgents.hidden = true;
+    agyStatus.replaceChildren(el('p', '正在读取四核编排状态…', 'goal-muted'));
+    try {
+      const data = await read(config.agyStatusEndpoint, controller);
+      if (controller === agyRead && mounted()) renderAgy(data);
+    } catch {
+      if (controller === agyRead && mounted()) agyStatus.replaceChildren(el('p', '暂时无法读取四核编排状态。', 'goal-muted'));
+    }
+  }
+
+  async function loadSteward() {
+    if (!config?.stewardInsightsEndpoint) return;
+    stewardRead?.abort();
+    const controller = stewardRead = new AbortController();
+    stewardBox.classList.remove('has-insights');
+    stewardBox.replaceChildren(el('p', '正在读取旁路管家建议…', 'goal-muted'));
+    try {
+      const data = await read(config.stewardInsightsEndpoint, controller);
+      if (controller === stewardRead && mounted()) renderSteward(data);
+    } catch {
+      if (controller === stewardRead && mounted()) stewardBox.replaceChildren(el('p', '暂时无法读取旁路管家建议。', 'goal-muted'));
+    }
+  }
+
+  function load() {
+    return Promise.all([loadStats(), loadAgy(), loadSteward()]);
   }
 
   syncButtons();

@@ -187,7 +187,7 @@ export function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary
     if (changed) history.replaceState(history.state, '', url);
   };
 
-  function syncNavState(stageActive, label = '团队工单簿') {
+  function syncNavState(stageActive, label = '全部工单') {
     if (!navLedger) return;
     if (stageActive && !taskView.hidden) {
       navTasks?.classList.remove('active');
@@ -207,7 +207,7 @@ export function mountFormalGoalQueue(decisions, root, renewSession, openOrdinary
     }
   }
 
-  function enterStage(label = '团队工单簿') {
+  function enterStage(label = '全部工单') {
     if (!stageRoot) return;
     stageReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     clearOrdinaryFocus?.();

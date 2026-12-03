@@ -64,7 +64,7 @@ class DecisionContractTest(unittest.TestCase):
         stamp = now()
         original = ticket_id + '-original'
         ticket = {
-            'id': ticket_id, 'revision': 4, 'status': 'AWAITING_CLARIFICATION',
+            'id': ticket_id, 'revision': 4, 'status': 'AWAITING_CLARIFICATION', 'allow_model_input': True,
             'question': {'question_id': 'fixture-question'},
             'task_id': None, 'original_request_refs': [original],
         }
@@ -158,6 +158,20 @@ class DecisionContractTest(unittest.TestCase):
         self.assertIn('合成补充说明', response['confirmed']['formatted_clarification_text'])
         self.assertEqual(self.confirm(board)[0], 404)
         self.assertEqual(self.confirm(self.generate()[1]['board'], allow_model_input=True)[0], 400)
+
+    def test_decision_board_requires_original_request_consent_and_open_question(self):
+        self.update_ticket(allow_model_input=False)
+        self.assertEqual(self.generate()[0], 409)
+        self.update_ticket(allow_model_input=True)
+        status, generated = self.generate()
+        self.assertEqual(status, 200, generated)
+        self.update_ticket(needs_model_consent=True)
+        self.assertEqual(self.confirm(generated['board'])[0], 409)
+        self.update_ticket(needs_model_consent=False, question={
+            'question_id': 'fixture-question', 'answer_status': 'ANSWERED',
+        })
+        self.assertEqual(self.confirm(generated['board'])[0], 409)
+        self.assertEqual(self.generate()[0], 409)
 
     def test_rechecks_question_and_blind_contract(self):
         board = self.generate()[1]['board']

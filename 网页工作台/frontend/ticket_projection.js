@@ -1,6 +1,6 @@
 // 团队工单与普通工单状态投影、队列排序、阶段映射与审稿记录提取。
 
-import { blindRequired, canReadInnerRepairs, currentBlindStatus, deliveriesOf } from './blind_visibility.js';
+import { blindRequired, canReadTechnicalReceipts, currentBlindStatus, deliveriesOf } from './blind_visibility.js';
 import { el } from './dom_helpers.js';
 
 export const queues = {
@@ -77,7 +77,7 @@ export function projectGoalRow(row, { allowFreeText = true } = {}) {
   const dispatchPhase = row.execution_phase || view.phase || row.execution?.goal_execution?.assignments?.findLast(a => a.state === 'dispatched')?.phase;
   if (station === 'flight' && phase === 'reviewing' && !Object.hasOwn(view, 'phase')) label = dispatchPhase === 'coordinate' ? '正在协调返工' : '正在独立核验';
   if (station === 'flight' && row.last_verified) reason = row.last_verified;
-  if (station === 'flight' && phase === 'executing' && !Object.hasOwn(view, 'inner_repair_status') && canReadInnerRepairs(row)) {
+  if (station === 'flight' && phase === 'executing' && !Object.hasOwn(view, 'inner_repair_status') && canReadTechnicalReceipts(row)) {
     const assignment = row.execution?.goal_execution?.assignments?.at(-1);
     const repair = assignment?.inner_repairs?.at(-1);
     if (assignment?.state === 'dispatched' && ['repairing', 'rechecking'].includes(repair?.status)) {
@@ -205,7 +205,7 @@ export function sortQueue(rows, station) {
 }
 
 export function projectTeamHandoffs(row) {
-  if (!canReadInnerRepairs(row)) return [];
+  if (!canReadTechnicalReceipts(row)) return [];
   const flow = row.execution?.goal_execution || {};
   const assignments = flow.assignments || [];
   const accepted = new Set((flow.decisions || []).filter(record => record.kind === 'checkpoint_saved')
