@@ -8,6 +8,7 @@ import {
   DEFAULT_TEAM_STORAGE_KEY,
   teamRecipient,
   teamUsesAntigravity,
+  teamUsesCodex,
 } from './team_defaults.js';
 import { mountTeamStatsPanel } from './team_stats_panel.js';
 import { createTemplateStore, mountTemplateBar } from './ticket_templates.js';
@@ -211,8 +212,7 @@ export function mountFormalIntake({
     if (!pendingTeamSubmit) {
       try { choices = effectiveTeamChoices(); } catch {}
     }
-    const google = teamUsesAntigravity(choices);
-    const recipient = teamRecipient(google);
+    const recipient = teamRecipient(choices);
     const label = node('#outer-team-consent-label');
     const selectedRefs = localRefPicker?.getSelected?.() || [];
     const refNote = selectedRefs.length ? `（含 ${selectedRefs.length} 份本机只读参考摘录）` : '';
@@ -494,6 +494,18 @@ export function mountFormalIntake({
       container: statsAnchor,
       request: canaryRequest,
       config,
+      getDefaultsVersion: () => sync.savedVersion ?? sync.editorVersion ?? 0,
+      onDefaultsChanged: result => {
+        if (result && 'saved_defaults' in result) {
+          sync.resetCache();
+          sync.applyAuthoritativeDefaults(result.saved_defaults ?? null, result.saved_defaults_version, {
+            mode: 'save',
+            authoritative: true,
+          });
+          defaultTeamControl?.apply?.(result.saved_defaults ?? null);
+        }
+      },
+      confirmFn,
     });
   }
 
@@ -574,19 +586,21 @@ export function mountFormalIntake({
       reqId = crypto.randomUUID();
       setRequestId(reqId);
     }
+    const choices = explicitSystemDefault ? null : effectiveTeamChoices();
+    const needsCodex = teamUsesCodex(choices);
+    const needsGoogle = teamUsesAntigravity(choices);
     const body = {
       workflow: 'outer',
       name: name || Array.from(rawGoal).slice(0, 80).join(''),
       goal,
       acceptance,
-      allow_model_input: true,
       request_id: reqId,
     };
+    if (needsCodex) body.allow_model_input = true;
     const mode = node('#outer-team-review-mode')?.value || '';
     if (mode) body.team_review_mode = mode;
-    const choices = explicitSystemDefault ? null : effectiveTeamChoices();
     if (choices) body.team_roles = choices;
-    if (teamUsesAntigravity(choices)) body.allow_antigravity_input = true;
+    if (needsGoogle) body.allow_antigravity_input = true;
     pendingTeamSubmit = JSON.parse(JSON.stringify(body));
     pendingTeamDraft = currentTeamDraft();
     return body;

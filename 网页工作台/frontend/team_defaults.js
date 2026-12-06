@@ -4,18 +4,42 @@ import { outerCommandUrl } from './config.js';
 import { el } from './dom_helpers.js';
 import { effortLabels, roleLabels, teamReviewModes } from './ticket_projection.js';
 
+export const CODEX_RUNTIME = 'codex-app-server';
 export const ANTIGRAVITY_RUNTIME = 'antigravity-cli';
+export const DETERMINISTIC_RUNTIME = 'deterministic';
 export const DEFAULT_TEAM_STORAGE_KEY = 'odyssey.team-profile.v1';
+
+const ACTIVE_CLI_ROLES = ['intake', 'acceptance', 'coordinator', 'lead', 'advisor', 'design_advisor', 'implementer', 'reviewer'];
 
 export const teamUsesAntigravity = choices => Object.values(choices || {}).some(
   choice => choice?.runtime === ANTIGRAVITY_RUNTIME,
 );
 
-export const teamRecipient = google => google ? 'Codex 和 Google Antigravity' : 'Codex';
+export function teamUsesCodex(choices) {
+  if (!choices || typeof choices !== 'object') return true;
+  const entries = Object.entries(choices);
+  if (!entries.length) return true;
+  // 只有当所有 8 个外层+内层活跃角色都显式绑定到非 Codex（如全部走 antigravity-cli）时，才完全不调用 Codex。
+  const allActiveBound = ACTIVE_CLI_ROLES.every(role => Boolean(choices[role]?.runtime));
+  if (!allActiveBound) return true;
+  return ACTIVE_CLI_ROLES.some(role => choices[role]?.runtime === CODEX_RUNTIME);
+}
+
+export function teamRecipient(googleOrChoices) {
+  if (typeof googleOrChoices === 'boolean') {
+    return googleOrChoices ? 'Codex 和 Google Antigravity' : 'Codex';
+  }
+  const google = teamUsesAntigravity(googleOrChoices);
+  const codex = teamUsesCodex(googleOrChoices);
+  if (google && !codex) return 'Google Antigravity';
+  if (google && codex) return 'Codex 和 Google Antigravity';
+  return 'Codex';
+}
 
 export const agentLabel = runtime => ({
   'codex-app-server': 'Codex',
   'antigravity-cli': 'Google Antigravity',
+  'deterministic': '本机确定性规则',
 })[runtime] || runtime;
 
 export function mountTeamReviewControl(anchor, initial = '') {
@@ -56,24 +80,31 @@ export function summarizeTeamChoices(choices, catalogue = null) {
       detail: '负责人、执行者、复核者用 GPT‑6.2 Sol，顾问用 GPT‑6.2 Astra',
     };
   }
-  const agents = catalogue?.agents || {};
-  const names = catalogue?.roles || roleLabels;
+  const agents = catalogue?.all_agents || catalogue?.agents || {};
+  const names = catalogue?.all_roles || catalogue?.roles || roleLabels;
   const efforts = catalogue?.efforts || effortLabels;
+  const usesGoogle = teamUsesAntigravity(choices);
+  const usesCodex = teamUsesCodex(choices);
   const describe = ([role, choice]) => {
     const roleName = names[role] || role;
     const agent = agents[choice.runtime];
     const modelName = agent?.models?.[choice.model] || choice.model;
-    const runtimePrefix = choice.runtime === ANTIGRAVITY_RUNTIME ? 'Antigravity · ' : '';
+    const runtimePrefix = choice.runtime === ANTIGRAVITY_RUNTIME ? 'Antigravity · '
+      : (choice.runtime === DETERMINISTIC_RUNTIME ? '' : '');
     const effortText = choice.effort && efforts[choice.effort] ? '（' + efforts[choice.effort] + '）' : '';
     return roleName + '：' + runtimePrefix + modelName + effortText;
   };
   const items = entries.map(describe);
   const head = items.slice(0, 2).join('；');
   const suffix = items.length > 2 ? ' 等 ' + items.length + ' 项' : '';
+  const summaryLabel = (usesGoogle && !usesCodex)
+    ? '全 Antigravity（Ultra 5x · 免 Codex）'
+    : `已自定义小队（${entries.length} 项）`;
   return {
     customized: true,
-    usesGoogle: teamUsesAntigravity(choices),
-    label: '已自定义小队（' + entries.length + ' 项）',
+    usesGoogle,
+    usesCodex,
+    label: summaryLabel,
     detail: head + suffix,
   };
 }
@@ -100,13 +131,18 @@ export function mountTeamProfileControl(anchor, loadOptions, {
   save.hidden = true;
   const feedback = el('p', null, 'goal-muted team-profile-feedback');
   feedback.setAttribute('role', 'status');
+  const presetBar = el('div', null, 'team-preset-bar');
+  presetBar.hidden = true;
+  const groupGrid = el('div', null, 'team-group-grid');
+  groupGrid.hidden = true;
   const rows = el('div', null, 'team-profile-rows');
   const actions = el('div', null, 'team-profile-actions');
   actions.append(reset, save);
   panel.hidden = true;
-  panel.append(summary, status, rows, actions, feedback);
+  panel.append(summary, status, presetBar, groupGrid, rows, actions, feedback);
   anchor.after(panel);
   const fields = new Map();
+  const groupControls = new Map();
   const unavailableMessage = '部分选项当前不可用。请为相应角色重新选择。';
   let loadPromise = null, saving = false, pending = initial, loadedOptions = null, userEdited = false, localUnsynced = false, editVersion = 0, loadState = 'idle';
   const unresolved = new Set();
@@ -115,10 +151,19 @@ export function mountTeamProfileControl(anchor, loadOptions, {
     if (!fields.size) return pending;
     const result = {};
     for (const [role, { runtime, model, effort, defaults }] of fields) {
-      if (runtime.value === defaults.runtime && model.value === defaults.model && !effort.value) continue;
+      const sameDefault = runtime.value === defaults.runtime && model.value === defaults.model
+        && (!effort.value || effort.value === defaults.effort);
+      if (sameDefault && !defaults.alwaysEmitWhenMixed) continue;
       result[role] = { runtime: runtime.value, model: model.value, effort: effort.value };
     }
     return Object.keys(result).length ? result : null;
+  };
+  const syncGroupControls = () => {
+    for (const [, ctrl] of groupControls) {
+      const first = fields.get(ctrl.roles[0]);
+      if (!first) continue;
+      ctrl.syncFromFields();
+    }
   };
   const isDirty = () => Boolean(userEdited || saving || (onSave && localUnsynced));
   const invalid = () => unresolved.size || [...fields.values()].some(field => !field.model.value);
@@ -159,13 +204,59 @@ export function mountTeamProfileControl(anchor, loadOptions, {
   };
   const fill = (select, options) => select.replaceChildren(...options.map(([value, name]) => new Option(name, value)));
   const buildFields = options => {
+    presetBar.replaceChildren();
+    groupGrid.replaceChildren();
     rows.replaceChildren();
     fields.clear();
-    const { roles, role_descriptions: descriptions = {}, defaults, efforts, agents } = options;
+    groupControls.clear();
+
+    const useUnified = Boolean(options.all_roles && options.all_agents);
+    const roles = useUnified ? options.all_roles : options.roles;
+    const descriptions = useUnified ? (options.all_role_descriptions || {}) : (options.role_descriptions || {});
+    const agents = useUnified ? options.all_agents : options.agents;
+    const { defaults, efforts, outer_defaults: outerDefaults = {}, steward_default: stewardDefault = null } = options;
+
+    // 1. 一键引擎预设栏（全 Codex / 全 Antigravity / 跨软件混搭）
+    if (Array.isArray(options.presets) && options.presets.length) {
+      presetBar.append(el('span', '一键引擎预设：', 'team-preset-label'));
+      for (const preset of options.presets) {
+        const btn = el('button', preset.label, 'team-preset-btn');
+        btn.type = 'button';
+        btn.disabled = !preset.available;
+        btn.title = preset.description || '';
+        btn.dataset.teamPreset = preset.id;
+        btn.addEventListener('click', () => {
+          if (saving || !preset.selections) return;
+          userEdited = true;
+          editVersion += 1;
+          apply(preset.selections);
+          feedback.textContent = `已套用预设「${preset.label}」，请点击「保存默认小队」生效。`;
+          panel.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        presetBar.append(btn);
+      }
+      presetBar.hidden = false;
+    } else {
+      presetBar.hidden = true;
+    }
+
+    const roleContainer = Array.isArray(options.role_groups) && options.role_groups.length
+      ? (() => {
+          const adv = el('details', null, 'team-profile-advanced');
+          adv.append(el('summary', `高级微调：展开全部 ${Object.keys(roles).length} 个独立角色`));
+          const inner = el('div', null, 'team-profile-advanced-rows');
+          adv.append(inner);
+          rows.append(adv);
+          return inner;
+        })()
+      : rows;
+
     for (const [role, name] of Object.entries(roles)) {
       const runtime = el('select'), model = el('select'), effort = el('select');
-      const defaultModel = defaults.roles[role];
-      const defaultRuntime = defaults.role_runtimes?.[role] || defaults.runtime;
+      const outerBase = outerDefaults[role];
+      const defaultModel = outerBase ? outerBase.model : (role === 'steward' && stewardDefault ? stewardDefault.model : defaults.roles[role]);
+      const defaultRuntime = outerBase ? outerBase.runtime : (role === 'steward' && stewardDefault ? stewardDefault.runtime : (defaults.role_runtimes?.[role] || defaults.runtime));
+      const defaultEffortVal = outerBase ? outerBase.effort : (role === 'steward' && stewardDefault ? stewardDefault.effort : (defaults.efforts?.[role] || ''));
       const row = el('section', null, 'team-profile-role');
       row.dataset.teamRole = role;
       row.setAttribute('role', 'group');
@@ -178,20 +269,24 @@ export function mountTeamProfileControl(anchor, loadOptions, {
       fill(runtime, roleAgents.map(([id, agent]) => [id, agent.label]));
       const updateEffort = selected => {
         const agent = agents[runtime.value];
-        const available = agent.model_efforts?.[model.value] || (model.value ? agent.efforts : []);
+        const available = agent?.model_efforts?.[model.value] || (model.value ? (agent?.efforts || []) : []);
         const inherit = runtime.value === defaultRuntime;
-        const defaultEffort = role === 'lead' ? '按任务选择' : efforts[defaults.efforts[role]];
+        const defaultEffortText = role === 'lead' ? '按任务选择' : (efforts[defaultEffortVal] || '默认');
         fill(effort, [
-          ...(inherit ? [['', defaultEffort + '（默认）']] : []),
-          ...available.map(value => [value, efforts[value]]),
+          ...(inherit && role in (options.roles || {}) ? [['', defaultEffortText + '（默认）']] : []),
+          ...available.map(value => [value, efforts[value] || value]),
         ]);
         effort.disabled = Boolean(saving || !model.value);
         if (selected !== undefined && [...effort.options].some(option => option.value === selected)) effort.value = selected;
+        else if (inherit && defaultEffortVal && [...effort.options].some(option => option.value === defaultEffortVal) && !(role in (options.roles || {}))) {
+          effort.value = defaultEffortVal;
+        }
       };
       const updateAgent = (selected, selectedEffort) => {
         const agent = agents[runtime.value];
-        const models = Object.entries(agent.models);
-        const available = selected === undefined || Object.hasOwn(agent.models, selected);
+        if (!agent) return false;
+        const models = Object.entries(agent.models || {});
+        const available = selected === undefined || Object.hasOwn(agent.models || {}, selected);
         fill(model, [
           ...(!models.length || !available ? [['', models.length ? '请选择模型' : '当前无可用模型']] : []),
           ...models,
@@ -207,11 +302,11 @@ export function mountTeamProfileControl(anchor, loadOptions, {
         if (selected !== undefined && available) model.value = selected;
         else if (runtime.value === defaultRuntime && available) model.value = defaultModel;
         updateEffort(selectedEffort);
-        return available && (selectedEffort === undefined || effort.value === selectedEffort);
+        return available && (selectedEffort === undefined || effort.value === selectedEffort || (selectedEffort === '' && effort.value === defaultEffortVal));
       };
       const recordRoleDraft = () => {
         const next = { ...(pending || {}) };
-        if (runtime.value === defaultRuntime && model.value === defaultModel && !effort.value) {
+        if (runtime.value === defaultRuntime && model.value === defaultModel && (!effort.value || effort.value === defaultEffortVal)) {
           delete next[role];
         } else {
           next[role] = { runtime: runtime.value, model: model.value, effort: effort.value };
@@ -224,6 +319,7 @@ export function mountTeamProfileControl(anchor, loadOptions, {
         updateAgent();
         unresolved.delete(role);
         recordRoleDraft();
+        syncGroupControls();
         refresh();
       });
       model.addEventListener('input', () => {
@@ -232,6 +328,7 @@ export function mountTeamProfileControl(anchor, loadOptions, {
         updateEffort();
         unresolved.delete(role);
         recordRoleDraft();
+        syncGroupControls();
         refresh();
       });
       effort.addEventListener('input', () => {
@@ -239,11 +336,90 @@ export function mountTeamProfileControl(anchor, loadOptions, {
         editVersion += 1;
         unresolved.delete(role);
         recordRoleDraft();
+        syncGroupControls();
         refresh();
       });
       row.append(labelSelect('Agent', runtime), labelSelect('模型', model), labelSelect('推理强度', effort));
-      rows.append(row);
-      fields.set(role, { runtime, model, effort, defaults: { runtime: defaultRuntime, model: defaultModel }, updateAgent });
+      roleContainer.append(row);
+      fields.set(role, {
+        runtime, model, effort,
+        defaults: { runtime: defaultRuntime, model: defaultModel, effort: defaultEffortVal },
+        updateAgent,
+      });
+    }
+
+    // 2. 4 大核心分组卡片 + 旁路管家（用户默认看到的主路由视图）
+    if (Array.isArray(options.role_groups) && options.role_groups.length) {
+      for (const grp of options.role_groups) {
+        const memberRoles = (grp.roles || []).filter(r => fields.has(r));
+        if (!memberRoles.length) continue;
+        const card = el('article', null, 'team-group-card');
+        card.dataset.roleGroup = grp.id;
+        const head = el('div', null, 'team-group-head');
+        head.append(el('strong', grp.label), el('small', grp.description || '', 'goal-muted'));
+        const gRuntime = el('select'), gModel = el('select'), gEffort = el('select');
+        const primaryRole = memberRoles[0];
+        const roleAgents = Object.entries(agents).filter(([, agent]) => agent.roles.includes(primaryRole));
+        fill(gRuntime, roleAgents.map(([id, agent]) => [id, agent.label]));
+        const gMeta = el('small', '', 'goal-muted team-group-meta');
+
+        const syncFromFields = () => {
+          const runtimes = new Set(memberRoles.map(r => fields.get(r).runtime.value));
+          const models = new Set(memberRoles.map(r => fields.get(r).model.value));
+          const first = fields.get(primaryRole);
+          gRuntime.value = first.runtime.value;
+          const ag = agents[gRuntime.value];
+          const availModels = Object.entries(ag?.models || {});
+          fill(gModel, availModels.length ? availModels : [['', '当前无可用模型']]);
+          if (Object.hasOwn(ag?.models || {}, first.model.value)) gModel.value = first.model.value;
+          const availEffs = ag?.model_efforts?.[gModel.value] || (gModel.value ? (ag?.efforts || []) : []);
+          fill(gEffort, availEffs.map(v => [v, efforts[v] || v]));
+          if ([...gEffort.options].some(o => o.value === first.effort.value)) gEffort.value = first.effort.value;
+          gMeta.textContent = (runtimes.size > 1 || models.size > 1)
+            ? '组内子角色已分别微调（展开下方高级微调可逐项查看）'
+            : `同步控制：${memberRoles.map(r => roles[r] || r).join('、')}`;
+        };
+
+        const applyGroupChange = (targetRuntime, targetModel, targetEffort) => {
+          userEdited = true;
+          editVersion += 1;
+          for (const r of memberRoles) {
+            const f = fields.get(r);
+            f.runtime.value = targetRuntime;
+            f.updateAgent(targetModel, targetEffort);
+            unresolved.delete(r);
+          }
+          pending = choices();
+          syncFromFields();
+          refresh();
+          panel.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+
+        gRuntime.addEventListener('input', () => {
+          const ag = agents[gRuntime.value];
+          const firstModel = Object.keys(ag?.models || {})[0] || '';
+          const firstEff = (ag?.model_efforts?.[firstModel] || ag?.efforts || [''])[0] || '';
+          applyGroupChange(gRuntime.value, firstModel, firstEff);
+        });
+        gModel.addEventListener('input', () => {
+          const ag = agents[gRuntime.value];
+          const availEffs = ag?.model_efforts?.[gModel.value] || ag?.efforts || [''];
+          const nextEff = availEffs.includes(gEffort.value) ? gEffort.value : availEffs[0];
+          applyGroupChange(gRuntime.value, gModel.value, nextEff);
+        });
+        gEffort.addEventListener('input', () => {
+          applyGroupChange(gRuntime.value, gModel.value, gEffort.value);
+        });
+
+        const controlsRow = el('div', null, 'team-group-controls');
+        controlsRow.append(labelSelect('引擎', gRuntime), labelSelect('模型', gModel), labelSelect('强度', gEffort));
+        card.append(head, controlsRow, gMeta);
+        groupGrid.append(card);
+        groupControls.set(grp.id, { roles: memberRoles, syncFromFields });
+      }
+      groupGrid.hidden = !groupGrid.children.length;
+    } else {
+      groupGrid.hidden = true;
     }
   };
   const load = async ({ force = false } = {}) => {
@@ -324,6 +500,7 @@ export function mountTeamProfileControl(anchor, loadOptions, {
       }
       if (!field.updateAgent(choice?.model, choice?.effort)) unresolved.add(role);
     }
+    syncGroupControls();
     refresh();
   };
   reset.addEventListener('click', () => {

@@ -1212,3 +1212,123 @@ body:has(.goal-formal) > .mast nav a[href="/workbench"] { background: #edf3f8; }
   font-size: .875rem;
 }
 .goal-steward-panel { margin-top: 12px; }
+
+/* 双 CLI 平权状态条、一键引擎预设、4 组路由卡片与管家确认操作 */
+.dual-cli-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 8px 6px;
+}
+.dual-cli-pill {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 99px;
+  border: 1px solid #cadce6;
+  background: #f5fafd;
+  font-size: .82rem;
+  color: #1c3a4b;
+}
+.dual-cli-pill.is-online {
+  border-color: #9ecbb6;
+  background: #eff9f4;
+  color: #17523a;
+}
+.dual-cli-pill.is-offline {
+  border-color: #dfcec0;
+  background: #fcf7f2;
+  color: #6b4b32;
+}
+.team-preset-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--team-line, #dbe5eb);
+}
+.team-preset-label {
+  font-size: .82rem;
+  font-weight: 700;
+  color: var(--team-muted, #4f6675);
+}
+.team-preset-btn {
+  min-height: 36px;
+  padding: 5px 12px;
+  border: 1px solid #c3d6e2;
+  border-radius: 99px;
+  background: #fff;
+  color: #1c445c;
+  font-size: .82rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+.team-preset-btn:hover:not(:disabled) { background: #edf5fa; border-color: #8cb5ce; }
+.team-preset-btn:disabled { opacity: .48; cursor: not-allowed; }
+.team-group-grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  padding-block: 12px;
+}
+.team-group-card {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--team-line, #dbe5eb);
+  border-radius: 11px;
+  background: #fbfdfe;
+  min-width: 0;
+}
+.team-group-head { display: grid; gap: 2px; }
+.team-group-head strong { font-size: .92rem; color: var(--team-ink, #16303d); }
+.team-group-controls {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
+}
+.team-group-controls label {
+  display: grid;
+  gap: 3px;
+  font-size: .75rem;
+  color: var(--team-muted, #4f6675);
+  min-width: 0;
+}
+.team-group-controls select {
+  width: 100%;
+  min-height: 38px;
+  padding: 5px 8px;
+  border: 1px solid var(--team-line, #dbe5eb);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--team-ink, #16303d);
+  font: inherit;
+  font-size: .83rem;
+}
+.team-group-meta { font-size: .75rem; overflow-wrap: anywhere; }
+.team-profile-advanced {
+  margin-block: 4px 8px;
+  border-top: 1px dashed var(--team-line, #dbe5eb);
+  padding-top: 8px;
+}
+.team-profile-advanced > summary {
+  cursor: pointer;
+  font-size: .84rem;
+  font-weight: 650;
+  color: #26546f;
+  padding: 6px 0;
+}
+.steward-insight-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-block: 4px;
+}
+.steward-insight-copy { flex: 1 1 16rem; min-width: 0; }
+.steward-item-actions { display: flex; flex-wrap: wrap; gap: 6px; flex: none; }
+.steward-action-feedback:empty { display: none; }
