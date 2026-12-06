@@ -95,7 +95,7 @@ def source_only(formal):
             elif relative.parts == ('frontend',):
                 allowed = entry.is_file() and entry.suffix in ('.js', '.css')
             elif relative.parts == ('superagent',) and entry.is_dir():
-                allowed = name == 'agy_sdk'
+                allowed = name in ('agy_sdk', 'drivers')
             elif relative.parts == ('vendor',):
                 allowed = entry.is_file() and (entry.suffix == '.js' or name == 'THREE-LICENSE.txt')
             else:

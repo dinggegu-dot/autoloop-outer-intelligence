@@ -19,7 +19,7 @@ from .outer_model import (
     ACCEPTANCE_SCHEMA, INTAKE_SCHEMA, TEAM_ACCEPTANCE_SCHEMA, TEAM_INTAKE_SCHEMA, REQUIREMENT_SOURCES, CodexOuterModel, CodexTicketTeamModel, ModelFailure, role_invoke,
 )
 from .outer_verification import ROUTER_TEAM, requires_independent_evidence
-from .team_profiles import new_team_profile, supported as supported_team, uses_antigravity
+from .team_profiles import UNIFIED_CLI_PARITY_VERSION, new_team_profile, supported as supported_team, uses_antigravity, uses_codex
 from .ticket_rounds import changes_old_requirement, round_view, start_round, verified_input
 
 
@@ -992,10 +992,14 @@ class OuterIntake:
             if not supported_team(frozen):
                 raise Problem('无法识别本单的小队配置', 409)
             if uses_antigravity(frozen):
-                if (event['source'] != 'web' or request.get('allow_model_input') is not True
-                        or request.get('allow_antigravity_input') is not True):
+                needs_codex = uses_codex(frozen)
+                if (event['source'] != 'web'
+                        or request.get('allow_antigravity_input') is not True
+                        or (needs_codex and request.get('allow_model_input') is not True)):
                     raise Problem('请先确认本单的 Google Antigravity 资料发送范围', 409)
                 ticket['allow_antigravity_input'] = True
+                if not needs_codex:
+                    ticket['allow_model_input'] = True
             ticket['ticket_team'] = {'id': ticket_id, 'workflow_profile': ROUTER_TEAM}
             ticket['coordinator_profile'] = 'scoped-v1'
             ticket['approval_terms'].update(execution_profile=frozen, execution_model=frozen['roles']['lead'],
@@ -1065,6 +1069,9 @@ class OuterIntake:
         if ticket and (team := ticket.get('ticket_team')):
             context.update(ticket_team=team, workflow_profile=ROUTER_TEAM,
                            team_review_mode=ticket['approval_terms'].get('team_review_mode'))
+            profile = ticket.get('approval_terms', {}).get('execution_profile')
+            if isinstance(profile, dict) and profile.get('version') == UNIFIED_CLI_PARITY_VERSION:
+                context['execution_profile'] = profile
             proposal_owner = _proposal_direction(message, event['source'])
             if proposal_owner:
                 context['proposal_request'] = proposal_owner

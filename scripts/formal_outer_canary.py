@@ -155,18 +155,24 @@ def query_value(query, field):
 
 
 def valid_team_roles(value):
-    return (isinstance(value, dict) and 1 <= len(value) <= 5
+    return (isinstance(value, dict) and 1 <= len(value) <= 12
             and all(isinstance(role, str) and re.fullmatch(r'[a-z_]{1,24}', role)
                     and isinstance(choice, dict) and set(choice) == {'runtime', 'model', 'effort'}
-                    and all(isinstance(item, str) and re.fullmatch(r'[a-z0-9._-]{0,48}', item)
+                    and all(isinstance(item, str) and re.fullmatch(r'[a-z0-9._-]{0,64}', item)
                             for item in choice.values())
                     for role, choice in value.items()))
 
 
 def valid_custom_order(body):
-    required = ORDER_TEXT_LIMITS.keys() | {"workflow", "request_id", CONSENT}
-    return (isinstance(body, dict) and required <= body.keys() <= required | {"team_review_mode", "team_roles", GOOGLE_CONSENT}
-            and body["workflow"] == "outer" and body[CONSENT] is True
+    base_required = ORDER_TEXT_LIMITS.keys() | {"workflow", "request_id"}
+    allowed_keys = base_required | {CONSENT, GOOGLE_CONSENT, "team_review_mode", "team_roles"}
+    has_consent = (
+        (CONSENT in body and body[CONSENT] is True)
+        or (GOOGLE_CONSENT in body and body[GOOGLE_CONSENT] is True and "team_roles" in body)
+    )
+    return (isinstance(body, dict) and base_required <= body.keys() <= allowed_keys
+            and body["workflow"] == "outer" and has_consent
+            and (CONSENT not in body or body[CONSENT] is True)
             and (GOOGLE_CONSENT not in body or body[GOOGLE_CONSENT] is True)
             and canonical_uuid(body["request_id"])
             and body["request_id"] not in (SYNTHETIC_ORDER["request_id"], TEAM_ORDER["request_id"])
