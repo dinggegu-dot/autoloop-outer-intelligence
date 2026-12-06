@@ -1,4 +1,6 @@
 """由安装包登记角色档案。工单冻结已批准的版本，正文不能指定模型或可执行程序。"""
+from __future__ import annotations
+
 from copy import deepcopy
 
 
