@@ -76,9 +76,11 @@ def executable():
         return None
     override = os.environ.get('AUTOLOOP_ANTIGRAVITY_EXECUTABLE')
     path = Path(override) if override else _owner_home() / '.local/share/autoloop/antigravity/agy'
-    if not path.is_absolute() or not path.is_file() or not os.access(path, os.X_OK):
+    if not path.is_absolute():
         return None
     try:
+        if not path.is_file() or not os.access(path, os.X_OK):
+            return None
         info = path.stat()
     except OSError:
         return None
@@ -151,7 +153,8 @@ def available_models():
                     env=_environment(staging), cwd=staging, stdin=subprocess.DEVNULL,
                     capture_output=True, text=True, timeout=8, check=True,
                 )
-                models = _model_aliases(listing.stdout)
+                from .drivers.agy_driver import parse_agy_models_output
+                models = parse_agy_models_output(listing.stdout)['efforts'] or _model_aliases(listing.stdout)
             except (OSError, subprocess.SubprocessError):
                 models = {}
         _model_cache[program] = (time.monotonic() + (60 if models else 8), models)

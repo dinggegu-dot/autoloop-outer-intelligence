@@ -198,8 +198,9 @@ def draft_read_recorded(tools, files, paths, *, antigravity=False):
     observed = set()
     if not isinstance(tools,list):
         return False
+    accepted_names = ('antigravity_context', 'antigravity_read_file', 'antigravity_view_file') if antigravity else ('shell',)
     for tool in tools:
-        if (not isinstance(tool,dict) or tool.get('name') != ('antigravity_context' if antigravity else 'shell')
+        if (not isinstance(tool,dict) or tool.get('name') not in accepted_names
                 or tool.get('settled') is not True or tool.get('paired') is not True
                 or tool.get('status') != 'completed' or tool.get('exit_code') != 0
                 or not isinstance(tool.get('candidate_reads'),list)):
