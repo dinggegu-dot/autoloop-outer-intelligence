@@ -1,26 +1,26 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1150" width="1280" height="1150" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
 <title id="title">Autoloop 的工单怎么跑</title>
-<desc id="desc">桌面原单从本机决策板预览、澄清送模许可和单独批准进入现役执行，最后核对版本与成果。中段展示可单独验证的 AGY 编排适配器。</desc>
+<desc id="desc">桌面原单从本机决策板预览、按厂商许可送模与另行批准进入双 CLI 平权执行，支持独占 worktree 并行改码与只读沙箱复核，最后在原单核对版本与复盘。</desc>
 <defs>
   <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L10 5L0 10Z" fill="#486674"/></marker>
 </defs>
 <g font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
   <rect x="0" y="0" width="1280" height="1150" fill="#f3f6f7"/>
   <text x="48" y="80" font-size="48" font-weight="700" fill="#17313e">Autoloop 的工单怎么跑</text>
-  <text x="50" y="126" font-size="22" font-weight="400" fill="#3d5a68">桌面原单处理澄清和批准。飞书负责提醒。中段展示 AGY 编排适配器。</text>
+  <text x="50" y="126" font-size="22" font-weight="400" fill="#3d5a68">桌面原单处理澄清与动态厂商授权，飞书负责提醒；执行层由 Codex 与 Antigravity 双 CLI 平权驱动。</text>
 
   <!-- Section 1 -->
   <rect x="38" y="162" width="1204" height="218" rx="18" fill="#fbfcfc" stroke="#cfdee3" stroke-width="1.4"/>
   <rect x="39" y="163" width="1202" height="58" rx="17" fill="#e6eef8"/>
   <rect x="39" y="198" width="1202" height="22" fill="#e6eef8"/>
   <text x="62" y="201" font-size="27" font-weight="700" fill="#28578a">执行前 · 桌面原单和澄清预览</text>
-  <text x="1218" y="200" font-size="18" fill="#3d5a68" text-anchor="end">本机规则预览 · 本单澄清送模许可 · 另行批准</text>
+  <text x="1218" y="200" font-size="18" fill="#3d5a68" text-anchor="end">本机规则预览 · 按厂商确认许可 · 另行批准</text>
 
   <g>
     <rect x="62" y="244" width="340" height="112" rx="14" fill="#e9f0f2" stroke="#aec3cd" stroke-width="1.4"/>
     <text x="80" y="279" font-size="23" font-weight="700" fill="#2b5062">模板建单与参考资料</text>
     <text x="80" y="310" font-size="18.5" fill="#3d5a68">按需附上本机只读参考，</text>
-    <text x="80" y="337" font-size="18.5" fill="#3d5a68">明确本单资料的发送许可。</text>
+    <text x="80" y="337" font-size="18.5" fill="#3d5a68">按实际选用厂商确认发送许可。</text>
   </g>
   <g>
     <rect x="470" y="244" width="340" height="112" rx="14" fill="#e6eef8" stroke="#9cb7d7" stroke-width="1.4"/>
@@ -41,27 +41,27 @@
   <rect x="38" y="408" width="1204" height="385" rx="18" fill="#fbfcfc" stroke="#cfdee3" stroke-width="1.4"/>
   <rect x="39" y="409" width="1202" height="58" rx="17" fill="#e5f1eb"/>
   <rect x="39" y="444" width="1202" height="22" fill="#e5f1eb"/>
-  <text x="62" y="447" font-size="24.5" font-weight="700" fill="#176457">独立验证 · AGY 编排适配器（合成回调验证）</text>
-  <text x="1218" y="446" font-size="16.5" fill="#3d5a68" text-anchor="end">现役派工继续走工作台。下方为单独验证的调度流程</text>
+  <text x="62" y="447" font-size="24.5" font-weight="700" fill="#176457">执行中 · 双 CLI 平权驱动与影子交叉核验</text>
+  <text x="1218" y="446" font-size="16.5" fill="#3d5a68" text-anchor="end">Codex CLI 与 Antigravity CLI 统一驱动，免独立 API Key</text>
 
   <g>
     <rect x="62" y="552" width="340" height="118" rx="14" fill="#e6eef8" stroke="#9cb7d7" stroke-width="1.4"/>
     <text x="80" y="588" font-size="23" font-weight="700" fill="#28578a">工作包依赖图 DAG</text>
     <text x="80" y="619" font-size="18.5" fill="#3d5a68">校验无环与并行写域冲突，</text>
-    <text x="80" y="647" font-size="18.5" fill="#3d5a68">等前置工作包完成后再调度。</text>
+    <text x="80" y="647" font-size="18.5" fill="#3d5a68">大仓库自动切换隔离 worktree。</text>
   </g>
   <g>
     <rect x="470" y="490" width="340" height="111" rx="14" fill="#e5f1eb" stroke="#9cbeae" stroke-width="1.4"/>
-    <text x="488" y="526" font-size="23" font-weight="700" fill="#176457">Worker 工作包</text>
-    <text x="488" y="557" font-size="18.5" fill="#3d5a68">回调用于模拟独立工作包。</text>
-    <text x="488" y="584" font-size="18.5" fill="#3d5a68">SDK 默认限制工作区工具。</text>
+    <text x="488" y="526" font-size="23" font-weight="700" fill="#176457">Worker 独占域执行</text>
+    <text x="488" y="557" font-size="18.5" fill="#3d5a68">Codex / AGY 原生沙箱改码自测，</text>
+    <text x="488" y="584" font-size="18.5" fill="#3d5a68">S2 Seatbelt 仅放行当前工作区。</text>
   </g>
   <g>
     <rect x="470" y="627" width="340" height="143" rx="14" fill="#f0ebf6" stroke="#c0aed3" stroke-width="1.4"/>
     <text x="488" y="663" font-size="23" font-weight="700" fill="#645281">影子取证 Verifier</text>
-    <text x="488" y="694" font-size="18.5" fill="#3d5a68">独立回调可与执行并行预热，</text>
-    <text x="488" y="722" font-size="18.5" fill="#3d5a68">接收结果后由核验回调检查，</text>
-    <text x="488" y="750" font-size="18.5" fill="#3d5a68">实际等待取决于回调耗时。</text>
+    <text x="488" y="694" font-size="18.5" fill="#3d5a68">由宿主预热并以只读沙箱检查，</text>
+    <text x="488" y="722" font-size="18.5" fill="#3d5a68">支持跨厂商复核已交付工作包，</text>
+    <text x="488" y="750" font-size="18.5" fill="#3d5a68">输出带哈希读证的结构化报告。</text>
   </g>
   <g>
     <rect x="878" y="552" width="340" height="118" rx="14" fill="#e5f1eb" stroke="#9cbeae" stroke-width="1.4"/>
@@ -79,7 +79,7 @@
   <rect x="39" y="821" width="1202" height="58" rx="17" fill="#faf2e5"/>
   <rect x="39" y="856" width="1202" height="22" fill="#faf2e5"/>
   <text x="62" y="859" font-size="27" font-weight="700" fill="#775221">执行后 · 原单验收、PR 审计与复盘</text>
-  <text x="1218" y="858" font-size="18" fill="#3d5a68" text-anchor="end">版本 Diff 与原文退回 · 小队统计 · 编排候选分析</text>
+  <text x="1218" y="858" font-size="18" fill="#3d5a68" text-anchor="end">版本 Diff 与原文退回 · 小队统计 · 推荐路由采纳</text>
 
   <g>
     <rect x="62" y="902" width="340" height="118" rx="14" fill="#faf2e5" stroke="#cfb18b" stroke-width="1.4"/>
@@ -90,25 +90,25 @@
   <g>
     <rect x="470" y="902" width="340" height="118" rx="14" fill="#e5f1eb" stroke="#9cbeae" stroke-width="1.4"/>
     <text x="488" y="938" font-size="23" font-weight="700" fill="#176457">原单归档与 PR 审计</text>
-    <text x="488" y="969" font-size="18.5" fill="#3d5a68">核对 SHA-256。开发单推后</text>
-    <text x="488" y="997" font-size="18.5" fill="#3d5a68">从原单复制 Codex 审计指令。</text>
+    <text x="488" y="969" font-size="18.5" fill="#3d5a68">核对 SHA-256。开发单推送后</text>
+    <text x="488" y="997" font-size="18.5" fill="#3d5a68">集中审计 PR 意见并核对修复。</text>
   </g>
   <g>
     <rect x="878" y="902" width="340" height="118" rx="14" fill="#f0ebf6" stroke="#c0aed3" stroke-width="1.4"/>
-    <text x="896" y="938" font-size="23" font-weight="700" fill="#645281">Steward 分析适配器</text>
-    <text x="896" y="969" font-size="18.5" fill="#3d5a68">从退回和审计意见提取候选，</text>
-    <text x="896" y="997" font-size="18.5" fill="#3d5a68">供本人核对后决定是否采纳。</text>
+    <text x="896" y="938" font-size="23" font-weight="700" fill="#645281">旁路管家 Steward</text>
+    <text x="896" y="969" font-size="18.5" fill="#3d5a68">汇总退回批注与小队统计，</text>
+    <text x="896" y="997" font-size="18.5" fill="#3d5a68">支持本人确认后采纳推荐路由。</text>
   </g>
   <polyline points="402,961 470,961" fill="none" stroke="#486674" stroke-width="2.2" marker-end="url(#arrow)"/>
-  <text x="63" y="1054" font-size="18" fill="#3d5a68">现役工单沿用既有派工和验收流程。模型、权限与耗时以实际执行与回执为准。</text>
+  <text x="63" y="1054" font-size="18" fill="#3d5a68">外层接单、内层编码与独立复核均可自由切换 Codex 或 Antigravity，复用本机订阅且零独立 API 费。</text>
 
   <path d="M48 1094H1232" stroke="#cfdee3"/>
   <rect x="49" y="1112" width="15" height="15" rx="3" fill="#e6eef8" stroke="#9cb7d7" stroke-width="1.4"/>
   <text x="74" y="1125" font-size="17" fill="#28578a">桌面原单与提交</text>
   <rect x="299" y="1112" width="15" height="15" rx="3" fill="#e5f1eb" stroke="#9cbeae" stroke-width="1.4"/>
-  <text x="324" y="1125" font-size="17" fill="#176457">已批准的执行与归档</text>
+  <text x="324" y="1125" font-size="17" fill="#176457">双 CLI 执行与归档</text>
   <rect x="579" y="1112" width="15" height="15" rx="3" fill="#f0ebf6" stroke="#c0aed3" stroke-width="1.4"/>
-  <text x="604" y="1125" font-size="17" fill="#645281">适配器与候选分析</text>
+  <text x="604" y="1125" font-size="17" fill="#645281">影子复核与旁路管家</text>
   <rect x="879" y="1112" width="15" height="15" rx="3" fill="#faf2e5" stroke="#cfb18b" stroke-width="1.4"/>
   <text x="904" y="1125" font-size="17" fill="#775221">澄清预览与独立验收</text>
 </g>

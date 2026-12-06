@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1240" width="1280" height="1240" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
 <title id="title">本机复杂任务确认漏斗与决策断面对比</title>
-<desc id="desc">桌面本机使用规则和固定对比示例预览决策板。选择填入本单澄清，送模与执行分别确认。在线对比适配器需本次输入授权。正式盲评使用独立锁票流程。</desc>
+<desc id="desc">桌面本机使用规则和固定对比示例预览决策板。选择填入本单澄清，按所选厂商确认送模许可并另行批准执行。在线断面对比支持双 CLI 结构化推演。正式盲评使用独立锁票流程。</desc>
 <defs>
   <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L10 5L0 10Z" fill="#486674"/></marker>
   <marker id="arrow-green" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L10 5L0 10Z" fill="#176457"/></marker>
@@ -84,7 +84,7 @@
   <rect x="39" y="713" width="1202" height="58" rx="17" fill="#e5f1eb"/>
   <rect x="39" y="748" width="1202" height="23" fill="#e5f1eb"/>
   <text x="64" y="751" font-size="26" font-weight="700" fill="#176457">二、方案对比的三种入口</text>
-  <text x="1216" y="750" font-size="16.5" fill="#3d5a68" text-anchor="end">本机规则、在线适配器与正式盲评</text>
+  <text x="1216" y="750" font-size="16.5" fill="#3d5a68" text-anchor="end">本机规则、双 CLI 断面与正式盲评</text>
 
   <!-- Tier 1: Routine Skip -->
   <rect x="64" y="796" width="248" height="380" rx="14" fill="#f3f8f6" stroke="#9cbeae" stroke-width="1.4"/>
@@ -101,7 +101,7 @@
 
   <!-- Tier 2: Parallel Spec-Slice Contrast -->
   <rect x="334" y="796" width="644" height="380" rx="14" fill="#fbfcfc" stroke="#9cb7d7" stroke-width="1.5"/>
-  <text x="354" y="832" font-size="20" font-weight="700" fill="#28578a">在线断面对比 · 独立 SDK 适配器</text>
+  <text x="354" y="832" font-size="20" font-weight="700" fill="#28578a">在线断面对比 · 双 CLI 结构化推演</text>
 
   <!-- Two parallel proposers -->
   <rect x="354" y="856" width="256" height="104" rx="11" fill="#e6eef8" stroke="#789ccc" stroke-width="1.4"/>
@@ -128,7 +128,7 @@
   <text x="700" y="1017" font-size="14.5" font-weight="700" fill="#a44930">分歧 → 提炼至多 3 条差异</text>
   <text x="700" y="1037" font-size="13.5" fill="#3d5a68">供决策板呈现选项</text>
 
-  <text x="354" y="1136" font-size="14.5" font-weight="700" fill="#28578a">桌面预览使用本机规则。在线适配器须取得本次模型输入授权。</text>
+  <text x="354" y="1136" font-size="14.5" font-weight="700" fill="#28578a">桌面预览使用本机规则。在线断面对比须按实际厂商取得本次模型输入授权。</text>
 
   <!-- Tier 3: Opt-in Parallel Blind Review -->
   <rect x="1000" y="796" width="216" height="380" rx="14" fill="#f7f4fb" stroke="#c0aed3" stroke-width="1.4"/>

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1160" width="1280" height="1160" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
-<title id="title">AGY 执行适配器与影子核验</title>
-<desc id="desc">展示 AGY SDK 编排适配器的合成回调验证。工作包可并发就绪，影子核验可预热，暂停分支的后继等待。现役工单沿用工作台执行。</desc>
+<title id="title">双 CLI 平权执行与影子交叉核验</title>
+<desc id="desc">展示 CodexDriver 与 AgyDriver 统一驱动的 DAG 并行调度、独占 git worktree 改码、S2 Seatbelt 沙箱隔离与只读影子交叉核验。</desc>
 <defs>
 <marker id="slate" markerWidth="11" markerHeight="11" refX="10" refY="5.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L11 5.5L0 11Z" fill="#4a6573"/></marker>
 <marker id="green" markerWidth="11" markerHeight="11" refX="10" refY="5.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L11 5.5L0 11Z" fill="#0f6a58"/></marker>
@@ -8,36 +8,36 @@
 </defs>
 <g font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
 <rect x="0" y="0" width="1280" height="1160" fill="#f5f7f8"/>
-<text x="43" y="75" font-size="46" font-weight="700" fill="#17323f">AGY 执行适配器与影子核验</text>
-<text x="45" y="115" font-size="21.5" fill="#3f5b69">合成回调验证 DAG 调度、单分支暂停和核验预热。现役工单沿用工作台执行。</text>
+<text x="43" y="75" font-size="46" font-weight="700" fill="#17323f">双 CLI 平权执行与影子交叉核验</text>
+<text x="45" y="115" font-size="21.5" fill="#3f5b69">Codex 与 Antigravity 共用统一驱动契约，支持独占 worktree 并行改码与只读沙箱复核。</text>
 
 <!-- Old vs New Latency Comparison Banner -->
 <rect x="36" y="148" width="1208" height="222" rx="18" fill="#ffffff" stroke="#cfdee2" stroke-width="1.5"/>
 <rect x="37" y="149" width="1206" height="54" rx="17" fill="#eef2f5"/>
 <rect x="37" y="180" width="1206" height="23" fill="#eef2f5"/>
-<text x="61" y="185" font-size="24" font-weight="700" fill="#244b60">桌面原单与合成调度的关系</text>
-<text x="1217" y="184" font-size="16.5" fill="#3f5b69" text-anchor="end">原单负责澄清、授权和批准。适配器验证工作包依赖与合流。</text>
+<text x="61" y="185" font-size="24" font-weight="700" fill="#244b60">外层授权与内层双 CLI 编排的关系</text>
+<text x="1217" y="184" font-size="16.5" fill="#3f5b69" text-anchor="end">原单负责澄清、动态厂商许可和批准；内层统一驱动执行与核验。</text>
 
 <rect x="62" y="222" width="1154" height="58" rx="11" fill="#fdf1ec" stroke="#d5a392" stroke-width="1.2"/>
-<text x="82" y="257" font-size="17.5" font-weight="700" fill="#9c4228">桌面原单（现役）</text>
-<text x="358" y="257" font-size="16.5" fill="#5c433a">本机决策板预览 → 填入澄清 → 许可本次模型输入 → 另行批准 → 现役派工与验收</text>
+<text x="82" y="257" font-size="17.5" font-weight="700" fill="#9c4228">桌面原单（外层授权）</text>
+<text x="358" y="257" font-size="16.5" fill="#5c433a">本机决策板预览 → 填入澄清 → 按所选厂商许可送模 → 另行批准 → 现役双 CLI 派工</text>
 
 <rect x="62" y="294" width="1154" height="58" rx="11" fill="#e8f5ef" stroke="#80b19f" stroke-width="1.4"/>
-<text x="82" y="329" font-size="17.5" font-weight="700" fill="#0f6a58">AGY 编排适配器（独立测试）</text>
-<text x="358" y="329" font-size="16.5" font-weight="700" fill="#17323f">检查 DAG → 就绪工作包与核验预热并发 → 收集工作包结果 → 调用核验回调</text>
+<text x="82" y="329" font-size="17.5" font-weight="700" fill="#0f6a58">双 CLI 编排（内层平权）</text>
+<text x="358" y="329" font-size="16.5" font-weight="700" fill="#17323f">校验 DAG → 独占 worktree 多轮改码自测 → 合流到核验副本 → 影子只读交叉核验</text>
 
 <!-- Main Parallel Execution Architecture -->
 <rect x="36" y="396" width="1208" height="726" rx="18" fill="#ffffff" stroke="#cfdee2" stroke-width="1.5"/>
 <rect x="37" y="397" width="1206" height="58" rx="17" fill="#e3f0e9"/>
 <rect x="37" y="432" width="1206" height="23" fill="#e3f0e9"/>
-<text x="61" y="435" font-size="26" font-weight="700" fill="#195d50">合成调度示例 · 工作包依赖与可写路径声明检查</text>
-<text x="1217" y="434" font-size="17" fill="#3f5b69" text-anchor="end">SuperAgentOrchestrator</text>
+<text x="61" y="435" font-size="26" font-weight="700" fill="#195d50">双 CLI 调度 · 独占写域 worktree 与 S2 Seatbelt 隔离</text>
+<text x="1217" y="434" font-size="17" fill="#3f5b69" text-anchor="end">RuntimeDriver · SuperAgentOrchestrator</text>
 
 <!-- Left Dispatch Node -->
 <rect x="62" y="596" width="214" height="164" rx="14" fill="#e7effb" stroke="#789ccc" stroke-width="1.5"/>
-<text x="80" y="636" font-size="21" font-weight="700" fill="#275b96">DAG 回调调度</text>
+<text x="80" y="636" font-size="21" font-weight="700" fill="#275b96">DAG 统一调度</text>
 <text x="80" y="668" font-size="15.5" fill="#3f5b69">· 校验依赖与写域</text>
-<text x="80" y="694" font-size="15.5" fill="#3f5b69">· 根据前置包就绪</text>
+<text x="80" y="694" font-size="15.5" fill="#3f5b69">· 分配隔离 worktree</text>
 <text x="80" y="720" font-size="15.5" fill="#3f5b69">· 独立分支可并行</text>
 
 <!-- Fan-out arrows -->
@@ -48,21 +48,21 @@
 
 <!-- Parallel Lane 1: Worker A -->
 <rect x="370" y="482" width="376" height="108" rx="14" fill="#edf6f1" stroke="#80b19f" stroke-width="1.5"/>
-<text x="390" y="516" font-size="21" font-weight="700" fill="#0f6a58">Worker A · 后端与接口包</text>
-<text x="390" y="546" font-size="15.5" fill="#3f5b69">合成回调 A · 检查文件回执</text>
-<text x="390" y="572" font-size="14.5" fill="#4b6f62">示例声明：网页工作台/superagent</text>
+<text x="390" y="516" font-size="21" font-weight="700" fill="#0f6a58">Worker A · 后端与驱动包</text>
+<text x="390" y="546" font-size="15.5" fill="#3f5b69">Codex / AGY 原生沙箱多轮改码自测</text>
+<text x="390" y="572" font-size="14.5" fill="#4b6f62">独占写域：网页工作台/superagent</text>
 
 <!-- Parallel Lane 2: Worker B -->
 <rect x="370" y="624" width="376" height="108" rx="14" fill="#edf6f1" stroke="#80b19f" stroke-width="1.5"/>
-<text x="390" y="658" font-size="21" font-weight="700" fill="#0f6a58">Worker B · 前端与飞书包</text>
-<text x="390" y="688" font-size="15.5" fill="#3f5b69">合成回调 B · 与 A 可独立调度</text>
-<text x="390" y="714" font-size="14.5" fill="#4b6f62">示例声明：网页工作台/frontend</text>
+<text x="390" y="658" font-size="21" font-weight="700" fill="#0f6a58">Worker B · 前端与接口包</text>
+<text x="390" y="688" font-size="15.5" fill="#3f5b69">隔离 worktree 与 A 并行推进</text>
+<text x="390" y="714" font-size="14.5" fill="#4b6f62">独占写域：网页工作台/frontend</text>
 
 <!-- Parallel Lane 3: Shadow Verifier -->
 <rect x="370" y="766" width="376" height="114" rx="14" fill="#f5f1fa" stroke="#ad99cb" stroke-width="1.5"/>
 <text x="390" y="800" font-size="21" font-weight="700" fill="#684c90">影子取证 Verifier</text>
-<text x="390" y="830" font-size="15.5" fill="#3f5b69">独立回调可提前准备检查清单</text>
-<text x="390" y="856" font-size="14.5" fill="#6d598a">核验回调根据工作包结果出回执</text>
+<text x="390" y="830" font-size="15.5" fill="#3f5b69">只读沙箱独立检查合并后的核验副本</text>
+<text x="390" y="856" font-size="14.5" fill="#6d598a">支持跨厂商交叉复核与带哈希读证</text>
 
 <!-- Fan-in arrows -->
 <path d="M746 536 H796 V678 H844" fill="none" stroke="#0f6a58" stroke-width="2.5" stroke-linejoin="round" marker-end="url(#green)"/>
@@ -72,19 +72,19 @@
 
 <!-- Right Join & Verify -->
 <rect x="846" y="592" width="368" height="172" rx="14" fill="#13624f" stroke="#13624f" stroke-width="1.5"/>
-<text x="866" y="632" font-size="22.5" font-weight="700" fill="#ffffff">收集回执与核验结果</text>
-<text x="866" y="664" font-size="16" fill="#e4f6ed">· 记录已完成、待确认的工作包</text>
-<text x="866" y="692" font-size="16" fill="#e4f6ed">· 核对各工作包报告的文件路径</text>
-<text x="866" y="720" font-size="16" fill="#e4f6ed">· 调用核验回调并记录阻塞缺陷</text>
-<text x="866" y="748" font-size="15" font-weight="700" fill="#b9edd8">合成耗时取决于实际依赖与回调</text>
+<text x="866" y="632" font-size="22.5" font-weight="700" fill="#ffffff">合流交付与核验回执</text>
+<text x="866" y="664" font-size="16" fill="#e4f6ed">· 汇总各 worktree git 变更集摘要</text>
+<text x="866" y="692" font-size="16" fill="#e4f6ed">· 强制核验写域前缀无越界写入</text>
+<text x="866" y="720" font-size="16" fill="#e4f6ed">· 产出结构化结论或阻塞缺陷清单</text>
+<text x="866" y="748" font-size="15" font-weight="700" fill="#b9edd8">支持纯 AGY / 纯 Codex / 跨软件混搭</text>
 
 <!-- Targeted Fast Repair Loop -->
 <rect x="370" y="924" width="490" height="94" rx="12" fill="#fdf0ea" stroke="#cd9a87" stroke-width="1.5"/>
-<text x="390" y="958" font-size="20" font-weight="700" fill="#a44930">核验缺陷回执</text>
-<text x="390" y="988" font-size="15.5" fill="#3f5b69">记录责任包与缺陷。正式工单按原单快修与验收规则处理。</text>
+<text x="390" y="958" font-size="20" font-weight="700" fill="#a44930">局部快修回执</text>
+<text x="390" y="988" font-size="15.5" fill="#3f5b69">命中阻塞缺陷时标注责任工作包，回退局部快修后再复核。</text>
 <path d="M1030 764 V971 H862" fill="none" stroke="#a44930" stroke-width="2.5" stroke-dasharray="7 5" stroke-linejoin="round" marker-end="url(#repair)"/>
 <text x="900" y="957" font-size="15" font-weight="700" fill="#a44930">报告阻塞缺陷</text>
 
-<text x="62" y="1078" font-size="17" fill="#3f5b69">分支暂停后停止计时并阻塞其后继。其它就绪分支仍可运行。</text>
+<text x="62" y="1078" font-size="17" fill="#3f5b69">分支暂停后停止计时并阻塞其后继；其它就绪分支仍可并行，耗时以实际任务与回执为准。</text>
 </g>
 </svg>

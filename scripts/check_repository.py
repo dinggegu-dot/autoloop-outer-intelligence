@@ -15,11 +15,13 @@ AUDITED_IMAGES = {
         '3ade3760aeb79df24dcaf9cdacf996f9f1d257b86cc74beb90dd05a2f0aa8144',
         '8d2184168e16005c5b119caeac62bbc4802a69f15568e4c92d197ad74bac6bdb',
         '62fe5f6a08269cdb35affdaacad775b06181f12a88bc6d98558ae97954ae2add',
+        '5d42091ffac9f21f8139b76b3233f262b1afdb0a7874bc641e218f17fa5bb7c7',
     },
     'docs/assets/autoloop-workbench.png': {
         '8c9135cf7af4d3d50a32c9edf71f49918d4b6729c7a184b0eba08573b2a833f3',
         'b8da6355d4809c2d9f0feee89eb2ae144c552bcc00e34d8f5786ae846f86e762',
         'a20257a426d56fa8af351cd62e12d71e289696d24e167a4174f6be9dd73dd4ff',
+        'b47a7a3c17e0450b8f716745625030f85859d2cd2b520708cd237cef81a4aec2',
     },
     'scripts/assets/odyssey-team/bowser.png': {
         '86bb10f2a62cce0c9e05a7717fac976636a51c88a0d6176a704b843067c09e44',

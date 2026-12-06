@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 612" width="1280" height="612" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
 <title id="title">Router 层怎么规划与拆包</title>
-<desc id="desc">桌面原单本机生成确认板及 DAG 预览。飞书只发送提醒。右侧展示合成 DAG 单分支暂停和影子预热测试场景。</desc>
+<desc id="desc">桌面原单本机生成确认板及 DAG 预览。飞书只发送提醒。右侧展示双 CLI 独占 worktree 并行调度、单分支暂停与只读影子核验预热。</desc>
 <defs>
 <marker id="slate" markerWidth="11" markerHeight="11" refX="10" refY="5.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L11 5.5L0 11Z" fill="#4a6573"/></marker>
 <marker id="green" markerWidth="11" markerHeight="11" refX="10" refY="5.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L11 5.5L0 11Z" fill="#0f6a58"/></marker>
@@ -8,13 +8,13 @@
 <g font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
 <rect x="0" y="0" width="1280" height="612" fill="#f5f7f8"/>
 <text x="43" y="75" font-size="47" font-weight="700" fill="#17323f">Super-Router 怎么规划与拆包</text>
-<text x="45" y="115" font-size="21.5" font-weight="400" fill="#3f5b69">桌面原单使用本机预览。DAG 的并行调度与分支暂停由独立测试覆盖。</text>
+<text x="45" y="115" font-size="21.5" font-weight="400" fill="#3f5b69">桌面原单使用本机预览。DAG 依赖校验、独占 worktree 与分支暂停由双 CLI 编排层承接。</text>
 
 <rect x="36" y="148" width="1208" height="430" rx="18" fill="#fdfefe" stroke="#cfdee2" stroke-width="1.5"/>
 <rect x="37" y="149" width="1206" height="59" rx="17" fill="#e7eff4"/>
 <rect x="37" y="180" width="1206" height="28" fill="#e7eff4"/>
-<text x="61" y="187" font-size="26" font-weight="700" fill="#244b60">桌面原单预览与 AGY 规划适配器</text>
-<text x="1217" y="186" font-size="17.5" fill="#3f5b69" text-anchor="end">选择填入澄清草稿 · 本次送模需许可 · 执行另行批准</text>
+<text x="61" y="187" font-size="26" font-weight="700" fill="#244b60">桌面原单预览与双 CLI 拆包调度</text>
+<text x="1217" y="186" font-size="17.5" fill="#3f5b69" text-anchor="end">选择填入澄清草稿 · 按厂商确认送模 · 另行批准</text>
 
 <path d="M326 314H390" fill="none" stroke="#4a6573" stroke-width="2.5" stroke-linecap="round" marker-end="url(#slate)"/>
 <path d="M724 314H826" fill="none" stroke="#4a6573" stroke-width="2.5" stroke-linecap="round"/>
@@ -35,13 +35,13 @@
 </g>
 <g>
   <rect x="914" y="220" width="302" height="80" rx="12" fill="#e8f3ee" stroke="#80b19f" stroke-width="1.5"/>
-  <text x="929" y="251" font-size="22.5" font-weight="700" fill="#0f6a58">测试 A · 工作包 A1 / A2</text>
+  <text x="929" y="251" font-size="21.5" font-weight="700" fill="#0f6a58">并行包 A1 / A2（worktree）</text>
   <text x="929" y="278" font-size="15.5" fill="#3f5b69">A1 等确认，独立的 A2 继续</text>
 </g>
 <g>
   <rect x="914" y="320" width="302" height="80" rx="12" fill="#e8f3ee" stroke="#80b19f" stroke-width="1.5"/>
-  <text x="929" y="351" font-size="22.5" font-weight="700" fill="#0f6a58">测试 B · 核验预热</text>
-  <text x="929" y="378" font-size="15.5" fill="#3f5b69">用合成回调验证独立工作可并行</text>
+  <text x="929" y="351" font-size="21.5" font-weight="700" fill="#0f6a58">影子核验预热（只读）</text>
+  <text x="929" y="378" font-size="15.5" fill="#3f5b69">就绪后基于隔离副本交叉复核</text>
 </g>
 <g>
   <rect x="62" y="392" width="264" height="80" rx="12" fill="#f2f6f8" stroke="#abc0cd" stroke-width="1.5"/>
@@ -54,7 +54,7 @@
   <text x="405" y="450" font-size="15.5" fill="#3f5b69">选择结果填入本单澄清</text>
 </g>
 
-<text x="62" y="516" font-size="18" fill="#3f5b69">· SDK 生命周期钩子可测试进度与 L2 暂停状态。现役工单继续通过既有 SSE 入口刷新。</text>
-<text x="62" y="546" font-size="18" fill="#3f5b69">· 路径范围以实际工具强制的权限为准。工作包声明只用于规划、调度与核对文件回执。</text>
+<text x="62" y="516" font-size="18" fill="#3f5b69">· 统一 RuntimeDriver 回报工作包进度与暂停事件，现役工单通过工作台 SSE 实时刷新。</text>
+<text x="62" y="546" font-size="18" fill="#3f5b69">· 路径边界由宿主 worktree 与 S2 Seatbelt 强制约束，同时用于冲突检测与变更集核验。</text>
 </g>
 </svg>
