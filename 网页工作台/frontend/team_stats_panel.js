@@ -45,6 +45,7 @@ export function mountTeamStatsPanel({
   let statsRead;
   let agyRead;
   let stewardRead;
+  let stewardFeedbackMessage = '';
 
   const section = el('section', null, 'goal-team-stats');
   section.id = 'goal-team-stats-panel';
@@ -230,23 +231,39 @@ export function mountTeamStatsPanel({
     if (!endpoint) return;
     const payload = { insight_id: insight.insight_id || 'restore-all', action };
     if (action === 'apply') {
-      const combo = String(insight.payload?.recommended_combo || '').toLowerCase();
-      const presetId = combo.includes('gemini') || combo.includes('antigravity')
-        ? (combo.includes('gpt') || combo.includes('codex') ? 'cross_vendor' : 'all_antigravity')
-        : 'all_codex';
-      if (confirmFn && !confirmFn(`确认按管家建议更新本机默认小队配置（预设：${presetId}）？仅影响后续新建工单。`)) return;
+      const explicitPreset = typeof insight.preset_id === 'string' && ['all_codex', 'all_antigravity', 'cross_vendor'].includes(insight.preset_id)
+        ? insight.preset_id
+        : '';
+      const combo = String(insight.payload?.recommended_combo || insight.title || '').toLowerCase();
+      const presetId = explicitPreset || (
+        combo.includes('gemini') || combo.includes('antigravity') || combo.includes('agy')
+          ? (combo.includes('gpt') || combo.includes('codex') || combo.includes('混搭') ? 'cross_vendor' : 'all_antigravity')
+          : 'all_codex'
+      );
+      const presetLabels = {
+        all_codex: '全 Codex',
+        all_antigravity: '全 Antigravity（Ultra 5x）',
+        cross_vendor: '跨软件混搭（AGY 执行 + Codex 复核）',
+      };
+      if (confirmFn && !confirmFn(`确认按管家建议更新本机默认小队配置（预设：${presetLabels[presetId] || presetId}）？仅影响后续新建工单。`)) return;
       payload.preset_id = presetId;
       payload.expected_version = Number(getDefaultsVersion() || 0);
     }
     if (feedbackEl) feedbackEl.textContent = '正在处理…';
+    stewardFeedbackMessage = '';
     try {
       const result = await request(endpoint, payload);
       if (action === 'apply') {
         onDefaultsChanged?.(result);
-        if (feedbackEl) feedbackEl.textContent = '已按建议更新本机默认分工。';
+        stewardFeedbackMessage = '已按建议更新本机默认分工。';
+      } else if (action === 'dismiss') {
+        stewardFeedbackMessage = '已暂不处理该建议，可随时恢复显示。';
+      } else if (action === 'restore') {
+        stewardFeedbackMessage = '已恢复显示管家优化建议。';
       }
       await loadSteward();
     } catch (error) {
+      stewardFeedbackMessage = '';
       if (feedbackEl) feedbackEl.textContent = error?.message || '操作失败，请刷新重试。';
     }
   }
@@ -255,12 +272,12 @@ export function mountTeamStatsPanel({
     const insights = Array.isArray(steward.insights) ? steward.insights : [];
     const dismissedCount = Number(steward.dismissed_count || 0);
     const canAct = Boolean(config?.applyStewardInsightEndpoint);
-    const feedbackEl = el('p', '', 'goal-muted steward-action-feedback');
+    const feedbackEl = el('p', stewardFeedbackMessage, 'goal-muted steward-action-feedback');
     feedbackEl.setAttribute('aria-live', 'polite');
     if (!insights.length) {
       const nodes = [el('p', '旁路管家已连接本机复盘账本，积累更多退回批注或模型组合对照后会自动生成优化建议。', 'goal-muted')];
       if (canAct && dismissedCount > 0) {
-        nodes.push(button(`恢复已暂不处理的 ${dismissedCount} 条建议`, () => actOnInsight({}, 'restore', feedbackEl), 'quiet'));
+        nodes.push(button(`恢复已暂不处理的 ${dismissedCount} 条建议`, () => actOnInsight({}, 'restore', feedbackEl), 'steward-restore-btn'));
       }
       nodes.push(feedbackEl);
       stewardBox.replaceChildren(...nodes);
@@ -275,9 +292,9 @@ export function mountTeamStatsPanel({
       if (canAct && item.insight_id) {
         const actions = el('div', null, 'steward-item-actions');
         if (item.kind === 'routing_optimization') {
-          actions.append(button('采纳推荐路由', () => actOnInsight(item, 'apply', feedbackEl), 'quiet'));
+          actions.append(button('采纳推荐路由', () => actOnInsight(item, 'apply', feedbackEl), 'steward-apply-btn'));
         }
-        actions.append(button('暂不处理', () => actOnInsight(item, 'dismiss', feedbackEl), 'quiet'));
+        actions.append(button('暂不处理', () => actOnInsight(item, 'dismiss', feedbackEl), 'steward-dismiss-btn'));
         li.append(actions);
       }
       ul.append(li);
@@ -285,7 +302,7 @@ export function mountTeamStatsPanel({
     stewardBox.classList.add('has-insights');
     const children = [el('h4', `旁路管家提炼的 ${insights.length} 条优化建议`), ul];
     if (canAct && dismissedCount > 0) {
-      children.push(button(`恢复已暂不处理的 ${dismissedCount} 条建议`, () => actOnInsight({}, 'restore', feedbackEl), 'quiet'));
+      children.push(button(`恢复已暂不处理的 ${dismissedCount} 条建议`, () => actOnInsight({}, 'restore', feedbackEl), 'steward-restore-btn'));
     }
     children.push(feedbackEl);
     stewardBox.replaceChildren(...children);
@@ -356,6 +373,7 @@ export function mountTeamStatsPanel({
   }
 
   function load() {
+    stewardFeedbackMessage = '';
     return Promise.all([loadStats(), loadAgy(), loadSteward()]);
   }
 

@@ -1226,7 +1226,7 @@ body:has(.goal-formal) > .mast nav a[href="/workbench"] { background: #edf3f8; }
   align-items: center;
   gap: 6px;
   padding: 5px 11px;
-  border-radius: 99px;
+  border-radius: 14px;
   border: 1px solid #cadce6;
   background: #f5fafd;
   font-size: .82rem;
@@ -1331,4 +1331,28 @@ body:has(.goal-formal) > .mast nav a[href="/workbench"] { background: #edf3f8; }
 }
 .steward-insight-copy { flex: 1 1 16rem; min-width: 0; }
 .steward-item-actions { display: flex; flex-wrap: wrap; gap: 6px; flex: none; }
+.steward-apply-btn,
+.steward-dismiss-btn,
+.steward-restore-btn {
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: 8px;
+  font-size: .82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.steward-apply-btn {
+  border: 1px solid #8a561a;
+  background: #8a561a;
+  color: #fff;
+}
+.steward-apply-btn:hover { background: #704514; border-color: #704514; }
+.steward-dismiss-btn,
+.steward-restore-btn {
+  border: 1px solid #d5bc97;
+  background: #fff;
+  color: #5f3e19;
+}
+.steward-dismiss-btn:hover,
+.steward-restore-btn:hover { background: #fbf4e8; border-color: #bc9a69; }
 .steward-action-feedback:empty { display: none; }

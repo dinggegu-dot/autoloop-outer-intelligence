@@ -410,7 +410,7 @@ def backend(app):
                 raise Problem('灰度后台未开放此操作', 400)
             if dsh:
                 return self.dsh_command""")
-    server = replace_once(server, "legacy_fixture = bool(provided and body.get('allow_model_input') is not True)",
+    server = replace_once(server, "legacy_fixture = bool(provided and body.get('allow_model_input') is not True and body.get('allow_antigravity_input') is not True)",
                           "legacy_fixture = body in (SYNTHETIC_ORDER, TEAM_ORDER)")
     approval = "                return self.json_response(dispatch(workbench.outer(),'web',cmd,body))"
     server = replace_once(server, approval, """                if cmd == 'select' and not workbench.outer().event(body['event_id'], 'owner').get('router_selection'):
@@ -444,7 +444,7 @@ def backend(app):
     workbench = (app / "outer_workbench.py").read_text()
     workbench = replace_once(workbench, "    team_enabled = getattr(workbench, 'outer_goal_team', False)",
                              "    team_enabled = getattr(workbench, 'outer_goal_team', False) and (\n"
-                             "        not legacy_fixture or 'team_review_mode' in body or body.get('allow_model_input') is True)")
+                             "        not legacy_fixture or 'team_review_mode' in body or body.get('allow_model_input') is True or body.get('allow_antigravity_input') is True)")
     write(app / "outer_workbench.py", workbench)
     shutil.copy2(REPO / "scripts/formal_outer_canary_wire.py", app)
     shutil.copy2(REPO / "scripts/formal_outer_canary.py", app / "outer_canary.py")

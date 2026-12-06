@@ -502,7 +502,10 @@ export function mountFormalIntake({
             mode: 'save',
             authoritative: true,
           });
-          defaultTeamControl?.apply?.(result.saved_defaults ?? null);
+          defaultTeamControl?.apply?.(result.saved_defaults ?? null, { edited: false, synced: true });
+          syncHubConfig();
+          syncTeamSummary();
+          syncConsentRecipient();
         }
       },
       confirmFn,

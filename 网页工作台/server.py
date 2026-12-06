@@ -268,7 +268,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/tasks':
                 from outer_workbench import create_task
                 with self.server.task_actions:
-                    legacy_fixture = bool(provided and body.get('allow_model_input') is not True)
+                    legacy_fixture = bool(provided and body.get('allow_model_input') is not True and body.get('allow_antigravity_input') is not True)
                     result = create_task(workbench, body, legacy_fixture=legacy_fixture)
                 return self.json_response(result, 201)
             match = re.fullmatch(r'/api/tasks/(wb-[a-f0-9]{32})/(answer|pause|resume|revise|reviewer|handoff|note|move-note)', path)

@@ -548,8 +548,12 @@ export function mountTeamProfileControl(anchor, loadOptions, {
       if (invalid()) throw Error(unavailableMessage);
       return choices();
     },
-    apply(selection, { edited = false } = {}) {
+    apply(selection, { edited = false, synced = false } = {}) {
       userEdited = edited;
+      if (synced) {
+        localUnsynced = false;
+        loadState = 'loaded';
+      }
       apply(selection);
     },
     isDirty,
