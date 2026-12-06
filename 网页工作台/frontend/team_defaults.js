@@ -19,7 +19,8 @@ export function teamUsesCodex(choices) {
   if (!choices || typeof choices !== 'object') return true;
   const entries = Object.entries(choices);
   if (!entries.length) return true;
-  // 只有当所有 8 个外层+内层活跃角色都显式绑定到非 Codex（如全部走 antigravity-cli）时，才完全不调用 Codex。
+  if (choices.steward?.runtime === CODEX_RUNTIME) return true;
+  // 只有当所有 8 个外层+内层活跃角色都显式绑定到非 Codex（且管家未绑定 Codex）时，才完全不调用 Codex。
   const allActiveBound = ACTIVE_CLI_ROLES.every(role => Boolean(choices[role]?.runtime));
   if (!allActiveBound) return true;
   return ACTIVE_CLI_ROLES.some(role => choices[role]?.runtime === CODEX_RUNTIME);
@@ -151,8 +152,10 @@ export function mountTeamProfileControl(anchor, loadOptions, {
     if (!fields.size) return pending;
     const result = {};
     for (const [role, { runtime, model, effort, defaults }] of fields) {
+      const isInnerDefault = !defaults.alwaysEmitWhenMixed && role !== 'steward'
+        && !['intake', 'acceptance', 'coordinator'].includes(role);
       const sameDefault = runtime.value === defaults.runtime && model.value === defaults.model
-        && (!effort.value || effort.value === defaults.effort);
+        && (isInnerDefault ? !effort.value : (!effort.value || effort.value === defaults.effort));
       if (sameDefault && !defaults.alwaysEmitWhenMixed) continue;
       result[role] = { runtime: runtime.value, model: model.value, effort: effort.value };
     }
@@ -192,6 +195,12 @@ export function mountTeamProfileControl(anchor, loadOptions, {
       field.model.disabled = Boolean(saving);
       field.effort.disabled = Boolean(saving || !field.model.value);
     }
+    for (const ctrl of groupControls.values()) {
+      ctrl.setDisabled(Boolean(saving));
+    }
+    for (const btn of presetBar.querySelectorAll('button[data-team-preset]')) {
+      btn.disabled = Boolean(saving || btn.dataset.presetAvailable === 'false');
+    }
     save.disabled = Boolean(invalid() || saving);
     reset.disabled = Boolean(saving);
     onEditStateChange?.(isDirty());
@@ -223,6 +232,7 @@ export function mountTeamProfileControl(anchor, loadOptions, {
         const btn = el('button', preset.label, 'team-preset-btn');
         btn.type = 'button';
         btn.disabled = !preset.available;
+        btn.dataset.presetAvailable = preset.available ? 'true' : 'false';
         btn.title = preset.description || '';
         btn.dataset.teamPreset = preset.id;
         btn.addEventListener('click', () => {
@@ -230,8 +240,10 @@ export function mountTeamProfileControl(anchor, loadOptions, {
           userEdited = true;
           editVersion += 1;
           apply(preset.selections);
-          feedback.textContent = `已套用预设「${preset.label}」，请点击「保存默认小队」生效。`;
           panel.dispatchEvent(new Event('input', { bubbles: true }));
+          feedback.textContent = onSave
+            ? `已套用预设「${preset.label}」，请点击「保存默认小队」生效。`
+            : `已为本单套用预设「${preset.label}」。`;
         });
         presetBar.append(btn);
       }
@@ -374,13 +386,15 @@ export function mountTeamProfileControl(anchor, loadOptions, {
           if (Object.hasOwn(ag?.models || {}, first.model.value)) gModel.value = first.model.value;
           const availEffs = ag?.model_efforts?.[gModel.value] || (gModel.value ? (ag?.efforts || []) : []);
           fill(gEffort, availEffs.map(v => [v, efforts[v] || v]));
-          if ([...gEffort.options].some(o => o.value === first.effort.value)) gEffort.value = first.effort.value;
+          const effectiveEff = first.effort.value || first.defaults.effort || '';
+          if ([...gEffort.options].some(o => o.value === effectiveEff)) gEffort.value = effectiveEff;
           gMeta.textContent = (runtimes.size > 1 || models.size > 1)
             ? '组内子角色已分别微调（展开下方高级微调可逐项查看）'
             : `同步控制：${memberRoles.map(r => roles[r] || r).join('、')}`;
         };
 
         const applyGroupChange = (targetRuntime, targetModel, targetEffort) => {
+          if (saving) return;
           userEdited = true;
           editVersion += 1;
           for (const r of memberRoles) {
@@ -396,18 +410,24 @@ export function mountTeamProfileControl(anchor, loadOptions, {
         };
 
         gRuntime.addEventListener('input', () => {
+          if (saving) return;
           const ag = agents[gRuntime.value];
           const firstModel = Object.keys(ag?.models || {})[0] || '';
-          const firstEff = (ag?.model_efforts?.[firstModel] || ag?.efforts || [''])[0] || '';
-          applyGroupChange(gRuntime.value, firstModel, firstEff);
+          const availEffs = ag?.model_efforts?.[firstModel] || ag?.efforts || [''];
+          const preferredEff = availEffs.includes('high') ? 'high' : (availEffs.includes('medium') ? 'medium' : availEffs[0]);
+          applyGroupChange(gRuntime.value, firstModel, preferredEff || '');
         });
         gModel.addEventListener('input', () => {
+          if (saving) return;
           const ag = agents[gRuntime.value];
           const availEffs = ag?.model_efforts?.[gModel.value] || ag?.efforts || [''];
-          const nextEff = availEffs.includes(gEffort.value) ? gEffort.value : availEffs[0];
-          applyGroupChange(gRuntime.value, gModel.value, nextEff);
+          const nextEff = availEffs.includes(gEffort.value)
+            ? gEffort.value
+            : (availEffs.includes('high') ? 'high' : (availEffs.includes('medium') ? 'medium' : availEffs[0]));
+          applyGroupChange(gRuntime.value, gModel.value, nextEff || '');
         });
         gEffort.addEventListener('input', () => {
+          if (saving) return;
           applyGroupChange(gRuntime.value, gModel.value, gEffort.value);
         });
 
@@ -415,7 +435,15 @@ export function mountTeamProfileControl(anchor, loadOptions, {
         controlsRow.append(labelSelect('引擎', gRuntime), labelSelect('模型', gModel), labelSelect('强度', gEffort));
         card.append(head, controlsRow, gMeta);
         groupGrid.append(card);
-        groupControls.set(grp.id, { roles: memberRoles, syncFromFields });
+        groupControls.set(grp.id, {
+          roles: memberRoles,
+          syncFromFields,
+          setDisabled(disabled) {
+            gRuntime.disabled = disabled;
+            gModel.disabled = disabled;
+            gEffort.disabled = disabled || !gModel.value;
+          },
+        });
       }
       groupGrid.hidden = !groupGrid.children.length;
     } else {

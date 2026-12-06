@@ -110,7 +110,10 @@ class CodexDriver(RuntimeDriver):
             return dict(result, driver=self.runtime, mode=request.mode, sandbox_strategy='codex_app_server')
 
         # MODE_STRUCTURED_ONLY：复用 CodexOuterModel 的只读临时 exec 通道
-        remaining = max(1, int(request.deadline - time.monotonic()))
+        remaining_float = request.deadline - time.monotonic()
+        if remaining_float <= 0:
+            raise DriverError('timeout', 'Codex 角色调用已超过时限')
+        remaining = min(120, max(1, int(remaining_float)))
         started_ns = time.time_ns()
         effort = request.effort if request.effort != 'auto' else 'medium'
         outer = CodexOuterModel(model=request.model, timeout=remaining)

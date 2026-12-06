@@ -313,11 +313,14 @@ def valid_command(command, body):
         return False
     if GOOGLE_CONSENT in body:
         if (command not in {"submit", "answer_preference", "return_artifact"}
-                or body[GOOGLE_CONSENT] is not True or body.get(CONSENT) is not True
+                or body[GOOGLE_CONSENT] is not True
                 or len(request_bytes(body)) > MAX_REQUEST):
             return False
-        # Validate the existing command shape. Forward the original body with both consents.
-        body = {key: value for key, value in body.items() if key != GOOGLE_CONSENT}
+        # 支持混合单（双同意）和纯 Antigravity 工单（仅 GOOGLE_CONSENT）；原样转发原始请求体。
+        normalized = {key: value for key, value in body.items() if key != GOOGLE_CONSENT}
+        if CONSENT not in normalized:
+            normalized[CONSENT] = True
+        body = normalized
     if command in {"pause", "resume", "stop"} and body.keys() == CONTRACT_FIELDS:
         # 已打开的旧版网页会发契约版本，尚未形成契约时其版本为零。
         return (all(FIELD_CHECKS[key](body[key]) for key in VERSION_FIELDS)
@@ -534,12 +537,18 @@ class OuterCanary:
                 return self.forward(handler, "/api/tasks", SYNTHETIC_ORDER)
             if body == TEAM_FIXTURE:
                 return self.forward(handler, "/api/tasks", TEAM_ORDER)
-            pure_agy = (body.get(GOOGLE_CONSENT) is True and isinstance(body.get("team_roles"), dict)
-                        and all(isinstance(c, dict) and c.get("runtime") in ("antigravity-cli", "deterministic")
-                                for c in body["team_roles"].values())
-                        and len(body["team_roles"]) >= 8)
+            pure_agy_roles = (isinstance(body.get("team_roles"), dict)
+                              and all(isinstance(c, dict) and c.get("runtime") in ("antigravity-cli", "deterministic")
+                                      for c in body["team_roles"].values())
+                              and len(body["team_roles"]) >= 8)
+            pure_agy = pure_agy_roles and body.get(GOOGLE_CONSENT) is True
             if body.get(CONSENT) is not True and not pure_agy:
-                return handler.json_response({"error": "请先确认同意将本次工单文字发送给 Codex"}, 409)
+                msg = (
+                    "请先确认同意将本次工单文字发送给 Google Antigravity"
+                    if pure_agy_roles else
+                    "请先确认同意将本次工单文字发送给 Codex"
+                )
+                return handler.json_response({"error": msg}, 409)
             if not valid_custom_order(body):
                 return handler.json_response({"error": "智能工单填写内容或请求格式无效"}, 400)
             return self.forward(handler, "/api/tasks", body)

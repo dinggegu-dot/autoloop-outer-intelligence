@@ -273,13 +273,12 @@ class CodexOuterModel:
                 )
             else:
                 active_model = selected_model if use_profile else self.model
-                original_model = self.model
-                try:
-                    self.model = active_model
-                    codex_effort = 'high' if effort in ('max', 'auto') else effort
-                    result, usage = self._execute(prompt, output_schema, codex_effort, record_message, evidence, audit)
-                finally:
-                    self.model = original_model
+                codex_effort = 'high' if effort in ('max', 'auto') else effort
+                runner = self
+                if active_model != self.model:
+                    runner = copy(self)
+                    runner.model = active_model
+                result, usage = runner._execute(prompt, output_schema, codex_effort, record_message, evidence, audit)
         except ModelFailure as error:
             error.audit.update(audit, model=selected_model)
             raise
@@ -315,9 +314,15 @@ class CodexOuterModel:
         if receipt.get('session'):
             audit['session_id'] = receipt['session']
         if evidence is not None:
-            # 宿主预注入 4 项只读证据，保留与 Codex MCP 相同的摘要审计轨迹
+            # 宿主预注入 4 项只读证据，按 GoalEngine._validate_scoped_invocation 契约登记完整工具读证
             audit['tools'] = [
-                {'name': name, 'sha256': hashlib.sha256(_encode_evidence(evidence[name])).hexdigest(), 'source': 'host_snapshot'}
+                {
+                    'name': name,
+                    'status': 'completed',
+                    'evidence_sha256': hashlib.sha256(_encode_evidence(evidence[name])).hexdigest(),
+                    'sha256': hashlib.sha256(_encode_evidence(evidence[name])).hexdigest(),
+                    'source': 'host_snapshot',
+                }
                 for name in DESCRIPTIONS if name in evidence
             ]
         else:

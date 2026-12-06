@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -218,8 +219,9 @@ def _supervise(command, output_dir, staging, env, *, cwd=None):
             _publish(record_path, staging, record)
 
     try:
-        for signum in _SIGNALS:
-            handlers[signum] = signal.signal(signum, request_stop)
+        if threading.current_thread() is threading.main_thread():
+            for signum in _SIGNALS:
+                handlers[signum] = signal.signal(signum, request_stop)
         try:
             with record_path.open('x', encoding='utf-8') as stream:
                 owns_record = True

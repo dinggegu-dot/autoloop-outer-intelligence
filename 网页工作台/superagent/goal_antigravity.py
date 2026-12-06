@@ -74,19 +74,9 @@ def _owner_home():
 def executable():
     if sys.platform != 'darwin' or not _SANDBOX.is_file():
         return None
-    override = os.environ.get('AUTOLOOP_ANTIGRAVITY_EXECUTABLE')
-    path = Path(override) if override else _owner_home() / '.local/share/autoloop/antigravity/agy'
-    if not path.is_absolute():
-        return None
-    try:
-        if not path.is_file() or not os.access(path, os.X_OK):
-            return None
-        info = path.stat()
-    except OSError:
-        return None
-    if info.st_uid != os.getuid() or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
-        return None
-    return path.resolve()
+    from .drivers.agy_driver import find_agy_executable
+
+    return find_agy_executable()
 
 
 def _seatbelt(program, staging, private_directories):

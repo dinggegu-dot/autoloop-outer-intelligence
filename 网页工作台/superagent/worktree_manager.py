@@ -4,11 +4,15 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+import re
 import stat
 import subprocess
 from typing import Iterable
 
 from workbench import Problem
+
+
+_SAFE_GIT_REF_RE = re.compile(r'^[A-Za-z0-9._/@^{}~]+(?:-[A-Za-z0-9._/@^{}~]+)*$')
 
 
 def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[bytes]:
@@ -43,6 +47,8 @@ def create_isolated_worktree(repo: Path | str, dest: Path | str, *, ref: str = '
     """为单张工单或单个并行工作包零拷贝拉出独立 Git worktree（自动 detach，不污染主分支）。"""
     repo_path = Path(repo).resolve(strict=True)
     dest_path = Path(dest).resolve()
+    if not isinstance(ref, str) or not ref or ref.startswith('-') or not _SAFE_GIT_REF_RE.fullmatch(ref):
+        raise Problem(f'无效的 Git 引用：{ref}')
     if dest_path.exists():
         raise Problem('目标隔离 worktree 目录已存在')
     dest_path.parent.mkdir(parents=True, exist_ok=True)
@@ -65,10 +71,28 @@ def remove_isolated_worktree(repo: Path | str, dest: Path | str) -> None:
 
 
 def _normalize_prefix(raw: str) -> str:
-    cleaned = str(raw or '').strip().lstrip('./').rstrip('/')
-    if not cleaned or '..' in Path(cleaned).parts:
+    text = str(raw or '').strip()
+    if not text or text.startswith('/') or '\x00' in text:
+        raise ValueError(f'无效写域路径前缀：{raw}')
+    while text.startswith('./'):
+        text = text[2:]
+    cleaned = text.rstrip('/')
+    if not cleaned or cleaned in ('.', '..') or '..' in Path(cleaned).parts:
         raise ValueError(f'无效写域路径前缀：{raw}')
     return cleaned
+
+
+def _reject_symlink_components(root: Path, rel: str) -> Path:
+    """逐级核验相对路径的每一层目录与叶节点都不含符号链接且不越出 root。"""
+    rel_path = Path(rel)
+    if rel_path.is_absolute() or '..' in rel_path.parts:
+        raise Problem(f'工作区变更包含非法路径：{rel}')
+    cursor = root
+    for part in rel_path.parts:
+        cursor = cursor / part
+        if cursor.is_symlink():
+            raise Problem(f'工作区变更包含不支持的符号链接路径：{rel}')
+    return cursor
 
 
 def _within_prefixes(rel_path: str, prefixes: tuple[str, ...]) -> bool:
@@ -96,27 +120,38 @@ def git_changeset_manifest(
     if not is_git_repo(root):
         raise Problem('目标目录不是有效的 Git 工作区')
     resolved_base = base_sha or git_head_sha(root)
+    if not isinstance(resolved_base, str) or resolved_base.startswith('-') or not _SAFE_GIT_REF_RE.fullmatch(resolved_base):
+        raise Problem('无效的基线 Git 引用')
     prefixes = tuple(_normalize_prefix(p) for p in allowed_write_prefixes) if allowed_write_prefixes is not None else None
 
-    status = _git(root, 'status', '--porcelain=v1', '-z', '-uall').stdout
     changed_paths: list[str] = []
-    tokens = status.split(b'\0')
+    # 1. 与基线提交对比（同时覆盖已 commit、已暂存和工作区未暂存的全部增删改，防止通过 git commit 绕过写域校验）
+    diff_res = _git(root, 'diff', '--name-status', '-z', '--no-renames', resolved_base, check=False)
+    if diff_res.returncode != 0:
+        raise Problem('无法相对基线提交计算变更集')
+    diff_tokens = diff_res.stdout.split(b'\0')
     idx = 0
-    while idx < len(tokens):
-        entry = tokens[idx]
-        idx += 1
-        if not entry or len(entry) < 4:
+    while idx + 1 < len(diff_tokens):
+        status_tok = diff_tokens[idx]
+        path_tok = diff_tokens[idx + 1]
+        idx += 2
+        if not status_tok or not path_tok:
             continue
-        code = entry[:2].decode('ascii', errors='ignore')
-        path_bytes = entry[3:]
-        rel = path_bytes.decode('utf-8', errors='strict')
-        if code[0] in ('R', 'C') or code[1] in ('R', 'C'):
-            # porcelain -z 重命名/拷贝后紧跟原始路径，需要同时纳入写域校验并跳过
-            if idx < len(tokens):
-                orig = tokens[idx].decode('utf-8', errors='strict')
-                idx += 1
-                if orig:
-                    changed_paths.append(orig)
+        rel = path_tok.decode('utf-8', errors='strict')
+        if rel:
+            changed_paths.append(rel)
+
+    # 2. 收集全部未跟踪文件（同时包含被 .gitignore 忽略的新建文件，防止利用 .gitignore 隐藏越域写入）
+    untracked = _git(root, 'ls-files', '--others', '-z', check=False).stdout
+    for raw_path in untracked.split(b'\0'):
+        if not raw_path:
+            continue
+        rel = raw_path.decode('utf-8', errors='strict')
+        if rel.startswith('.git/') or rel == '.git':
+            continue
+        # 跳过纯 Python 字节码缓存，避免只读运行单测时误报
+        if '__pycache__' in Path(rel).parts or rel.endswith('.pyc'):
+            continue
         changed_paths.append(rel)
 
     unique_paths = sorted(set(changed_paths))
@@ -127,11 +162,10 @@ def git_changeset_manifest(
     deleted: list[str] = []
     pairs: list[tuple[str, str]] = []
     for rel in unique_paths:
-        if Path(rel).name == 'AGENTS.md':
-            continue
+        # 先做写域校验，禁止通过修改 AGENTS.md 越域写入
         if prefixes is not None and not _within_prefixes(rel, prefixes):
             raise Problem(f'变更文件越出工作包授权写域：{rel}')
-        full = root / rel
+        full = _reject_symlink_components(root, rel)
         if not full.exists() and not full.is_symlink():
             deleted.append(rel)
             pairs.append((rel, 'DELETED'))
@@ -139,10 +173,15 @@ def git_changeset_manifest(
         mode = full.lstat().st_mode
         if stat.S_ISLNK(mode) or not stat.S_ISREG(mode):
             raise Problem(f'工作区变更包含不支持的文件类型：{rel}')
-        size = full.stat().st_size
+        resolved = full.resolve(strict=True)
+        try:
+            resolved.relative_to(root)
+        except ValueError:
+            raise Problem(f'变更文件解析后越出工作区边界：{rel}') from None
+        size = resolved.stat().st_size
         if size > max_file_bytes:
             raise Problem(f'变更文件超出单文件大小上限：{rel}')
-        file_sha = hashlib.sha256(full.read_bytes()).hexdigest()
+        file_sha = hashlib.sha256(resolved.read_bytes()).hexdigest()
         files[rel] = file_sha
         pairs.append((rel, file_sha))
 

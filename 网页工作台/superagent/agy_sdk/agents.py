@@ -487,10 +487,16 @@ class SuperAgentOrchestrator:
 
         from pathlib import Path
         import tempfile
+        import hashlib
+        import re
+        import shutil
+        import threading
         from superagent.drivers.base import DriverRequest, MODE_WORKSPACE_RO, MODE_WORKSPACE_RW
         from superagent.drivers.registry import get_driver
-        from superagent.team_profiles import role_effort, role_runtime
+        from superagent.team_profiles import role_effort, role_runtime, supported
         from superagent.worktree_manager import (
+            _normalize_prefix,
+            _within_prefixes,
             create_isolated_worktree,
             git_changeset_manifest,
             git_head_sha,
@@ -498,6 +504,13 @@ class SuperAgentOrchestrator:
             remove_isolated_worktree,
         )
         from .cli_backend import SHADOW_VERIFY_JSON_SCHEMA, WORKER_OUTPUT_JSON_SCHEMA
+
+        if not supported(profile):
+            raise ValueError('无效或不兼容的小队执行配置')
+        dag.validate_dag()
+        for pkg in dag.packages:
+            if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', str(pkg.package_id or '')):
+                raise ValueError(f'工作包编号含不安全字符：{pkg.package_id}')
 
         root = Path(workspace_root).resolve(strict=True)
         use_git = is_git_repo(root)
@@ -509,6 +522,39 @@ class SuperAgentOrchestrator:
         rev_model = profile['roles']['reviewer']
         rev_effort = role_effort(profile, 'reviewer', 'high')
 
+        def _snapshot_tree(tree_root: Path) -> dict[str, str]:
+            snap: dict[str, str] = {}
+            for item in sorted(tree_root.rglob('*')):
+                rel = item.relative_to(tree_root)
+                if '.git' in rel.parts or '__pycache__' in rel.parts or item.is_symlink():
+                    continue
+                if item.is_file():
+                    snap[rel.as_posix()] = hashlib.sha256(item.read_bytes()).hexdigest()
+            return snap
+
+        stage_lock = threading.Lock()
+        staged_tmp = Path(tempfile.mkdtemp(prefix='autoloop-dag-stage-', dir='/private/tmp')).resolve()
+        staged_ws = staged_tmp / 'verify-ws'
+        if use_git:
+            create_isolated_worktree(root, staged_ws, ref=base_sha)
+        else:
+            shutil.copytree(root, staged_ws, symlinks=False, ignore=shutil.ignore_patterns('.git', '__pycache__'))
+
+        def _apply_to_stage(src_ws: Path, files_map: dict[str, str], deleted_paths: list[str]) -> None:
+            with stage_lock:
+                for rel in deleted_paths:
+                    target = (staged_ws / rel).resolve()
+                    target.relative_to(staged_ws)
+                    if target.exists():
+                        target.unlink()
+                for rel in sorted(files_map):
+                    src = (src_ws / rel).resolve(strict=True)
+                    src.relative_to(src_ws)
+                    dst = (staged_ws / rel)
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    dst.resolve().relative_to(staged_ws) if dst.exists() else dst.parent.resolve().relative_to(staged_ws)
+                    shutil.copyfile(src, dst)
+
         async def _worker(pkg: WorkPackageNode, bridge: SuperAgentHooksBridge) -> dict[str, Any]:
             bridge.record(pkg.package_id, 'capability_worker', 'driver_start', f'通过 {impl_rt}/{impl_model} 启动工作包')
 
@@ -517,7 +563,13 @@ class SuperAgentOrchestrator:
                     tmp_path = Path(tmp).resolve()
                     out_dir = tmp_path / 'out'
                     out_dir.mkdir()
-                    pkg_ws = create_isolated_worktree(root, tmp_path / 'wt', ref=base_sha) if use_git else root
+                    if use_git:
+                        pkg_ws = create_isolated_worktree(root, tmp_path / 'wt', ref=base_sha)
+                        before_snap = None
+                    else:
+                        pkg_ws = tmp_path / 'ws'
+                        shutil.copytree(root, pkg_ws, symlinks=False, ignore=shutil.ignore_patterns('.git', '__pycache__'))
+                        before_snap = _snapshot_tree(pkg_ws)
                     try:
                         prompt = (
                             f'你是并行执行 Agent，负责工作包 {pkg.package_id}（{pkg.title}）。\n'
@@ -546,8 +598,29 @@ class SuperAgentOrchestrator:
                             changes = git_changeset_manifest(
                                 pkg_ws, base_sha=base_sha, allowed_write_prefixes=pkg.write_paths,
                             )
+                            _apply_to_stage(pkg_ws, changes['files'], changes['deleted'])
                             result['changeset_manifest'] = changes
                             result['artifacts_written'] = changes['artifacts']
+                        else:
+                            assert before_snap is not None
+                            after_snap = _snapshot_tree(pkg_ws)
+                            prefixes = tuple(_normalize_prefix(p) for p in pkg.write_paths)
+                            written = {
+                                rel: sha for rel, sha in after_snap.items()
+                                if before_snap.get(rel) != sha
+                            }
+                            deleted = [rel for rel in before_snap if rel not in after_snap]
+                            for rel in (*written.keys(), *deleted):
+                                if not _within_prefixes(rel, prefixes):
+                                    raise ValueError(f'变更文件越出工作包授权写域：{rel}')
+                            _apply_to_stage(pkg_ws, written, deleted)
+                            result['artifacts_written'] = sorted(written.keys())
+                            result['changeset_manifest'] = {
+                                'mode': 'isolated_copy',
+                                'artifacts': sorted(written.keys()),
+                                'files': written,
+                                'deleted': sorted(deleted),
+                            }
                         return result
                     finally:
                         if use_git:
@@ -585,7 +658,7 @@ class SuperAgentOrchestrator:
                         effort=rev_effort,
                         prompt=prompt,
                         schema=SHADOW_VERIFY_JSON_SCHEMA,
-                        workspace=root,
+                        workspace=staged_ws,
                         output_dir=out_dir,
                         deadline=time.monotonic() + verify_timeout,
                     )
@@ -609,12 +682,17 @@ class SuperAgentOrchestrator:
                 return report
             return host_report
 
-        return await self.execute_dag(
-            ticket_id=ticket_id,
-            dag=dag,
-            worker_fn=_worker,
-            verifier_run_fn=_verify,
-        )
+        try:
+            return await self.execute_dag(
+                ticket_id=ticket_id,
+                dag=dag,
+                worker_fn=_worker,
+                verifier_run_fn=_verify,
+            )
+        finally:
+            if use_git:
+                remove_isolated_worktree(root, staged_ws)
+            shutil.rmtree(staged_tmp, ignore_errors=True)
 
     async def execute_dag(
         self,

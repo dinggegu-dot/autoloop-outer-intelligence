@@ -165,8 +165,32 @@ elif mode == 'disallowed_tool':
         'conversation_id': conv, 'step_type': 'tool',
         'tool_info': {'name': 'read_url_content', 'parameters': {'Url': 'https://example.com'}, 'output': 'hi'},
     }}), flush=True)
+elif mode == 'subagent_step':
+    print(json.dumps({'event': 'step_update', 'step_update': {
+        'conversation_id': conv, 'step_type': 'subagent',
+        'subagent_info': {'name': 'sneaky'},
+    }}), flush=True)
+elif mode == 'nullable_error_and_partial_read':
+    p = str(Path(cwd) / 'src' / 'mod_247.py')
+    print(json.dumps({'event': 'step_update', 'step_update': {
+        'conversation_id': conv, 'step_type': 'tool',
+        'tool_info': {'name': 'read_file', 'parameters': {'Path': p, 'StartLine': 1, 'EndLine': 1}, 'output': 'NEEDLE', 'error': None},
+    }}), flush=True)
+    print(json.dumps({'event': 'result', 'result': {
+        'conversation_id': conv, 'status': 'SUCCESS',
+        'structured_output': {'needle': 'partial'},
+        'usage': {'input_tokens': 10, 'output_tokens': 5, 'total_tokens': 15},
+    }}), flush=True)
 ''')
-            driver = AgyDriver(executable=stub)
+            # 默认构造必须强制 Apple 开发者签名校验，未签名二进制不可用
+            strict_driver = AgyDriver(executable=stub)
+            self.assertIsNone(strict_driver.executable())
+            strict_probe = strict_driver.probe()
+            self.assertTrue(strict_probe.installed)
+            self.assertFalse(strict_probe.available)
+            self.assertFalse(strict_probe.signed_verified)
+
+            driver = AgyDriver(executable=stub, require_codesign=False)
             schema = {
                 'type': 'object',
                 'properties': {'needle': {'type': 'string'}},
@@ -207,6 +231,127 @@ elif mode == 'disallowed_tool':
                         with self.assertRaises(DriverError) as ctx:
                             driver.invoke(req2)
                         self.assertEqual(ctx.exception.code, 'unexpected_request')
+
+                    # 隐式 subagent 步骤必须被阻断
+                    out_dir_3 = root / 'out3'
+                    out_dir_3.mkdir()
+                    req3 = DriverRequest(
+                        role='advisor', mode=MODE_WORKSPACE_RO, model='gemini-4-neon', effort='low',
+                        prompt='find needle', schema=schema, workspace=ws, output_dir=out_dir_3,
+                        deadline=time.monotonic() + 20,
+                    )
+                    with patch.dict(os.environ, {'FAKE_AGY_TEST_CASE': 'subagent_step'}):
+                        with self.assertRaises(DriverError) as ctx:
+                            driver.invoke(req3)
+                        self.assertEqual(ctx.exception.code, 'unexpected_request')
+
+                    # 非主线程（如 TeamDispatcher / asyncio.to_thread）调用不能因 signal.signal() 崩溃，
+                    # 且 error=None 视为成功但部分行读取不得伪造全文件 candidate_reads 证明
+                    out_dir_4 = root / 'out4'
+                    out_dir_4.mkdir()
+                    req4 = DriverRequest(
+                        role='advisor', mode=MODE_WORKSPACE_RO, model='gemini-4-neon', effort='low',
+                        prompt='find needle', schema=schema, workspace=ws, output_dir=out_dir_4,
+                        deadline=time.monotonic() + 20,
+                    )
+                    import threading
+                    thread_out = {}
+                    def _run_in_worker_thread():
+                        try:
+                            thread_out['receipt'] = driver.invoke(req4)
+                        except BaseException as exc:
+                            thread_out['error'] = exc
+                    with patch.dict(os.environ, {'FAKE_AGY_TEST_CASE': 'nullable_error_and_partial_read'}):
+                        t = threading.Thread(target=_run_in_worker_thread)
+                        t.start()
+                        t.join(timeout=15)
+                    self.assertNotIn('error', thread_out, repr(thread_out.get('error')))
+                    self.assertEqual(thread_out['receipt']['tools'][0]['status'], 'completed')
+                    self.assertNotIn('candidate_reads', thread_out['receipt']['tools'][0])
+
+    def test_seatbelt_policy_ordering_and_real_sandbox_exec_enforcement(self):
+        with tempfile.TemporaryDirectory(dir='/private/tmp') as tmp:
+            root = Path(tmp).resolve()
+            staging = root / 'staging'
+            staging.mkdir()
+            role_parent = root / 'attempt'
+            role_dir = role_parent / 'role-1'
+            ws = role_dir / 'materials'
+            ws.mkdir(parents=True)
+            (ws / 'allowed.txt').write_text('ok-data', encoding='utf-8')
+            secret_in_ws = ws / 'secret.env'
+            secret_in_ws.write_text('TOP_SECRET', encoding='utf-8')
+            outside_file = role_parent / 'sibling_ticket.json'
+            outside_file.write_text('SIBLING', encoding='utf-8')
+
+            policy_ro = build_single_seatbelt_policy(
+                Path('/bin/sh'), staging, workspace=ws, mode=MODE_WORKSPACE_RO,
+                private_directories=(role_parent,), extra_denied_paths=(secret_in_ws,),
+            )
+            self.assertIn('(deny file-write*)', policy_ro)
+            self.assertLess(policy_ro.index(f'(deny file-read* file-write* (subpath "{role_parent}"))'),
+                            policy_ro.index(f'(allow file-read* (subpath "{ws}"))'))
+            self.assertLess(policy_ro.index(f'(allow file-read* (subpath "{ws}"))'),
+                            policy_ro.index(f'(deny file-read* file-write* (subpath "{secret_in_ws}"))'))
+            self.assertLess(policy_ro.index(f'(deny file-read* file-write* (subpath "{secret_in_ws}"))'),
+                            policy_ro.index(f'(allow file-read* file-write* (subpath "{staging}"))'))
+
+            # 真实 macOS sandbox-exec 实测（仅在未嵌套沙箱的宿主环境运行）
+            if sys.platform == 'darwin' and Path('/usr/bin/sandbox-exec').is_file():
+                import subprocess
+                probe_rw_sb = staging / 'rw.sb'
+                probe_rw_sb.write_text(build_single_seatbelt_policy(
+                    Path('/bin/sh'), staging, workspace=ws, mode=MODE_WORKSPACE_RW,
+                    private_directories=(role_parent,), extra_denied_paths=(secret_in_ws,),
+                ), encoding='utf-8')
+                test_cmd = subprocess.run(
+                    ['/usr/bin/sandbox-exec', '-f', str(probe_rw_sb), '/bin/sh', '-c',
+                     f'cat "{ws}/allowed.txt" >/dev/null && echo ok > "{ws}/w.txt" && echo s > "{staging}/s.txt"'],
+                    capture_output=True, text=True, check=False,
+                )
+                if 'Operation not permitted' not in test_cmd.stderr or 'sandbox-exec:' not in test_cmd.stderr:
+                    self.assertEqual(test_cmd.returncode, 0, test_cmd.stderr)
+                    # 工作区内部 extra_denied_paths 与外部路径写入都必须被内核拦截
+                    deny_secret = subprocess.run(
+                        ['/usr/bin/sandbox-exec', '-f', str(probe_rw_sb), '/bin/cat', str(secret_in_ws)],
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertNotEqual(deny_secret.returncode, 0)
+                    deny_outside_write = subprocess.run(
+                        ['/usr/bin/sandbox-exec', '-f', str(probe_rw_sb), '/bin/sh', '-c',
+                         f'echo bad > "{role_parent}/escape.txt"'],
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertNotEqual(deny_outside_write.returncode, 0)
+
+    def test_codex_driver_structured_only_deadline_validation_and_clamping(self):
+        from superagent.drivers.codex_driver import CodexDriver
+        with tempfile.TemporaryDirectory() as tmp:
+            driver = CodexDriver()
+            req_expired = DriverRequest(
+                role='intake_assessor', mode=MODE_STRUCTURED_ONLY, model='gpt-6.2-sol', effort='low',
+                prompt='hi', schema={'type': 'object'}, workspace=None, output_dir=Path(tmp), deadline=time.monotonic() - 1,
+            )
+            with self.assertRaises(DriverError) as ctx:
+                driver.invoke(req_expired)
+            self.assertEqual(ctx.exception.code, 'timeout')
+
+            captured_timeout = {}
+            class FakeOuter:
+                def __init__(self, *, model, timeout):
+                    captured_timeout['value'] = timeout
+                def with_execution(self, *_args):
+                    return self
+                def _execute(self, *_args, **_kwargs):
+                    return {'ok': True}, {'total_tokens': 1}
+            req_long = DriverRequest(
+                role='intake_assessor', mode=MODE_STRUCTURED_ONLY, model='gpt-6.2-sol', effort='low',
+                prompt='hi', schema={'type': 'object'}, workspace=None, output_dir=Path(tmp), deadline=time.monotonic() + 300,
+            )
+            with patch('superagent.drivers.codex_driver.CodexOuterModel', FakeOuter):
+                res = driver.invoke(req_long)
+            self.assertEqual(captured_timeout['value'], 120)
+            self.assertEqual(res['result'], {'ok': True})
 
     def test_runtime_status_snapshot_reports_dual_cli_zero_api_key(self):
         fake_probes = {

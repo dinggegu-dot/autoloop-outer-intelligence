@@ -223,6 +223,9 @@ class Wp2OuterParityAndWorktreeTest(TestCase):
             self.assertEqual(inv['prompt_version'], SCOPED_PROMPT_VERSION)
             self.assertEqual(len(inv['tools']), 4)
             self.assertEqual(inv['result']['action'], 'REPAIR')
+            # 确认回执字段严格通过 GoalEngine._validate_scoped_invocation 核验（含 status='completed' 与 evidence_sha256）
+            from superagent.goal_engine import GoalEngine
+            GoalEngine._validate_scoped_invocation(inv, coord_ctx)
 
     def test_large_git_worktree_breaks_200_file_cap_and_enforces_write_domain(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -256,9 +259,120 @@ class Wp2OuterParityAndWorktreeTest(TestCase):
                 # 写域校验：只允许 src/ 时通过；改了 docs/ 立即阻断
                 scoped_ok = git_changeset_manifest(wt, base_sha=base, allowed_write_prefixes=['src'])
                 self.assertEqual(scoped_ok['artifacts'], ['src/m_239.py'])
+                # freeze_verified 必须兼容 git_worktree 变更集清单
+                from superagent.goal_runtime import freeze_verified
+                freeze_dir = root / 'freeze'
+                freeze_dir.mkdir()
+                freeze_verified(wt, freeze_dir, m)
+                self.assertTrue((freeze_dir / 'verified' / 'src' / 'm_239.py').is_file())
+
+                # 审计防绕过：git commit 越域修改、.gitignore 隐藏写入、越域改 AGENTS.md 均必须被拦下
                 (wt / 'docs' / 'README.md').write_text('# Unauthorized\n', encoding='utf-8')
+                with self.assertRaises(Problem):
+                    git_changeset_manifest(wt, base_sha=base, allowed_write_prefixes=['src'])
+                subprocess.run(['git', 'add', 'docs/README.md'], cwd=wt, check=True)
+                subprocess.run(['git', 'commit', '-q', '-m', 'sneaky commit'], cwd=wt, check=True)
+                with self.assertRaises(Problem):
+                    git_changeset_manifest(wt, base_sha=base, allowed_write_prefixes=['src'])
+                subprocess.run(['git', 'reset', '--hard', '-q', base], cwd=wt, check=True)
+
+                (wt / '.gitignore').write_text('secret.txt\n', encoding='utf-8')
+                (wt / 'secret.txt').write_text('hidden\n', encoding='utf-8')
+                with self.assertRaises(Problem):
+                    git_changeset_manifest(wt, base_sha=base, allowed_write_prefixes=['src'])
+                (wt / 'secret.txt').unlink()
+                (wt / '.gitignore').unlink()
+
+                (wt / 'AGENTS.md').write_text('hijack\n', encoding='utf-8')
                 with self.assertRaises(Problem):
                     git_changeset_manifest(wt, base_sha=base, allowed_write_prefixes=['src'])
             finally:
                 remove_isolated_worktree(repo, wt)
             self.assertFalse(wt.exists())
+
+            # 前缀规范化与 ref 防注入
+            from superagent.worktree_manager import _normalize_prefix
+            self.assertEqual(_normalize_prefix('.github/workflows/'), '.github/workflows')
+            for bad_prefix in ('../secret', '/etc/passwd', './../a'):
+                with self.assertRaises(ValueError):
+                    _normalize_prefix(bad_prefix)
+            with self.assertRaises(Problem):
+                create_isolated_worktree(repo, root / 'wt-flag', ref='--orphan')
+
+    def test_validate_default_selections_preserves_v7_and_coordinate_attaches_profile(self):
+        with patch('superagent.goal_antigravity.executable', return_value='/trusted/agy'), patch(
+                'superagent.goal_antigravity.available_models', return_value=_fake_agy_models()):
+            mixed_v7 = {
+                'intake': {'runtime': CODEX_RUNTIME, 'model': 'gpt-6.2-sol', 'effort': 'low'},
+                'acceptance': {'runtime': CODEX_RUNTIME, 'model': 'gpt-6.2-sol', 'effort': 'medium'},
+                'coordinator': {'runtime': CODEX_RUNTIME, 'model': 'gpt-6.2-sol', 'effort': 'high'},
+                'implementer': {'runtime': AGY_RUNTIME, 'model': 'gemini-4-carbon', 'effort': 'high'},
+                'steward': {'runtime': DETERMINISTIC_RUNTIME, 'model': 'local-rules', 'effort': 'auto'},
+            }
+            cleaned = profiles.validate_default_selections(mixed_v7)
+            rebuilt = profiles.new_team_profile(cleaned)
+            self.assertEqual(rebuilt['version'], profiles.UNIFIED_CLI_PARITY_VERSION)
+
+            pure_v7 = profiles.new_team_profile(_pure_agy_selections())
+            from superagent.goal_engine import GoalEngine, initial_state
+            tid_coord = 'wb-' + 'a' * 32
+            task = {
+                'id': tid_coord, 'workflow': 'goal', 'status': 'queued', 'phase': 'coordinate',
+                'version': 1, 'step': 0, 'goal': '测试协调',
+                'goal_execution': {
+                    **initial_state('web', 'req-1'),
+                    'mandate': {'scope': ['workspace'], 'forbidden_operations': [], 'execution_profile': pure_v7},
+                    'outer': {
+                        'ticket_id': tid_coord, 'goal_revision': 1, 'acceptance_revision': 1, 'mandate_revision': 1,
+                        'approval_event_id': 'evt-1', 'actor_id': 'owner', 'correlation_id': 'corr-1',
+                        'acceptance_contract': {'criteria': []}, 'goal_contract': {'goal_statement': '测试协调'},
+                        'mandate': {'execution_profile': pure_v7},
+                    },
+                },
+            }
+            GoalEngine._enqueue(task, 'coordinate', 60)
+            assignment = task['goal_execution']['assignments'][-1]
+            self.assertEqual(assignment.get('execution_profile'), pure_v7)
+
+    def test_pure_agy_followup_consent_works_without_codex_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            wb = Workbench(Store(root / 'board'), None, goal_enabled=True, outer_enabled=True, outer_workbench_entry=True)
+            wb.outer_goal_team = True
+            with patch('superagent.goal_antigravity.executable', return_value='/trusted/agy'), patch(
+                    'superagent.goal_antigravity.available_models', return_value=_fake_agy_models()):
+                created = create_task(wb, {
+                    'workflow': 'outer',
+                    'name': '纯 AGY 后续交互测试',
+                    'goal': '验证澄清与退回仅需 Google Antigravity 许可',
+                    'request_id': '11111111-2222-4333-8444-555555555511',
+                    'team_roles': _pure_agy_selections(),
+                    'allow_antigravity_input': True,
+                })
+            tid = created['ticket_id']
+            # 模拟工单处于待澄清状态并提交纯 AGY 澄清（不含 allow_model_input）
+            from outer_channels import dispatch
+            with wb.store.connect() as db:
+                row = json.loads(db.execute('SELECT body FROM outer_tickets WHERE id=?', (tid,)).fetchone()[0])
+                row['status'] = 'AWAITING_CLARIFICATION'
+                row['question'] = {'question_id': 'q-pure-1', 'prompt': '确认范围？', 'options': ['A']}
+                db.execute('UPDATE outer_tickets SET body=? WHERE id=?', (json.dumps(row, ensure_ascii=False), tid))
+            receipt = dispatch(wb.outer(), 'web', 'submit', {
+                'ticket_id': tid,
+                'revision': row['revision'],
+                'question_id': 'q-pure-1',
+                'text': '按方案 A 推进',
+                'request_id': 'req-pure-agy-clarify-1',
+                'allow_antigravity_input': True,
+            })
+            self.assertEqual(receipt['ticket_id'], tid)
+            # 缺少 allow_antigravity_input 必须拒绝并提示 Google Antigravity
+            with self.assertRaises(Problem) as ctx:
+                dispatch(wb.outer(), 'web', 'submit', {
+                    'ticket_id': tid,
+                    'revision': row['revision'],
+                    'question_id': 'q-pure-1',
+                    'text': '缺少许可',
+                    'request_id': 'req-pure-agy-clarify-2',
+                })
+            self.assertIn('Google Antigravity', str(ctx.exception))

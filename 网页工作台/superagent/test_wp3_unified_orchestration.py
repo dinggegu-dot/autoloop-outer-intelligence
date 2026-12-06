@@ -87,6 +87,7 @@ class Wp3UnifiedOrchestrationTest(TestCase):
                 })
 
             invocations = []
+            testcase = self
 
             class FakeDriver:
                 def __init__(self, rt):
@@ -114,6 +115,10 @@ class Wp3UnifiedOrchestrationTest(TestCase):
                                 'l2_blocker': '',
                             },
                         }
+                    if req.role == 'reviewer':
+                        # 影子验收工作区必须能实际读到并行 Worker 写入后的新版内容
+                        testcase.assertEqual((ws / 'backend' / 'app.py').read_text(encoding='utf-8'), 'V = 2\n')
+                        testcase.assertEqual((ws / 'frontend' / 'ui.js').read_text(encoding='utf-8'), 'export const v = 2;\n')
                     return {
                         'driver': self.rt,
                         'model': req.model,
@@ -148,3 +153,11 @@ class Wp3UnifiedOrchestrationTest(TestCase):
             self.assertEqual(res.package_results['pkg-fe']['artifacts_written'], ['frontend/ui.js'])
             self.assertIn((CODEX_RUNTIME, 'reviewer', 'workspace-ro'), invocations)
             self.assertEqual(sum(1 for rt, role, mode in invocations if rt == AGY_RUNTIME and mode == 'workspace-rw'), 2)
+
+            # 非法 package_id 必须拒绝
+            bad_dag = WorkPackageDAG('dag-bad', 'skip', [WorkPackageNode('../evil', '非法', 'backend', ['backend'])])
+            with self.assertRaises(ValueError):
+                asyncio.run(SuperAgentOrchestrator().execute_with_drivers(
+                    ticket_id='wb-dual-bad', dag=bad_dag, workspace_root=str(repo), profile=profile,
+                    goal_text='bad', allow_model_input=True, verifier_run_fn=host_verify,
+                ))

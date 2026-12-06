@@ -15,7 +15,7 @@
 | --- | --- | --- |
 | `structured-only` | 外层接单与决策板、验收契约设计、跨阶段协调、旁路管家 | 纯只读结构化 JSON 推演，禁用全部文件/命令/网络/MCP 工具。跨阶段协调器的 4 项只读证据由宿主预先核对注入快照。 |
 | `workspace-ro` | 只读顾问、复杂设计顾问、独立复核、影子验收 | 直接挂载隔离工作区自主检索大仓库（脱离旧 180KB 整包限制），通过 S2 单层 Seatbelt 封禁写操作、命令执行与敏感个人目录；从 `stream-json` 工具事件采集带 SHA-256 的 `candidate_reads` 实证。 |
-| `workspace-rw` | 负责人、大仓库编码执行者、并行工作包 Worker | 在独立工作区或零拷贝隔离 `git worktree` 中原生多轮读文件、改多文件并运行沙箱测试，最终按 `--json-schema` 返回结构化交付回执。AGY 采用经 WP0 实机探针验证的 **S2 单层 Seatbelt**（避免 macOS `sandbox-exec` 嵌套冲突，默认禁止写入 `$HOME` 与 `/private/tmp` 其它目录，封禁个人目录与本地 8765/64308/64309 端口，拦截外网/浏览器/MCP 工具）。 |
+| `workspace-rw` | 负责人、大仓库编码执行者、并行工作包 Worker | 在独立工作区或零拷贝隔离 `git worktree` 中原生多轮读文件、改多文件并运行沙箱测试，最终按 `--json-schema` 返回结构化交付回执。AGY 采用经 WP0 实机探针验证并加固的 **S2 单层 Seatbelt**（默认启用 Apple Developer ID `EQHXZ8M8AV` 签名核验，全局默认禁写 `(deny file-write*)` 仅精确放行当前工作区与 staging，封禁个人敏感目录/凭据文件与本地 `8765/8766/8767/64308/64309/8876` 及动态灰度端口，拦截外网/浏览器/MCP/子 Agent 工具）。 |
 
 ## Profile v7 与大仓库 Worktree
 

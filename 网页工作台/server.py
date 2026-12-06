@@ -172,27 +172,30 @@ class Handler(BaseHTTPRequestHandler):
                     action = str(body.get('action') or '').strip()
                     if not insight_id or len(insight_id) > 64 or action not in ('dismiss', 'restore', 'apply'):
                         raise Problem('管家建议编号或操作类型无效')
-                    with self.server.task_actions:
-                        _, raw_dismissed, dismissed_ver = workbench.store.get_setting_state('steward_dismissed_insights')
-                        dismissed = [str(x) for x in raw_dismissed] if isinstance(raw_dismissed, list) else []
-                        if action == 'dismiss':
-                            next_dismissed = sorted(set(dismissed) | {insight_id})[:50]
-                            workbench.store.compare_and_set_setting('steward_dismissed_insights', next_dismissed, dismissed_ver)
-                            return self.json_response({'ok': True, 'action': 'dismiss', 'insight_id': insight_id, 'dismissed_count': len(next_dismissed)})
-                        if action == 'restore':
+                    if action in ('dismiss', 'restore'):
+                        with self.server.task_actions:
+                            _, raw_dismissed, dismissed_ver = workbench.store.get_setting_state('steward_dismissed_insights')
+                            dismissed = [str(x) for x in raw_dismissed] if isinstance(raw_dismissed, list) else []
+                            if action == 'dismiss':
+                                next_dismissed = sorted(set(dismissed) | {insight_id})[:50]
+                                workbench.store.compare_and_set_setting('steward_dismissed_insights', next_dismissed, dismissed_ver)
+                                return self.json_response({'ok': True, 'action': 'dismiss', 'insight_id': insight_id, 'dismissed_count': len(next_dismissed)})
                             workbench.store.compare_and_set_setting('steward_dismissed_insights', [], dismissed_ver)
                             return self.json_response({'ok': True, 'action': 'restore', 'dismissed_count': 0})
-                        # action == 'apply': 仅经本人点击确认后按预设应用默认小队，同样走 CAS 乐观锁保护
-                        expected_version = body.get('expected_version')
-                        if type(expected_version) is not int or not 0 <= expected_version <= 2**53 - 1:
-                            raise Problem('应用管家路由建议需要默认小队版本号')
-                        preset_id = str(body.get('preset_id') or 'all_codex')
-                        from superagent.team_profiles import team_options, validate_default_selections
-                        presets = {p['id']: p for p in team_options().get('presets', [])}
-                        chosen = presets.get(preset_id)
-                        if not chosen or not chosen.get('available') or not chosen.get('selections'):
-                            raise Problem('该推荐路由预设当前不可用，请先刷新模型目录', 409)
-                        saved = validate_default_selections(chosen['selections'])
+                    # action == 'apply': 先在全局锁外计算预设目录与校验，再持锁执行 CAS，避免阻塞其他接口
+                    expected_version = body.get('expected_version')
+                    if type(expected_version) is not int or not 0 <= expected_version <= 2**53 - 1:
+                        raise Problem('应用管家路由建议需要默认小队版本号')
+                    preset_id = str(body.get('preset_id') or '').strip()
+                    if not preset_id:
+                        raise Problem('应用管家路由建议需要明确指定推荐预设')
+                    from superagent.team_profiles import team_options, validate_default_selections
+                    presets = {p['id']: p for p in team_options().get('presets', [])}
+                    chosen = presets.get(preset_id)
+                    if not chosen or not chosen.get('available') or not chosen.get('selections'):
+                        raise Problem('该推荐路由预设当前不可用，请先刷新模型目录', 409)
+                    saved = validate_default_selections(chosen['selections'])
+                    with self.server.task_actions:
                         updated, configured, current_saved, current_version = workbench.store.compare_and_set_setting(
                             'team_profile_defaults', saved, expected_version,
                         )

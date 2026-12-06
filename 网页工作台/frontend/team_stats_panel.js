@@ -46,6 +46,7 @@ export function mountTeamStatsPanel({
   let agyRead;
   let stewardRead;
   let stewardFeedbackMessage = '';
+  let stewardActing = false;
 
   const section = el('section', null, 'goal-team-stats');
   section.id = 'goal-team-stats-panel';
@@ -228,7 +229,7 @@ export function mountTeamStatsPanel({
 
   async function actOnInsight(insight, action, feedbackEl) {
     const endpoint = config?.applyStewardInsightEndpoint;
-    if (!endpoint) return;
+    if (!endpoint || stewardActing) return;
     const payload = { insight_id: insight.insight_id || 'restore-all', action };
     if (action === 'apply') {
       const explicitPreset = typeof insight.preset_id === 'string' && ['all_codex', 'all_antigravity', 'cross_vendor'].includes(insight.preset_id)
@@ -249,6 +250,9 @@ export function mountTeamStatsPanel({
       payload.preset_id = presetId;
       payload.expected_version = Number(getDefaultsVersion() || 0);
     }
+    stewardActing = true;
+    const actionButtons = [...stewardBox.querySelectorAll('button')];
+    for (const btn of actionButtons) btn.disabled = true;
     if (feedbackEl) feedbackEl.textContent = '正在处理…';
     stewardFeedbackMessage = '';
     try {
@@ -264,7 +268,13 @@ export function mountTeamStatsPanel({
       await loadSteward();
     } catch (error) {
       stewardFeedbackMessage = '';
+      if (error?.status === 409 && error?.payload && 'saved_defaults' in error.payload) {
+        onDefaultsChanged?.(error.payload);
+      }
       if (feedbackEl) feedbackEl.textContent = error?.message || '操作失败，请刷新重试。';
+    } finally {
+      stewardActing = false;
+      for (const btn of actionButtons) btn.disabled = false;
     }
   }
 

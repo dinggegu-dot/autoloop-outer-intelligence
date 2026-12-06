@@ -35,9 +35,12 @@ INNER_REPAIR_STATUS = {
 
 def dispatch(service, source, command, body):
     """身份来自本机 session 或已经验证的桥签名，调用方不能指定 actor。"""
-    consent = {'allow_model_input': True} if source == 'web' and body.get('allow_model_input') is True else {}
-    if consent and body.get('allow_antigravity_input') is True:
-        consent['allow_antigravity_input'] = True
+    consent = {}
+    if source == 'web':
+        if body.get('allow_model_input') is True:
+            consent['allow_model_input'] = True
+        if body.get('allow_antigravity_input') is True:
+            consent['allow_antigravity_input'] = True
     if command == 'list':
         return [dict(row,journey=journey(row)) for row in service.list(OWNER)]
     if command == 'event':
@@ -48,8 +51,9 @@ def dispatch(service, source, command, body):
     if command == 'submit':
         intent = body.get('intent')
         if intent == 'proposal':
-            expected = {'intent','direction_owner','ticket_id','revision','request_id','allow_model_input'}
-            if set(body) - {'allow_antigravity_input'} != expected:
+            base_keys = {'intent', 'direction_owner', 'ticket_id', 'revision', 'request_id'}
+            consent_keys = {'allow_model_input', 'allow_antigravity_input'}
+            if not (base_keys <= set(body) <= (base_keys | consent_keys) and (set(body) & consent_keys)):
                 raise Problem('请选择原工单的方案处理方式')
             return service.submit(source=source, source_event_id=body['request_id'], actor_id=OWNER,
                                   text='', ticket_id=body['ticket_id'], expected_ticket_revision=body['revision'],

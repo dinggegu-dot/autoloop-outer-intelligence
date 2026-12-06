@@ -37,7 +37,11 @@ export const teamReviewModes = {
 export const phases = { plan: '规划', replan: '重新规划', execute: '实施', repair: '修复', review: '独立核验', coordinate: '协调', package: '工作包' };
 export const stepStates = { completed: '已完成', done: '已完成', running: '正在进行', in_progress: '正在进行', executing: '正在进行', pending: '待开始', failed: '未通过' };
 export const assignmentStates = { pending: '待投递', queued: '已排队', dispatched: '已派发', settled: '已结算', cancelled: '已取消', unknown: '待核对' };
-export const roleLabels = { lead: '负责人', advisor: '只读顾问', design_advisor: '复杂设计顾问', implementer: '执行者', reviewer: '复核者' };
+export const roleLabels = {
+  intake: '接单与决策板', acceptance: '验收契约设计', coordinator: '跨阶段协调',
+  lead: '负责人', advisor: '只读顾问', design_advisor: '复杂设计顾问',
+  implementer: '执行者', reviewer: '复核者', steward: '复盘管家',
+};
 export const effortLabels = { low: '低', medium: '中等', high: '高', xhigh: '超高', max: '最高', auto: '自动' };
 
 export const titleOf = row => row.workbench_name || row.goal_contract?.goal_statement || row.summary || row.name || row.id;

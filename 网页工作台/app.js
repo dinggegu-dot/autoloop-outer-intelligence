@@ -11,7 +11,7 @@ const taskApiPrefix = config.taskApiPrefix;
 
 const byId = id => document.getElementById(id);
 const form = byId('new'), selector = byId('tasks'), detail = byId('detail');
-let goalTeam, syncTeamReview, teamProfile, syncConsentRecipient, savedDefaults = null, routerEnabled = false, outerMounted = false, deferExecutionRefresh = false, teamDefaultsLoaded = false, teamDefaultsError = false, useSystemDefaultFallback = false, formVersion = 0;
+let goalTeam, syncTeamReview, teamProfile, syncConsentRecipient, teamUsesAntigravity = () => false, teamUsesCodex = () => true, teamRecipient = () => 'Codex', savedDefaults = null, routerEnabled = false, outerMounted = false, deferExecutionRefresh = false, teamDefaultsLoaded = false, teamDefaultsError = false, useSystemDefaultFallback = false, formVersion = 0;
 let selected = new URLSearchParams(location.search).get('task') || '', csrf = '', creation = '', busy = false;
 const node = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
 const notice = text => { byId('notice').textContent = text; };
@@ -397,7 +397,8 @@ async function start() {
         return;
       }
       deferExecutionRefresh = false;
-      const { mountGoalTeam, mountTeamReviewControl, mountTeamProfileControl, teamUsesAntigravity, teamUsesCodex, teamRecipient } = goalTeamMod;
+      const { mountGoalTeam, mountTeamReviewControl, mountTeamProfileControl } = goalTeamMod;
+      ({ teamUsesAntigravity, teamUsesCodex, teamRecipient } = goalTeamMod);
       const { callHistory } = outerMod;
       const sheet = node('link', '');
       sheet.rel = 'stylesheet';

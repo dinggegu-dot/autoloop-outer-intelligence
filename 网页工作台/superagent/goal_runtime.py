@@ -221,6 +221,12 @@ def freeze_verified(workspace, directory, checkpoint):
         destination = verified / relative
         destination.parent.mkdir(parents=True,exist_ok=True)
         shutil.copyfile(workspace/relative,destination)
+    if checkpoint.get('mode') == 'git_worktree':
+        copied = manifest(verified)
+        if (copied.get('artifacts') != checkpoint.get('artifacts')
+                or copied.get('files') != checkpoint.get('files')):
+            raise Problem('归档期间产物发生变化')
+        return
     if manifest(verified) != checkpoint:
         raise Problem('归档期间产物发生变化')
 

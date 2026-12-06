@@ -5,7 +5,7 @@ import { outerCommandUrl } from './config.js';
 import { button, copy, details, el, position, restorePosition, time } from './dom_helpers.js';
 import { draftPreviewKey, draftStore, stagedPreferenceKey } from './draft_preview.js';
 import { createOuterStreamClient, outerSnapshotKey } from './sse_client.js';
-import { teamRecipient } from './team_defaults.js';
+import { teamRecipient, teamUsesAntigravity, teamUsesCodex } from './team_defaults.js';
 import { extractCloneConfig } from './ticket_templates.js';
 import {
   anchors,
@@ -180,12 +180,21 @@ export function mountGoalTeam(root, {
   }
 
   function askModelInputConsent(row, purpose, label, submit, consequence = '') {
-    const google = row.allow_antigravity_input === true;
+    const profile = row.approval_terms?.execution_profile || row.mandate?.execution_profile || null;
+    const selections = profile?.selections || null;
+    const pureAgy = Boolean(
+      profile?.version >= 7 && row.allow_antigravity_input === true && selections && !teamUsesCodex(selections)
+    );
+    const google = row.allow_antigravity_input === true || (selections ? teamUsesAntigravity(selections) : false);
+    const recipientInput = pureAgy ? selections : google;
+    const payload = pureAgy
+      ? { allow_antigravity_input: true }
+      : { allow_model_input: true, ...(google ? { allow_antigravity_input: true } : {}) };
     approveAction(
-      '允许发送本次内容给 ' + teamRecipient(google) + '？',
+      '允许发送本次内容给 ' + teamRecipient(recipientInput) + '？',
       [purpose, consequence].filter(Boolean).join('\n'),
       label,
-      () => submit({ allow_model_input: true, ...(google ? { allow_antigravity_input: true } : {}) }),
+      () => submit(payload),
     );
   }
 

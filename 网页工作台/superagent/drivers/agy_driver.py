@@ -41,10 +41,13 @@ from .base import (
 _SANDBOX_EXEC = Path('/usr/bin/sandbox-exec')
 _CODESIGN_EXEC = Path('/usr/bin/codesign')
 _STAGING_ROOT = Path('/private/tmp')
-_MAX_PROMPT_PACKET_BYTES = 512_000
+_MAX_PROMPT_PACKET_BYTES = 256_000
 _ANSI_RE = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]')
 _EFFORT_SUFFIXES = ('low', 'medium', 'high', 'xhigh', 'max')
-_BLOCKED_LOCAL_PORTS = (8765, 64308, 64309, 8876)
+_BLOCKED_LOCAL_PORTS = (8765, 8766, 8767, 64308, 64309, 8876)
+_PARTIAL_READ_PARAM_KEYS = frozenset({
+    'StartLine', 'EndLine', 'ByteOffset', 'start_line', 'end_line', 'offset', 'limit', 'line_start', 'line_end',
+})
 
 # 已知 Google Antigravity 模型的友好中文展示名；未在表中的新解锁模型会自动动态生成友好名。
 KNOWN_GOOGLE_MODEL_LABELS: dict[str, str] = {
@@ -91,6 +94,7 @@ def _trusted_binary(candidate: Path) -> Path | None:
     try:
         resolved = candidate.resolve(strict=True)
         info = resolved.stat()
+        parent_info = resolved.parent.stat()
     except OSError:
         return None
     if not stat.S_ISREG(info.st_mode) or not os.access(resolved, os.X_OK):
@@ -99,6 +103,18 @@ def _trusted_binary(candidate: Path) -> Path | None:
         return None
     if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH | stat.S_ISUID | stat.S_ISGID):
         return None
+    # 拒绝直接放在 /tmp 或同组/全局可写目录中的二进制文件
+    if parent_info.st_uid not in (0, os.getuid()) or (parent_info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)):
+        return None
+    for ancestor in resolved.parents:
+        try:
+            a_info = ancestor.stat()
+        except OSError:
+            return None
+        if a_info.st_uid not in (0, os.getuid()):
+            return None
+        if (a_info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)) and not (a_info.st_mode & stat.S_ISVTX):
+            return None
     return resolved
 
 
@@ -227,6 +243,12 @@ def _sensitive_home_paths(home: Path) -> list[Path]:
         home / '.aws',
         home / '.codex',
         home / '.agent-autoloop',
+        home / '.gitconfig',
+        home / '.git-credentials',
+        home / '.netrc',
+        home / '.npmrc',
+        home / '.config',
+        home / 'Library/CloudStorage',
         home / 'Library/Application Support/Autoloop',
     ]
     paths += [home / '.gemini' / name for name in (
@@ -242,6 +264,22 @@ def _sensitive_home_paths(home: Path) -> list[Path]:
     return paths
 
 
+def _is_broad_system_root(path: Path) -> bool:
+    return path in {
+        Path('/'), Path('/tmp'), Path('/private'), Path('/private/tmp'),
+        Path('/var'), Path('/private/var'), Path('/private/var/folders'),
+    }
+
+
+def _blocked_ports() -> tuple[int, ...]:
+    ports = set(_BLOCKED_LOCAL_PORTS)
+    for key in ('AUTOLOOP_CANARY_BOARD_PORT', 'AUTOLOOP_CANARY_HUB_PORT', 'AUTOLOOP_WORKBENCH_PORT'):
+        raw = os.environ.get(key, '').strip()
+        if raw.isdecimal() and 1 <= int(raw) <= 65535:
+            ports.add(int(raw))
+    return tuple(sorted(ports))
+
+
 def build_single_seatbelt_policy(
     program: Path,
     staging: Path,
@@ -249,41 +287,64 @@ def build_single_seatbelt_policy(
     workspace: Path | None = None,
     mode: str = MODE_STRUCTURED_ONLY,
     private_directories: tuple[Path, ...] = (),
+    extra_denied_paths: tuple[Path, ...] = (),
 ) -> str:
-    """WP0 实测验证通过的 S2 单层 Seatbelt 策略（无嵌套冲突，兼顾隐私封锁与大仓库多轮改码/单测）。"""
+    """WP0 实测验证 + 审计加固的 S2 单层 Seatbelt 策略（last-match-wins 严格分层）。"""
     home = _owner_home()
-    denied = [*_sensitive_home_paths(home), *(Path(p).resolve() for p in private_directories)]
+    resolved_staging = Path(staging).resolve()
+    resolved_workspace = Path(workspace).resolve() if workspace is not None else None
+    staging_ancestors = {resolved_staging, *resolved_staging.parents}
+    broad_denied: list[Path] = [*_sensitive_home_paths(home)]
+    for raw in private_directories:
+        resolved = Path(raw).resolve()
+        if _is_broad_system_root(resolved) or resolved in staging_ancestors:
+            continue
+        broad_denied.append(resolved)
+    explicit_denied = [Path(p).resolve() for p in extra_denied_paths]
 
     def lit(path: Path) -> str:
         return json.dumps(str(path), ensure_ascii=False)
 
+    ports = _blocked_ports()
     rules = [
         '(version 1)',
         '(allow default)',
-        # 1. 默认禁止向用户目录与临时目录写入，仅精确放行 staging 与 agy 必需的运行目录
-        f'(deny file-write* (subpath {lit(home)}))',
-        '(deny file-write* (subpath "/private/tmp"))',
-        '(deny file-write* (subpath "/tmp"))',
-        f'(allow file-write* (subpath {lit(staging)}))',
+        # 1. 全局默认禁写（阻断 /opt/homebrew、/Applications、/usr/local、/Volumes、/private/var/tmp、$HOME、/tmp 等全部宿主路径）
+        '(deny file-write*)',
+        # 2. 仅放行系统空设备与 agy OAuth/日志运行目录；仅在 RW 终端模式放行 agentapi 辅助目录
+        '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper"))',
         f'(allow file-write* (subpath {lit(home / ".gemini/antigravity")}))',
         f'(allow file-write* (subpath {lit(home / ".gemini/antigravity-cli/logs")}))',
-        f'(allow file-write* (subpath {lit(home / ".gemini/antigravity-cli/bin")}))',
-        # 2. 敏感个人目录、其他工单账本与额外私有路径读写全禁
-        *[f'(deny file-read* file-write* (subpath {lit(p)}))' for p in denied],
-        # 3. 禁止改写 agy 二进制本身
-        f'(deny file-write* (literal {lit(program)}))',
-        # 4. 禁止访问本机工作台与灰度回环端口
-        *[f'(deny network-outbound (remote tcp "*:{port}"))' for port in _BLOCKED_LOCAL_PORTS],
-        *[f'(deny network-bind (local tcp "*:{port}"))' for port in _BLOCKED_LOCAL_PORTS],
     ]
     if mode == MODE_WORKSPACE_RW:
-        assert workspace is not None
-        rules.append(f'(allow file-read* file-write* (subpath {lit(workspace)}))')
+        rules.append('(allow file-write* (literal "/dev/ptmx") (regex #"^/dev/ttys[0-9]+$"))')
+        rules.append(f'(allow file-write* (subpath {lit(home / ".gemini/antigravity-cli/bin")}))')
+    # 3. 个人敏感目录、凭据与其他工单账本读写全禁（位于工作区授权之前）
+    rules.extend(f'(deny file-read* file-write* (subpath {lit(p)}))' for p in broad_denied)
+    # 4. 显式授予当前工单工作区权限（使位于 Autoloop/runtime 或 output_dir/materials 内的工作区可读/写）
+    if mode == MODE_WORKSPACE_RW:
+        assert resolved_workspace is not None
+        rules.append(f'(allow file-read* file-write* (subpath {lit(resolved_workspace)}))')
     else:
-        if workspace is not None:
-            rules.append(f'(deny file-write* (subpath {lit(workspace)}))')
+        if resolved_workspace is not None:
+            rules.append(f'(allow file-read* (subpath {lit(resolved_workspace)}))')
+            rules.append(f'(deny file-write* (subpath {lit(resolved_workspace)}))')
         rules.append('(deny process-exec)')
         rules.append(f'(allow process-exec (literal {lit(program)}) (literal "/usr/bin/security"))')
+    # 5. 调用方显式禁读路径放在工作区授权之后，确保工作区内部的受保护路径仍被强制拦截
+    rules.extend(f'(deny file-read* file-write* (subpath {lit(p)}))' for p in explicit_denied)
+    # 6. 最后放行本轮专属 staging 目录，确保即使位于 /private/tmp 也不会被前置拒绝规则覆盖
+    rules.append(f'(allow file-read* file-write* (subpath {lit(resolved_staging)}))')
+    # 7. 永远禁止改写 agy 二进制本身
+    rules.append(f'(deny file-write* (literal {lit(program)}))')
+    # 8. 网络隔离：禁止对外网卡监听，仅放行 agy 内置语言服务器的 localhost 临时端口，并封锁工作台与中台端口
+    rules.append('(deny network-inbound)')
+    rules.append('(deny network-bind)')
+    rules.append('(allow network-bind (local ip "localhost:*"))')
+    rules.append('(allow network-inbound (local ip "localhost:*"))')
+    rules.extend(f'(deny network-outbound (remote tcp "*:{port}"))' for port in ports)
+    rules.extend(f'(deny network-bind (local tcp "*:{port}"))' for port in ports)
+    rules.extend(f'(deny network-inbound (local tcp "*:{port}"))' for port in ports)
     return '\n'.join(rules)
 
 
@@ -346,6 +407,7 @@ def _cli_env(staging: Path, *, mode: str) -> dict[str, str]:
         'HOME': str(_owner_home()),
         'TMPDIR': str(staging),
         'LANG': 'en_US.UTF-8',
+        'PYTHONDONTWRITEBYTECODE': '1',
     }
 
 
@@ -384,7 +446,7 @@ class AgyDriver(RuntimeDriver):
     label = 'Google Antigravity'
     provider = 'google'
 
-    def __init__(self, *, executable: Path | str | None = None, require_codesign: bool = False) -> None:
+    def __init__(self, *, executable: Path | str | None = None, require_codesign: bool = True) -> None:
         self._explicit = executable
         self._require_codesign = require_codesign
 
@@ -441,8 +503,8 @@ class AgyDriver(RuntimeDriver):
         return self._discover_raw()['efforts']
 
     def probe(self) -> DriverProbe:
-        exe = self.executable()
-        if exe is None:
+        raw_exe = find_agy_executable(self._explicit)
+        if raw_exe is None:
             return DriverProbe(
                 runtime=self.runtime,
                 label=self.label,
@@ -464,11 +526,30 @@ class AgyDriver(RuntimeDriver):
                 },
                 status_hint='未检测到本机 Antigravity CLI（~/.local/share/autoloop/antigravity/agy）。',
             )
-        signed = verify_google_codesign(exe)
+        signed = verify_google_codesign(raw_exe)
+        core_known = ('gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'claude-sonnet-5-5', 'claude-opus-5-5')
+        if self._require_codesign and not signed:
+            return DriverProbe(
+                runtime=self.runtime,
+                label=self.label,
+                provider=self.provider,
+                installed=True,
+                available=False,
+                signed_verified=False,
+                sandbox_strategy='single_seatbelt',
+                unavailable_models={m: KNOWN_GOOGLE_MODEL_LABELS[m] for m in core_known},
+                capabilities={
+                    'structured_only': True,
+                    'workspace_ro': True,
+                    'workspace_rw': True,
+                    'large_repo_native': True,
+                    'zero_api_key': True,
+                },
+                status_hint='已找到 Antigravity CLI，但未通过 Apple 开发者签名校验（EQHXZ8M8AV）。',
+            )
         discovered = self._discover_raw()
         models = discovered['models']
         efforts = {m: tuple(e.keys()) for m, e in discovered['efforts'].items()}
-        core_known = ('gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'claude-sonnet-5-5', 'claude-opus-5-5')
         unavailable = {m: KNOWN_GOOGLE_MODEL_LABELS[m] for m in core_known if m not in models}
         available = bool(models)
         hint = (
@@ -546,10 +627,15 @@ class AgyDriver(RuntimeDriver):
                 schema_path = staging / 'response.json'
                 schema_path.write_text(json.dumps(request.schema, ensure_ascii=False), encoding='utf-8')
                 policy_path = staging / 'role.sb'
-                private_dirs = (output_dir.parent, *request.extra_denied_paths)
+                private_root = output_dir if _is_broad_system_root(output_dir.parent) else output_dir.parent
                 policy_path.write_text(
                     build_single_seatbelt_policy(
-                        program, staging, workspace=workspace, mode=request.mode, private_directories=private_dirs,
+                        program,
+                        staging,
+                        workspace=workspace,
+                        mode=request.mode,
+                        private_directories=(private_root,),
+                        extra_denied_paths=tuple(request.extra_denied_paths),
                     ),
                     encoding='utf-8',
                 )
@@ -644,10 +730,7 @@ class AgyDriver(RuntimeDriver):
                         raise DriverError('unexpected_request', 'Antigravity 在非工具步骤返回了意外工具信息')
                     continue
                 if step_type == 'subagent':
-                    # 仅允许在 workspace 模式下由 CLI 内部只读子查找（仍受同一单层 Seatbelt 约束）；structured-only 严禁。
-                    if mode == MODE_STRUCTURED_ONLY:
-                        raise DriverError('unexpected_request', '纯结构化角色禁止启动子 Agent')
-                    continue
+                    raise DriverError('unexpected_request', 'Antigravity 单轮角色调用禁止隐式启动子 Agent')
                 if step_type == 'tool':
                     tool_info = step.get('tool_info') or {}
                     tool_name = str(tool_info.get('name') or '')
@@ -655,7 +738,9 @@ class AgyDriver(RuntimeDriver):
                         raise DriverError('unexpected_request', f'Antigravity 请求了当前角色未授权的工具：{tool_name}')
                     # 仅记录已完成（含 output 或 error）的工具步骤，避免重复记录 start/end
                     if 'output' in tool_info or 'error' in tool_info:
-                        succeeded = 'error' not in tool_info
+                        err_val = tool_info.get('error')
+                        status_val = str(tool_info.get('status') or '').strip().lower()
+                        succeeded = (not err_val) and (status_val not in ('failed', 'error', 'denied', 'cancelled', 'canceled'))
                         params = tool_info.get('parameters') or {}
                         entry: dict[str, Any] = {
                             'name': f'antigravity_{tool_name}',
@@ -665,7 +750,10 @@ class AgyDriver(RuntimeDriver):
                             'status': 'completed' if succeeded else 'failed',
                             'exit_code': 0 if succeeded else 1,
                         }
-                        if tool_name in ('read_file', 'view_file') and succeeded and isinstance(params, dict):
+                        is_partial_read = isinstance(params, dict) and any(
+                            params.get(key) is not None for key in _PARTIAL_READ_PARAM_KEYS
+                        )
+                        if tool_name in ('read_file', 'view_file') and succeeded and not is_partial_read and isinstance(params, dict):
                             rel = _relative_workspace_path(params.get('Path') or params.get('path') or params.get('AbsolutePath'), workspace)
                             if rel is not None and workspace is not None:
                                 try:

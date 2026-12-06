@@ -1506,5 +1506,14 @@ test('WP4：双 CLI 引擎状态条、全 Antigravity 纯 Google 接收方与管
     assert.equal(applyCall.body.preset_id, 'all_antigravity');
     assert.equal(applyCall.body.expected_version, 3);
     assert.equal(appliedDefaults.saved_defaults_version, 4);
+    assert.match(container.collectText(), /已按建议更新本机默认分工/);
+
+    // steward 绑定 Codex 时 teamUsesCodex 必须返回 true，与后端校验保持一致
+    assert.equal(teamUsesCodex({ ...pureAgy, steward: { runtime: 'codex-app-server', model: 'gpt-6.2-sol', effort: 'high' } }), true);
+    // app.js 模块顶层必须声明 teamUsesCodex / teamUsesAntigravity（防提交时 ReferenceError）
+    const { readFileSync } = await import('node:fs');
+    const appSrc = readFileSync(new URL('./app.js', import.meta.url), 'utf8');
+    assert.match(appSrc, /^let\b[^\n]*\bteamUsesCodex\b/m);
+    assert.match(appSrc, /^let\b[^\n]*\bteamUsesAntigravity\b/m);
   } finally { globalThis.document = previous; }
 });

@@ -335,7 +335,15 @@ def validate_default_selections(selections):
         role: deepcopy(choice) for role, choice in profile['selections'].items()
         if not _is_default_choice(role, choice)
     }
-    return cleaned or None
+    if not cleaned:
+        return None
+    # 若原配置属于 v7 双 CLI 平权档案且含非默认配置，保留一个外层锚点，防止重读后静默退化回旧版 v6。
+    if profile.get('version') == UNIFIED_CLI_PARITY_VERSION and not _needs_unified_v7(cleaned):
+        for anchor in ('intake', 'steward'):
+            if anchor in profile['selections']:
+                cleaned[anchor] = deepcopy(profile['selections'][anchor])
+                break
+    return cleaned
 
 
 def _needs_unified_v7(selections, *, unified=False):

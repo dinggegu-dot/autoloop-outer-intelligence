@@ -807,6 +807,10 @@ class GoalEngine:
             if not supported_team(role_profile):
                 raise Problem('无法识别本单负责人的执行配置')
             details.update(planning_profile=role_profile, model=role_profile['roles']['lead'])
+        if phase == 'coordinate' and role_profile and role_profile.get('version', 1) >= 7:
+            if not supported_team(role_profile):
+                raise Problem('无法识别本单协调器的执行配置')
+            details.update(execution_profile=role_profile)
         assignment = {
             'id':key, 'ticket':ticket, 'phase':phase, 'state':'pending',
             'event_key':f'{ticket}:{key}', 'event':None, 'run':None,
@@ -2249,9 +2253,13 @@ class GoalEngine:
                     CASE WHEN e.source='web' THEN 'web-' || e.id ELSE e.id END
                 WHERE t.id=? AND e.state='DONE'
                     AND json_extract(e.result, '$.action')='ATTACH_TO_TICKET'
-                    AND json_type(e.body, '$.allow_model_input')='true'
-                    AND (json_type(t.body, '$.allow_antigravity_input') IS NOT 'true'
-                         OR json_type(e.body, '$.allow_antigravity_input')='true')
+                    AND (
+                        (json_type(e.body, '$.allow_model_input')='true'
+                         AND (json_type(t.body, '$.allow_antigravity_input') IS NOT 'true'
+                              OR json_type(e.body, '$.allow_antigravity_input')='true'))
+                        OR (json_type(e.body, '$.allow_antigravity_input')='true'
+                            AND json_type(t.body, '$.allow_antigravity_input')='true')
+                    )
                 ORDER BY n.rowid
                 """, (task['id'],)).fetchall()
         return [
