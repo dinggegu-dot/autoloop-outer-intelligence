@@ -465,6 +465,157 @@ class SuperAgentOrchestrator:
             verifier_run_fn=_verify,
         )
 
+    async def execute_with_drivers(
+        self,
+        *,
+        ticket_id: str,
+        dag: WorkPackageDAG,
+        workspace_root: str,
+        profile: dict[str, Any],
+        goal_text: str = '',
+        allow_model_input: bool = False,
+        verifier_run_fn: VerifierRunCallable | None = None,
+        worker_timeout: float = 240.0,
+        verify_timeout: float = 120.0,
+    ) -> OrchestrationRunResult:
+        """双 CLI 平权并行编排：每个工作包在独立 worktree/隔离目录中走冻结的 Codex 或 AGY 驱动执行并校验独占写域。"""
+        if allow_model_input is not True:
+            raise ValueError('双 CLI 并行编排需要本次模型输入授权')
+        worker_timeout = validate_timeout_seconds(worker_timeout, maximum=300.0)
+        verify_timeout = validate_timeout_seconds(verify_timeout, maximum=300.0)
+        dag.validate_dag()
+
+        from pathlib import Path
+        import tempfile
+        from superagent.drivers.base import DriverRequest, MODE_WORKSPACE_RO, MODE_WORKSPACE_RW
+        from superagent.drivers.registry import get_driver
+        from superagent.team_profiles import role_effort, role_runtime
+        from superagent.worktree_manager import (
+            create_isolated_worktree,
+            git_changeset_manifest,
+            git_head_sha,
+            is_git_repo,
+            remove_isolated_worktree,
+        )
+        from .cli_backend import SHADOW_VERIFY_JSON_SCHEMA, WORKER_OUTPUT_JSON_SCHEMA
+
+        root = Path(workspace_root).resolve(strict=True)
+        use_git = is_git_repo(root)
+        base_sha = git_head_sha(root) if use_git else None
+        impl_rt = role_runtime(profile, 'implementer')
+        impl_model = profile['roles']['implementer']
+        impl_effort = role_effort(profile, 'implementer', 'medium')
+        rev_rt = role_runtime(profile, 'reviewer')
+        rev_model = profile['roles']['reviewer']
+        rev_effort = role_effort(profile, 'reviewer', 'high')
+
+        async def _worker(pkg: WorkPackageNode, bridge: SuperAgentHooksBridge) -> dict[str, Any]:
+            bridge.record(pkg.package_id, 'capability_worker', 'driver_start', f'通过 {impl_rt}/{impl_model} 启动工作包')
+
+            def _run_pkg() -> dict[str, Any]:
+                with tempfile.TemporaryDirectory(prefix=f'autoloop-wp-{pkg.package_id}-', dir='/private/tmp') as tmp:
+                    tmp_path = Path(tmp).resolve()
+                    out_dir = tmp_path / 'out'
+                    out_dir.mkdir()
+                    pkg_ws = create_isolated_worktree(root, tmp_path / 'wt', ref=base_sha) if use_git else root
+                    try:
+                        prompt = (
+                            f'你是并行执行 Agent，负责工作包 {pkg.package_id}（{pkg.title}）。\n'
+                            f'总目标：{goal_text}\n'
+                            f'授权独占写域前缀（严禁修改此范围外文件）：{", ".join(pkg.write_paths)}\n'
+                            f'验收重点：{", ".join(getattr(pkg, "acceptance_focus", ()) or ())}\n'
+                            '直接在当前工作区完成修改并运行沙箱测试，最后按 JSON Schema 返回结果。'
+                        )
+                        req = DriverRequest(
+                            role='implementer',
+                            mode=MODE_WORKSPACE_RW,
+                            model=impl_model,
+                            effort=impl_effort,
+                            prompt=prompt,
+                            schema=WORKER_OUTPUT_JSON_SCHEMA,
+                            workspace=pkg_ws,
+                            output_dir=out_dir,
+                            deadline=time.monotonic() + worker_timeout,
+                        )
+                        receipt = get_driver(impl_rt).invoke(req)
+                        result = dict(receipt['result'])
+                        result['driver'] = impl_rt
+                        result['model'] = receipt.get('model', impl_model)
+                        result['usage'] = receipt.get('usage')
+                        if use_git:
+                            changes = git_changeset_manifest(
+                                pkg_ws, base_sha=base_sha, allowed_write_prefixes=pkg.write_paths,
+                            )
+                            result['changeset_manifest'] = changes
+                            result['artifacts_written'] = changes['artifacts']
+                        return result
+                    finally:
+                        if use_git:
+                            remove_isolated_worktree(root, pkg_ws)
+
+            res = await asyncio.wait_for(asyncio.to_thread(_run_pkg), timeout=worker_timeout)
+            blocker = str(res.get('l2_blocker') or '').strip()
+            if blocker:
+                raise BranchL2PauseRequired(pkg.package_id, blocker, [{'id': 'approve', 'label': '确认放行'}])
+            pkg.validate_reported_files(res.get('artifacts_planned') or [])
+            return res
+
+        async def _verify(
+            d: WorkPackageDAG,
+            results: dict[str, dict[str, Any]],
+            checks: list[str],
+            bridge: SuperAgentHooksBridge,
+        ) -> ShadowVerifyReport:
+            if len(results) != len(d.packages):
+                return ShadowVerifyReport(passed=False, prewarm_checks_ready=checks, evidence_summary='部分工作包未完成，暂不能签发。')
+
+            def _run_review() -> dict[str, Any]:
+                with tempfile.TemporaryDirectory(prefix='autoloop-shadow-verify-', dir='/private/tmp') as tmp:
+                    out_dir = Path(tmp).resolve()
+                    prompt = (
+                        f'你是只读独立复核 Agent（{rev_rt}/{rev_model}）。\n'
+                        f'总目标：{goal_text}\n'
+                        f'工作包回执摘要：{results}\n'
+                        '请只读核对工作区并按 JSON Schema 给出结构化验收报告。'
+                    )
+                    req = DriverRequest(
+                        role='reviewer',
+                        mode=MODE_WORKSPACE_RO,
+                        model=rev_model,
+                        effort=rev_effort,
+                        prompt=prompt,
+                        schema=SHADOW_VERIFY_JSON_SCHEMA,
+                        workspace=root,
+                        output_dir=out_dir,
+                        deadline=time.monotonic() + verify_timeout,
+                    )
+                    return get_driver(rev_rt).invoke(req)['result']
+
+            reviewed = await asyncio.wait_for(asyncio.to_thread(_run_review), timeout=verify_timeout)
+            report = ShadowVerifyReport(
+                passed=bool(reviewed.get('passed')),
+                prewarm_checks_ready=checks,
+                evidence_summary=str(reviewed.get('evidence_summary') or ''),
+                blocking_defects=list(reviewed.get('blocking_defects') or []),
+                assumption_warnings=list(reviewed.get('assumption_warnings') or []),
+            )
+            if verifier_run_fn is None:
+                report.passed = False
+                report.evidence_summary = '缺少宿主独立验收证据，暂不能签发。'
+                return report
+            host_report = await asyncio.wait_for(verifier_run_fn(d, results, checks, bridge), timeout=verify_timeout)
+            if report.passed is not True or report.blocking_defects:
+                report.passed = False
+                return report
+            return host_report
+
+        return await self.execute_dag(
+            ticket_id=ticket_id,
+            dag=dag,
+            worker_fn=_worker,
+            verifier_run_fn=_verify,
+        )
+
     async def execute_dag(
         self,
         *,

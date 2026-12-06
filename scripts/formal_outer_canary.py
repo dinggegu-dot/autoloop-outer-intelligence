@@ -298,6 +298,14 @@ def valid_command(command, body):
                 and valid_text(body.get("path"), 1000)
                 and ("max_files" not in body or (type(body["max_files"]) is int and 1 <= body["max_files"] <= 12))
                 and bounded_body(body))
+    if command == "apply_steward_insight":
+        return (isinstance(body, dict)
+                and {"insight_id", "action"} <= set(body) <= {"insight_id", "action", "expected_version", "preset_id"}
+                and matches(r"[a-zA-Z0-9_-]{1,64}", body.get("insight_id"))
+                and body.get("action") in ("dismiss", "restore", "apply")
+                and ("expected_version" not in body or (type(body["expected_version"]) is int and 0 <= body["expected_version"] <= 2**53 - 1))
+                and ("preset_id" not in body or matches(r"[a-z0-9_-]{1,40}", body.get("preset_id")))
+                and bounded_body(body))
     if command in {"decision_board", "decision_board_submit"}:
         return bounded_body(body) and valid_decision_request(command, body)
     fields = CONTROL_FIELDS.get(command)
@@ -363,7 +371,10 @@ class OuterCanary:
         self.origin = f"http://127.0.0.1:{self.port}"
 
     def _request(self, method, route, headers, body=None):
-        timeout = 12 if route in ("/api/outer/team-options", "/api/outer/save_team_defaults", "/api/tasks") else 5
+        timeout = 12 if route in (
+            "/api/outer/team-options", "/api/outer/save_team_defaults",
+            "/api/outer/runtime-status", "/api/outer/apply_steward_insight", "/api/tasks",
+        ) else 5
         connection = HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         ticket = client_ticket(self.secret, method, route)
         try:
@@ -523,7 +534,11 @@ class OuterCanary:
                 return self.forward(handler, "/api/tasks", SYNTHETIC_ORDER)
             if body == TEAM_FIXTURE:
                 return self.forward(handler, "/api/tasks", TEAM_ORDER)
-            if body.get(CONSENT) is not True:
+            pure_agy = (body.get(GOOGLE_CONSENT) is True and isinstance(body.get("team_roles"), dict)
+                        and all(isinstance(c, dict) and c.get("runtime") in ("antigravity-cli", "deterministic")
+                                for c in body["team_roles"].values())
+                        and len(body["team_roles"]) >= 8)
+            if body.get(CONSENT) is not True and not pure_agy:
                 return handler.json_response({"error": "请先确认同意将本次工单文字发送给 Codex"}, 409)
             if not valid_custom_order(body):
                 return handler.json_response({"error": "智能工单填写内容或请求格式无效"}, 400)
@@ -563,6 +578,10 @@ class OuterCanary:
             if query:
                 return handler.json_response({"error": "工单模板查询不接受额外参数"}, 400)
             return self.forward(handler, "/api/outer/templates")
+        if endpoint == "runtime-status":
+            if query:
+                return handler.json_response({"error": "双 CLI 状态查询不接受额外参数"}, 400)
+            return self.forward(handler, "/api/outer/runtime-status")
         if endpoint == "agy-status":
             if query:
                 return handler.json_response({"error": "AGY 状态查询不接受额外参数"}, 400)
