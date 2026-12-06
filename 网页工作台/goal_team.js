@@ -13,6 +13,7 @@ export {
   summarizeTeamChoices,
   teamRecipient,
   teamUsesAntigravity,
+  teamUsesCodex,
 } from './frontend/team_defaults.js';
 
 export { mountGoalTeam } from './frontend/ticket_detail.js';

@@ -29,3 +29,19 @@ class FormalPilotCopyTest(unittest.TestCase):
             (formal / 'server.py').symlink_to(Path(root, 'outside.py'))
             with self.assertRaisesRegex(ValueError, '包含链接'):
                 prepare(formal, Path(root, 'isolated'))
+
+    def test_source_copy_whitelists_superagent_drivers_package(self):
+        with tempfile.TemporaryDirectory() as root:
+            formal = Path(root, 'deployed')
+            target = Path(root, 'isolated')
+            for name in ('superagent/drivers/__init__.py', 'superagent/drivers/agy_driver.py',
+                         'superagent/agy_sdk/__init__.py'):
+                path = formal / name
+                path.parent.mkdir(exist_ok=True, parents=True)
+                path.write_text('# fixture\n')
+            shutil.copytree(formal, target, ignore=source_only(formal))
+            self.assertTrue((target / 'superagent/drivers/__init__.py').is_file())
+            self.assertTrue((target / 'superagent/drivers/agy_driver.py').is_file())
+            # 确认 prepare_formal_outer_pilot.py 源码中明确复制 superagent/drivers 目录
+            src = Path(__file__).with_name('prepare_formal_outer_pilot.py').read_text(encoding='utf-8')
+            self.assertIn("BOARD / 'superagent/drivers'", src)

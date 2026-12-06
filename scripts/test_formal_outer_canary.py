@@ -924,6 +924,44 @@ process.exit(0);
             gateway.stream(wrong, sample_ticket, max_ticks=1, poll_interval=0)
         self.assertEqual(wrong.wfile.getvalue(), b"")
 
+    def test_pure_agy_followup_commands_and_missing_consent_409_wording(self):
+        tid = "wb-" + "b" * 32
+        qid = "q-" + "1" * 32
+        pref_id = "2" * 32
+        cand = "3" * 32
+        # 纯 AGY 澄清、退回、偏好答复仅带 allow_antigravity_input=True（不含 allow_model_input）必须放行
+        self.assertTrue(valid_command("submit", {
+            "ticket_id": tid, "revision": 2, "question_id": qid,
+            "text": "按方案 A", "request_id": REQUEST_ID, "allow_antigravity_input": True,
+        }))
+        self.assertTrue(valid_command("return_artifact", {
+            "ticket_id": tid, "revision": 2, "goal_revision": 1, "acceptance_revision": 1,
+            "candidate": cand, "artifact_sha256": "a" * 64,
+            "reason": "补充边界测试", "request_id": REQUEST_ID, "allow_antigravity_input": True,
+        }))
+        self.assertTrue(valid_command("answer_preference", {
+            "ticket_id": tid, "revision": 2, "goal_revision": 1, "acceptance_revision": 1,
+            "question_id": pref_id, "question_revision": 1, "candidate_digest": "b" * 64,
+            "answer": {"option_id": "opt-a", "text": "偏向方案 A"},
+            "request_id": REQUEST_ID, "allow_antigravity_input": True,
+        }))
+        self.assertTrue(valid_command("apply_steward_insight", {
+            "insight_id": "route-opt-1", "action": "apply", "preset_id": "all_antigravity", "expected_version": 1,
+        }))
+        # 纯 AGY 建单未勾选发送许可时，409 提示不得误提 Codex
+        gateway = OuterCanary.__new__(OuterCanary)
+        pure_agy_roles = {
+            r: {"runtime": "antigravity-cli", "model": "gemini-4-neon", "effort": "medium"}
+            for r in ("intake", "acceptance", "coordinator", "lead", "advisor", "design_advisor", "implementer", "reviewer")
+        }
+        payload, status = gateway.post(Response(), "/api/tasks", {
+            "workflow": "outer", "name": "纯 AGY 缺许可", "goal": "验证提示文案",
+            "request_id": REQUEST_ID, "team_roles": pure_agy_roles,
+        })
+        self.assertEqual(status, 409)
+        self.assertIn("Google Antigravity", payload["error"])
+        self.assertNotIn("Codex", payload["error"])
+
 
 class Response:
     def json_response(self, result, status):

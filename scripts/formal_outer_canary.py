@@ -155,18 +155,24 @@ def query_value(query, field):
 
 
 def valid_team_roles(value):
-    return (isinstance(value, dict) and 1 <= len(value) <= 5
+    return (isinstance(value, dict) and 1 <= len(value) <= 12
             and all(isinstance(role, str) and re.fullmatch(r'[a-z_]{1,24}', role)
                     and isinstance(choice, dict) and set(choice) == {'runtime', 'model', 'effort'}
-                    and all(isinstance(item, str) and re.fullmatch(r'[a-z0-9._-]{0,48}', item)
+                    and all(isinstance(item, str) and re.fullmatch(r'[a-z0-9._-]{0,64}', item)
                             for item in choice.values())
                     for role, choice in value.items()))
 
 
 def valid_custom_order(body):
-    required = ORDER_TEXT_LIMITS.keys() | {"workflow", "request_id", CONSENT}
-    return (isinstance(body, dict) and required <= body.keys() <= required | {"team_review_mode", "team_roles", GOOGLE_CONSENT}
-            and body["workflow"] == "outer" and body[CONSENT] is True
+    base_required = ORDER_TEXT_LIMITS.keys() | {"workflow", "request_id"}
+    allowed_keys = base_required | {CONSENT, GOOGLE_CONSENT, "team_review_mode", "team_roles"}
+    has_consent = (
+        (CONSENT in body and body[CONSENT] is True)
+        or (GOOGLE_CONSENT in body and body[GOOGLE_CONSENT] is True and "team_roles" in body)
+    )
+    return (isinstance(body, dict) and base_required <= body.keys() <= allowed_keys
+            and body["workflow"] == "outer" and has_consent
+            and (CONSENT not in body or body[CONSENT] is True)
             and (GOOGLE_CONSENT not in body or body[GOOGLE_CONSENT] is True)
             and canonical_uuid(body["request_id"])
             and body["request_id"] not in (SYNTHETIC_ORDER["request_id"], TEAM_ORDER["request_id"])
@@ -292,6 +298,14 @@ def valid_command(command, body):
                 and valid_text(body.get("path"), 1000)
                 and ("max_files" not in body or (type(body["max_files"]) is int and 1 <= body["max_files"] <= 12))
                 and bounded_body(body))
+    if command == "apply_steward_insight":
+        return (isinstance(body, dict)
+                and {"insight_id", "action"} <= set(body) <= {"insight_id", "action", "expected_version", "preset_id"}
+                and matches(r"[a-zA-Z0-9_-]{1,64}", body.get("insight_id"))
+                and body.get("action") in ("dismiss", "restore", "apply")
+                and ("expected_version" not in body or (type(body["expected_version"]) is int and 0 <= body["expected_version"] <= 2**53 - 1))
+                and ("preset_id" not in body or matches(r"[a-z0-9_-]{1,40}", body.get("preset_id")))
+                and bounded_body(body))
     if command in {"decision_board", "decision_board_submit"}:
         return bounded_body(body) and valid_decision_request(command, body)
     fields = CONTROL_FIELDS.get(command)
@@ -299,11 +313,14 @@ def valid_command(command, body):
         return False
     if GOOGLE_CONSENT in body:
         if (command not in {"submit", "answer_preference", "return_artifact"}
-                or body[GOOGLE_CONSENT] is not True or body.get(CONSENT) is not True
+                or body[GOOGLE_CONSENT] is not True
                 or len(request_bytes(body)) > MAX_REQUEST):
             return False
-        # Validate the existing command shape. Forward the original body with both consents.
-        body = {key: value for key, value in body.items() if key != GOOGLE_CONSENT}
+        # 支持混合单（双同意）和纯 Antigravity 工单（仅 GOOGLE_CONSENT）；原样转发原始请求体。
+        normalized = {key: value for key, value in body.items() if key != GOOGLE_CONSENT}
+        if CONSENT not in normalized:
+            normalized[CONSENT] = True
+        body = normalized
     if command in {"pause", "resume", "stop"} and body.keys() == CONTRACT_FIELDS:
         # 已打开的旧版网页会发契约版本，尚未形成契约时其版本为零。
         return (all(FIELD_CHECKS[key](body[key]) for key in VERSION_FIELDS)
@@ -357,7 +374,10 @@ class OuterCanary:
         self.origin = f"http://127.0.0.1:{self.port}"
 
     def _request(self, method, route, headers, body=None):
-        timeout = 12 if route in ("/api/outer/team-options", "/api/outer/save_team_defaults", "/api/tasks") else 5
+        timeout = 12 if route in (
+            "/api/outer/team-options", "/api/outer/save_team_defaults",
+            "/api/outer/runtime-status", "/api/outer/apply_steward_insight", "/api/tasks",
+        ) else 5
         connection = HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         ticket = client_ticket(self.secret, method, route)
         try:
@@ -517,8 +537,18 @@ class OuterCanary:
                 return self.forward(handler, "/api/tasks", SYNTHETIC_ORDER)
             if body == TEAM_FIXTURE:
                 return self.forward(handler, "/api/tasks", TEAM_ORDER)
-            if body.get(CONSENT) is not True:
-                return handler.json_response({"error": "请先确认同意将本次工单文字发送给 Codex"}, 409)
+            pure_agy_roles = (isinstance(body.get("team_roles"), dict)
+                              and all(isinstance(c, dict) and c.get("runtime") in ("antigravity-cli", "deterministic")
+                                      for c in body["team_roles"].values())
+                              and len(body["team_roles"]) >= 8)
+            pure_agy = pure_agy_roles and body.get(GOOGLE_CONSENT) is True
+            if body.get(CONSENT) is not True and not pure_agy:
+                msg = (
+                    "请先确认同意将本次工单文字发送给 Google Antigravity"
+                    if pure_agy_roles else
+                    "请先确认同意将本次工单文字发送给 Codex"
+                )
+                return handler.json_response({"error": msg}, 409)
             if not valid_custom_order(body):
                 return handler.json_response({"error": "智能工单填写内容或请求格式无效"}, 400)
             return self.forward(handler, "/api/tasks", body)
@@ -557,6 +587,10 @@ class OuterCanary:
             if query:
                 return handler.json_response({"error": "工单模板查询不接受额外参数"}, 400)
             return self.forward(handler, "/api/outer/templates")
+        if endpoint == "runtime-status":
+            if query:
+                return handler.json_response({"error": "双 CLI 状态查询不接受额外参数"}, 400)
+            return self.forward(handler, "/api/outer/runtime-status")
         if endpoint == "agy-status":
             if query:
                 return handler.json_response({"error": "AGY 状态查询不接受额外参数"}, 400)

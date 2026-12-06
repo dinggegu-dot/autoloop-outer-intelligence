@@ -163,6 +163,59 @@ class Handler(BaseHTTPRequestHandler):
                         'saved_defaults_configured': True,
                         'saved_defaults_version': current_version,
                     })
+                if cmd == 'apply_steward_insight':
+                    if not (getattr(workbench, 'outer_workbench_entry', False) and getattr(workbench, 'outer_goal_team', False)):
+                        raise Problem('当前入口未启用旁路管家操作', 404)
+                    if not {'insight_id', 'action'} <= set(body) <= {'insight_id', 'action', 'expected_version', 'preset_id'}:
+                        raise Problem('管家建议操作参数无效')
+                    insight_id = str(body.get('insight_id') or '').strip()
+                    action = str(body.get('action') or '').strip()
+                    if not insight_id or len(insight_id) > 64 or action not in ('dismiss', 'restore', 'apply'):
+                        raise Problem('管家建议编号或操作类型无效')
+                    if action in ('dismiss', 'restore'):
+                        with self.server.task_actions:
+                            _, raw_dismissed, dismissed_ver = workbench.store.get_setting_state('steward_dismissed_insights')
+                            dismissed = [str(x) for x in raw_dismissed] if isinstance(raw_dismissed, list) else []
+                            if action == 'dismiss':
+                                next_dismissed = sorted(set(dismissed) | {insight_id})[:50]
+                                workbench.store.compare_and_set_setting('steward_dismissed_insights', next_dismissed, dismissed_ver)
+                                return self.json_response({'ok': True, 'action': 'dismiss', 'insight_id': insight_id, 'dismissed_count': len(next_dismissed)})
+                            workbench.store.compare_and_set_setting('steward_dismissed_insights', [], dismissed_ver)
+                            return self.json_response({'ok': True, 'action': 'restore', 'dismissed_count': 0})
+                    # action == 'apply': 先在全局锁外计算预设目录与校验，再持锁执行 CAS，避免阻塞其他接口
+                    expected_version = body.get('expected_version')
+                    if type(expected_version) is not int or not 0 <= expected_version <= 2**53 - 1:
+                        raise Problem('应用管家路由建议需要默认小队版本号')
+                    preset_id = str(body.get('preset_id') or '').strip()
+                    if not preset_id:
+                        raise Problem('应用管家路由建议需要明确指定推荐预设')
+                    from superagent.team_profiles import team_options, validate_default_selections
+                    presets = {p['id']: p for p in team_options().get('presets', [])}
+                    chosen = presets.get(preset_id)
+                    if not chosen or not chosen.get('available') or not chosen.get('selections'):
+                        raise Problem('该推荐路由预设当前不可用，请先刷新模型目录', 409)
+                    saved = validate_default_selections(chosen['selections'])
+                    with self.server.task_actions:
+                        updated, configured, current_saved, current_version = workbench.store.compare_and_set_setting(
+                            'team_profile_defaults', saved, expected_version,
+                        )
+                    if not updated:
+                        return self.json_response({
+                            'error': '默认小队已在其他窗口更新，请刷新核对后再应用管家建议。',
+                            'conflict': True,
+                            'saved_defaults': current_saved,
+                            'saved_defaults_configured': configured,
+                            'saved_defaults_version': current_version,
+                        }, 409)
+                    return self.json_response({
+                        'ok': True,
+                        'action': 'apply',
+                        'insight_id': insight_id,
+                        'preset_id': preset_id,
+                        'saved_defaults': current_saved,
+                        'saved_defaults_configured': True,
+                        'saved_defaults_version': current_version,
+                    })
                 if cmd == 'save_templates':
                     if not workbench.outer_enabled:
                         raise Problem('当前实例未启用智能接单', 404)
@@ -218,7 +271,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/tasks':
                 from outer_workbench import create_task
                 with self.server.task_actions:
-                    legacy_fixture = bool(provided and body.get('allow_model_input') is not True)
+                    legacy_fixture = bool(provided and body.get('allow_model_input') is not True and body.get('allow_antigravity_input') is not True)
                     result = create_task(workbench, body, legacy_fixture=legacy_fixture)
                 return self.json_response(result, 201)
             match = re.fullmatch(r'/api/tasks/(wb-[a-f0-9]{32})/(answer|pause|resume|revise|reviewer|handoff|note|move-note)', path)
@@ -342,6 +395,17 @@ class Handler(BaseHTTPRequestHandler):
                 })
             except (Problem, sqlite3.Error, ValueError, OSError):
                 return self.json_response({'error':'工单模板暂不可用，请刷新核对'},503)
+        if route == '/api/outer/runtime-status':
+            if not self.session():
+                return self.json_response({'error':'会话已过期，请刷新'},403)
+            if query:
+                return self.json_response({'error':'双 CLI 状态查询不接受额外参数'},400)
+            wb = self.server.workbench
+            if not getattr(wb,'outer_enabled',False):
+                return self.json_response({'error':'当前实例未启用智能接单'},404)
+            from superagent.agy_sdk import AGENT_CATALOG
+            from superagent.drivers.registry import runtime_status_snapshot
+            return self.json_response(runtime_status_snapshot(AGENT_CATALOG))
         if route == '/api/outer/agy-status':
             if not self.session():
                 return self.json_response({'error':'会话已过期，请刷新'},403)
@@ -381,10 +445,17 @@ class Handler(BaseHTTPRequestHandler):
                         if (isinstance(review, dict) and review.get('state') == 'returned'
                                 and isinstance(review.get('reason'), str) and review['reason'].strip()):
                             notes.append(review['reason'])
-                insights = [item.to_dict() for item in StewardAnalyzer.distill_insights(
+                _, raw_dismissed, _ = wb.store.get_setting_state('steward_dismissed_insights')
+                dismissed_set = {str(x) for x in raw_dismissed} if isinstance(raw_dismissed, list) else set()
+                all_insights = [item.to_dict() for item in StewardAnalyzer.distill_insights(
                     return_annotations=notes, team_stats=stats,
                 )]
-                return self.json_response({'insights': insights, 'checked_returns': len(notes)})
+                insights = [item for item in all_insights if item.get('insight_id') not in dismissed_set]
+                dismissed_count = len(all_insights) - len(insights)
+                payload = {'insights': insights, 'checked_returns': len(notes)}
+                if dismissed_count > 0:
+                    payload['dismissed_count'] = dismissed_count
+                return self.json_response(payload)
             except (Problem, sqlite3.Error, ValueError, OSError):
                 return self.json_response({'error':'旁路管家复盘暂不可用，请刷新核对'},503)
         if route == '/api/outer/stream':

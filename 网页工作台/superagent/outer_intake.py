@@ -19,7 +19,7 @@ from .outer_model import (
     ACCEPTANCE_SCHEMA, INTAKE_SCHEMA, TEAM_ACCEPTANCE_SCHEMA, TEAM_INTAKE_SCHEMA, REQUIREMENT_SOURCES, CodexOuterModel, CodexTicketTeamModel, ModelFailure, role_invoke,
 )
 from .outer_verification import ROUTER_TEAM, requires_independent_evidence
-from .team_profiles import new_team_profile, supported as supported_team, uses_antigravity
+from .team_profiles import UNIFIED_CLI_PARITY_VERSION, new_team_profile, supported as supported_team, uses_antigravity, uses_codex
 from .ticket_rounds import changes_old_requirement, round_view, start_round, verified_input
 
 
@@ -372,21 +372,23 @@ class OuterIntake:
         identity = self._source(source, source_event_id, actor_id, tenant, source_thread_id)
         _, _, actor, tenant, thread = identity
         allow_model_input = source == 'web' and allow_model_input is True
-        allow_antigravity_input = allow_model_input and allow_antigravity_input is True
+        allow_antigravity_input = source == 'web' and allow_antigravity_input is True
+        has_web_consent = allow_model_input or allow_antigravity_input
         if direction_owner is None:
             _string(text, '原始需求', 6000)
         else:
-            if (direction_owner not in ('owner','team') or not ticket_id or not allow_model_input
+            if (direction_owner not in ('owner','team') or not ticket_id or not has_web_consent
                     or not change_request or text != '' or any(value is not None for value in (
                         source_thread_id, question_id, replace_requirement_ids, withdraw_requirement_ids,
                         workbench_request, continuation))):
                 raise Problem('请在原单确认方案处理方式及送模范围', 409)
             _revision(expected_ticket_revision, '工单版本')
         if route_team and (source not in ('web', 'dsh') or not goal_team or workbench_request is None
-                           or (source == 'web' and workbench_request.get('allow_model_input') is not True)):
+                           or (source == 'web' and workbench_request.get('allow_model_input') is not True
+                               and workbench_request.get('allow_antigravity_input') is not True)):
             raise Problem('团队工单须在网页确认本单资料范围后登记', 409)
         if continuation is not None:
-            if (not ticket_id or not allow_model_input or not change_request or not isinstance(continuation, dict)
+            if (not ticket_id or not has_web_consent or not change_request or not isinstance(continuation, dict)
                     or set(continuation) != {'assignment', 'artifact_sha256'} or question_id or replace_requirement_ids
                     or withdraw_requirement_ids or workbench_request is not None):
                 raise Problem('请在原单选择已交付版本，确认发送本轮修改意见', 409)
@@ -464,9 +466,13 @@ class OuterIntake:
                 if team:
                     if source != 'web' and not linked:
                         raise Problem('消息需要绑定原工单会话', 409)
-                    if explicit_decision and allow_model_input is not True:
-                        raise Problem('请在工作台确认将这条澄清或修改发送给 Codex', 409)
-                    self._check_antigravity_consent(ticket, allow_model_input, allow_antigravity_input)
+                    self._check_provider_consent(
+                        ticket,
+                        bool(explicit_decision or allow_model_input or allow_antigravity_input),
+                        allow_model_input,
+                        allow_antigravity_input,
+                        codex_message='请在工作台确认将这条澄清或修改发送给 Codex',
+                    )
                     if explicit_decision and ticket.get('needs_model_consent'):
                         raise Problem('请先核对并授权发送这张工单的原话', 409)
                 if team and not explicit_decision:
@@ -564,6 +570,18 @@ class OuterIntake:
         self._finish(db, event, 'DONE', {'action': 'ATTACH_TO_TICKET'}, ticket, deliver=False)
 
     @staticmethod
+    def _check_provider_consent(ticket, sends_to_model, allows_codex, allows_antigravity, *, codex_message):
+        if not sends_to_model:
+            return
+        exec_profile = (ticket.get('approval_terms') or {}).get('execution_profile')
+        needs_codex = uses_codex(exec_profile) if exec_profile is not None else True
+        needs_agy = uses_antigravity(exec_profile) if exec_profile is not None else False
+        if needs_codex and allows_codex is not True:
+            raise Problem(codex_message, 409)
+        if needs_agy and not (ticket.get('allow_antigravity_input') is True and allows_antigravity is True):
+            raise Problem('请在原单确认将本次内容发送给 Google Antigravity', 409)
+
+    @staticmethod
     def _check_antigravity_consent(ticket, sends_to_model, allows_antigravity):
         if sends_to_model and uses_antigravity(ticket.get('approval_terms', {}).get('execution_profile')):
             if not (ticket.get('allow_antigravity_input') is True and allows_antigravity is True):
@@ -580,10 +598,15 @@ class OuterIntake:
     def _intake_materials(db,event):
         rows = db.execute("""SELECT id,body FROM outer_events WHERE ticket=? AND actor=? AND tenant=?
             AND state='DONE' AND json_extract(result,'$.action')='ATTACH_TO_TICKET'
-            AND json_type(body,'$.allow_model_input')='true'
-            AND (json_type(body,'$.allow_antigravity_input')='true' OR NOT EXISTS (
-                SELECT 1 FROM outer_tickets t WHERE t.id=outer_events.ticket
-                    AND json_type(t.body,'$.allow_antigravity_input')='true'))
+            AND (
+                (json_type(body,'$.allow_model_input')='true'
+                 AND (json_type(body,'$.allow_antigravity_input')='true' OR NOT EXISTS (
+                     SELECT 1 FROM outer_tickets t WHERE t.id=outer_events.ticket
+                         AND json_type(t.body,'$.allow_antigravity_input')='true')))
+                OR (json_type(body,'$.allow_antigravity_input')='true' AND EXISTS (
+                     SELECT 1 FROM outer_tickets t WHERE t.id=outer_events.ticket
+                         AND json_type(t.body,'$.allow_antigravity_input')='true'))
+            )
             ORDER BY rowid DESC LIMIT 8""",
                           (event['ticket'],event['actor'],event['tenant'])).fetchall()
         return [{'event_id':row['id'],'text':_model_text(json.loads(row['body'])['text'],1500)}
@@ -992,10 +1015,14 @@ class OuterIntake:
             if not supported_team(frozen):
                 raise Problem('无法识别本单的小队配置', 409)
             if uses_antigravity(frozen):
-                if (event['source'] != 'web' or request.get('allow_model_input') is not True
-                        or request.get('allow_antigravity_input') is not True):
+                needs_codex = uses_codex(frozen)
+                if (event['source'] != 'web'
+                        or request.get('allow_antigravity_input') is not True
+                        or (needs_codex and request.get('allow_model_input') is not True)):
                     raise Problem('请先确认本单的 Google Antigravity 资料发送范围', 409)
                 ticket['allow_antigravity_input'] = True
+                if not needs_codex:
+                    ticket['allow_model_input'] = True
             ticket['ticket_team'] = {'id': ticket_id, 'workflow_profile': ROUTER_TEAM}
             ticket['coordinator_profile'] = 'scoped-v1'
             ticket['approval_terms'].update(execution_profile=frozen, execution_model=frozen['roles']['lead'],
@@ -1065,6 +1092,9 @@ class OuterIntake:
         if ticket and (team := ticket.get('ticket_team')):
             context.update(ticket_team=team, workflow_profile=ROUTER_TEAM,
                            team_review_mode=ticket['approval_terms'].get('team_review_mode'))
+            profile = ticket.get('approval_terms', {}).get('execution_profile')
+            if isinstance(profile, dict) and profile.get('version') == UNIFIED_CLI_PARITY_VERSION:
+                context['execution_profile'] = profile
             proposal_owner = _proposal_direction(message, event['source'])
             if proposal_owner:
                 context['proposal_request'] = proposal_owner
@@ -1805,18 +1835,21 @@ class OuterIntake:
         data = {'type':'execution_preference', 'ticket_id':ticket_id, 'revision':revision,
                 'question_id':question_id, 'question_revision':question_revision,
                 'candidate_digest':candidate_digest, 'option_id':option, 'text':text}
-        if text and allow_model_input is True:
-            data['allow_model_input'] = True
-            if source == 'web' and allow_antigravity_input is True:
+        if text and source == 'web':
+            if allow_model_input is True:
+                data['allow_model_input'] = True
+            if allow_antigravity_input is True:
                 data['allow_antigravity_input'] = True
         with self._transaction() as db:
             ticket = self._ticket(db, ticket_id, identity[2], identity[3])
             event, duplicate = self._insert(db, identity, ticket_id, data)
             if duplicate:
                 return self._event_view(event, True)
-            if text and ticket.get('ticket_team') and allow_model_input is not True:
-                raise Problem('请在工作台确认将补充意见发送给 Codex', 409)
-            self._check_antigravity_consent(ticket, bool(text), data.get('allow_antigravity_input'))
+            if text and ticket.get('ticket_team'):
+                self._check_provider_consent(
+                    ticket, True, data.get('allow_model_input'), data.get('allow_antigravity_input'),
+                    codex_message='请在工作台确认将补充意见发送给 Codex',
+                )
             self._compare(ticket, revision)
             row = db.execute('SELECT body FROM tasks WHERE id=?', (ticket_id,)).fetchone()
             task = json.loads(row[0]) if row else {}
@@ -1920,18 +1953,21 @@ class OuterIntake:
         identity = self._source(source,request_id,actor_id,tenant,source_thread_id)
         data = dict(type='artifact_review', ticket_id=ticket_id, operation=operation,
                     revision=expected_revision, candidate=candidate, artifact_sha256=artifact_sha256, reason=reason)
-        if reason and allow_model_input is True:
-            data['allow_model_input'] = True
-            if source == 'web' and allow_antigravity_input is True:
+        if reason and source == 'web':
+            if allow_model_input is True:
+                data['allow_model_input'] = True
+            if allow_antigravity_input is True:
                 data['allow_antigravity_input'] = True
         with self._transaction() as db:
             ticket = self._ticket(db,ticket_id,actor_id,tenant)
             event,duplicate = self._insert(db,identity,ticket_id,data)
             if duplicate:
                 return dict(json.loads(event['result']),duplicate=True)
-            if reason and ticket.get('ticket_team') and allow_model_input is not True:
-                raise Problem('请在工作台确认将这条退回意见发送给 Codex', 409)
-            self._check_antigravity_consent(ticket, bool(reason), data.get('allow_antigravity_input'))
+            if reason and ticket.get('ticket_team'):
+                self._check_provider_consent(
+                    ticket, True, data.get('allow_model_input'), data.get('allow_antigravity_input'),
+                    codex_message='请在工作台确认将这条退回意见发送给 Codex',
+                )
             self._compare(ticket,expected_revision)
             if source=='feishu':
                 card = self._card(db,source,tenant,identity[4]) or {}

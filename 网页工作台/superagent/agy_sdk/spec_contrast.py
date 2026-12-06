@@ -18,7 +18,7 @@ from typing import Any, Awaitable, Callable
 from .schemas import ContrastOption, SpecContrastSlice
 
 ContrastRunner = Callable[[str, str, dict[str, Any]], Awaitable[ContrastOption]]
-LIVE_CONTRAST_BACKENDS = ('agy_cli', 'agy_sdk')
+LIVE_CONTRAST_BACKENDS = ('agy_cli', 'agy_sdk', 'codex_cli', 'unified_driver')
 CONTRAST_BACKENDS = ('deterministic', 'auto', *LIVE_CONTRAST_BACKENDS)
 
 
@@ -201,14 +201,81 @@ def arbitrate_contrast(
     )
 
 
+async def _run_driver_contrast_stance(
+    stance: str,
+    topic: str,
+    context: dict[str, Any],
+    *,
+    runtime: str,
+    model: str | None = None,
+    effort: str | None = None,
+    timeout_seconds: float = 60.0,
+) -> ContrastOption:
+    """通过统一双 CLI 驱动（Codex CLI 或 AGY CLI，免 API Key）运行结构化决策断面对比。"""
+    from pathlib import Path
+    from superagent.drivers.base import AGY_RUNTIME, CODEX_RUNTIME, DriverRequest, MODE_STRUCTURED_ONLY
+    from superagent.drivers.registry import get_driver
+    from .cli_backend import CONTRAST_OPTION_JSON_SCHEMA
+
+    started = time.monotonic()
+    driver = get_driver(runtime)
+    chosen_model = model or ('gemini-4-neon' if runtime == AGY_RUNTIME else 'gpt-6.2-sol')
+    chosen_effort = effort or ('low' if stance == 'builder' else 'medium')
+    persona = (
+        '你是务实落地架构师（Builder）。针对关键决策断面给出改动最小、零回归风险、交付最快的方案。'
+        if stance == 'builder' else
+        '你是独立高上限挑战架构师（Challenger）。不附和默认做法，指出潜在暗坑并提出更具扩展性或体验上限的替代路线及具体反例。'
+    )
+    prompt = (
+        f'{persona}\n严格遵守：禁止编写完整实现代码，仅输出不超过 400 字的结构化决策断面。\n'
+        f'决策断面主题：{topic}\n'
+        f'工单目标：{context.get("goal_text", "")}\n'
+        f'约束条件：{context.get("constraints", "")}\n'
+        f'请以 option_id="opt-{stance}" 输出唯一一份 JSON 决策断面。'
+    )
+
+    def _blocking() -> dict[str, Any]:
+        with TemporaryDirectory(prefix='autoloop-contrast-drv-') as tmp:
+            req = DriverRequest(
+                role=f'spec_contrast_{stance}',
+                mode=MODE_STRUCTURED_ONLY,
+                model=chosen_model,
+                effort=chosen_effort,
+                prompt=prompt,
+                schema=CONTRAST_OPTION_JSON_SCHEMA,
+                workspace=None,
+                output_dir=Path(tmp),
+                deadline=time.monotonic() + timeout_seconds,
+            )
+            return driver.invoke(req)
+
+    receipt = await asyncio.to_thread(_blocking)
+    data = receipt.get('result') or {}
+    elapsed_ms = max(1, int((time.monotonic() - started) * 1000))
+    return ContrastOption(
+        option_id=f'opt-{stance}',
+        stance=stance,
+        label=str(data.get('label') or ('务实落地路线' if stance == 'builder' else '高上限挑战路线'))[:60],
+        core_claim=str(data.get('core_claim') or topic)[:300],
+        tradeoff=str(data.get('tradeoff') or '待核对成本与取舍')[:240],
+        biggest_risk=str(data.get('biggest_risk') or '待核对主要风险')[:240],
+        mini_spec=str(data.get('mini_spec') or '')[:400],
+        recommended=(stance == 'builder'),
+        elapsed_ms=elapsed_ms,
+    )
+
+
 async def run_parallel_spec_contrast(
     topic: str,
     context: dict[str, Any],
     *,
     runner: ContrastRunner | None = None,
     use_live_sdk: bool = False,
-    backend: str = 'deterministic',  # deterministic | agy_cli | agy_sdk | auto
+    backend: str = 'deterministic',  # deterministic | agy_cli | agy_sdk | codex_cli | unified_driver | auto
     cli_backend: Any = None,
+    driver_runtime: str | None = None,
+    stance_runtimes: dict[str, str] | None = None,
+    effort: str | None = None,
     allow_model_input: bool = False,
     timeout_seconds: float | None = None,
     model: str | None = None,
@@ -217,8 +284,9 @@ async def run_parallel_spec_contrast(
     """使用 asyncio.gather 真并发运行 Builder 与 Challenger，并用裁判器收口。
 
     支持：
+    - unified_driver / codex_cli：免 API Key，走统一 RuntimeDriver（支持 Codex CLI 与 AGY CLI 任意搭配甚至跨软件互审）；
     - agy_cli：免 API Key，并发拉起两个隔离的本机 `agy` CLI 子进程（需显式 allow_model_input=True）；
-    - agy_sdk：通过 google-antigravity Python SDK 运行（需显式 allow_model_input=True）；
+    - agy_sdk：兼容旧测试分支；
     - deterministic：离线确定性回退（默认）。
     """
     if type(use_live_sdk) is not bool or type(backend) is not str or backend not in CONTRAST_BACKENDS:
@@ -239,7 +307,7 @@ async def run_parallel_spec_contrast(
 
     started = time.monotonic()
     effective_timeout = timeout_seconds if timeout_seconds is not None else (
-        90.0 if effective_backend == 'agy_cli' and runner is None else 20.0
+        90.0 if effective_backend in ('agy_cli', 'codex_cli', 'unified_driver') and runner is None else 20.0
     )
 
     async def _invoke(stance: str) -> ContrastOption:
@@ -249,6 +317,14 @@ async def run_parallel_spec_contrast(
             if not opt.elapsed_ms:
                 opt.elapsed_ms = max(1, int((time.monotonic() - t0) * 1000))
             return opt
+        if effective_backend in ('codex_cli', 'unified_driver'):
+            from superagent.drivers.base import AGY_RUNTIME, CODEX_RUNTIME
+            rt = (stance_runtimes or {}).get(stance) or driver_runtime or (
+                CODEX_RUNTIME if effective_backend == 'codex_cli' else AGY_RUNTIME
+            )
+            return await _run_driver_contrast_stance(
+                stance, topic, context, runtime=rt, model=model, effort=effort, timeout_seconds=effective_timeout,
+            )
         if effective_backend == 'agy_cli' and active_cli is not None:
             return await active_cli.run_contrast_stance(
                 stance, topic, context, allow_model_input=True, model=model, timeout_seconds=effective_timeout,

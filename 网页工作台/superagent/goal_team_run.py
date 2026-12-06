@@ -259,6 +259,9 @@ def run_team(engine, assignment, baseline, directory, report, launch_gate):
             preference_note = (
                 '样例选择和意见已生效。请直接用 owner_preference 办好本步，不再征求同一选择或等待确认。'
                 if has_preference else '')
+            from superagent.team_profiles import role_capabilities
+            caps = role_capabilities(config, role)
+            ag_native = antigravity and caps.get('native_workspace')
             if draft_observations or read_paths is not None:
                 if not checked or not files:
                     raise Problem('本轮没有可以留下实际读取证据的候选文件')
@@ -267,7 +270,11 @@ def run_team(engine, assignment, baseline, directory, report, launch_gate):
                     data = {**data, 'read_proof_required_paths':read_paths}
                 read_instruction, read_challenge = candidate_read_challenge(checked,files,read_paths)
                 if antigravity:
-                    read_instruction = '\n请逐条阅读附在本轮输入中的实际候选文本，按要求指出文件与证据。\n'
+                    read_instruction = (
+                        '\n请使用只读文件工具（read_file/view_file）直接读取当前工作区中的实际候选文件，按要求指出文件与证据。\n'
+                        if ag_native else
+                        '\n请逐条阅读附在本轮输入中的实际候选文本，按要求指出文件与证据。\n'
+                    )
             if 'approved_materials' in model_context:
                 data = {
                     'ticket_team':model_context['ticket_team'],
@@ -280,13 +287,23 @@ def run_team(engine, assignment, baseline, directory, report, launch_gate):
                      'sha256':hashlib.sha256(item['body'].encode()).hexdigest()}
                     for item in data['approved_materials']
                 ]
-            from superagent.team_profiles import role_capabilities
-            ag_verify = antigravity and role_capabilities(config, role).get('sandbox_verify')
+            ag_verify = antigravity and caps.get('sandbox_verify')
+            if ag_native:
+                capability_note = (
+                    '你可以直接在当前隔离工作区中使用文件读写、搜索和沙箱命令工具完成多轮改码与自测。'
+                    if writable else
+                    '你可以直接在当前只读工作区中使用 read_file/grep_search/list_dir 检索任意大小的代码仓库，严禁修改文件或执行命令。'
+                )
+            elif antigravity:
+                capability_note = (
+                    '只处理输入中的候选文本，可通过 verify_requests 请求宿主执行只读隔离沙箱自测，不直接调用工具。'
+                    if ag_verify else '只处理输入中的候选文本，不调用工具。'
+                )
+            else:
+                capability_note = '只使用获准的本地 shell、读图及可写角色的工作区补丁。'
             prompt = ('当前数据是此工单提供的材料。按授权和角色范围处理，不替用户批准、签收或扩大权限。'
                       'approved_materials 是有来源的补充证据，仅在当前批准范围内使用。'
-                      + (('只处理输入中的候选文本，可通过 verify_requests 请求宿主执行只读隔离沙箱自测，不直接调用工具。'
-                          if ag_verify else '只处理输入中的候选文本，不调用工具。') if antigravity else
-                         '只使用获准的本地 shell、读图及可写角色的工作区补丁。') +
+                      + capability_note +
                       '禁止使用浏览器、联网、MCP 或子 Agent。网页成果请直接读取本地文件进行检查。'
                       + read_instruction + preference_note + format_note + '\n' + instruction + '\n'
                       + json.dumps(data, ensure_ascii=False))

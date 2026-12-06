@@ -90,15 +90,24 @@ def package_lease(directory):
 
 def manifest(workspace):
     paths = []
+    exceeded = False
     for path in sorted(workspace.rglob('*')):
         relative = path.relative_to(workspace)
+        if '.git' in relative.parts:
+            continue
         mode = path.lstat().st_mode
         if stat.S_ISLNK(mode) or not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
             raise Problem('工作区含不支持的文件类型')
         if stat.S_ISREG(mode) and relative.name != 'AGENTS.md':
             if path.stat().st_size > 8*1024*1024 or len(paths) >= 200:
-                raise Problem('工作区超出试点检查范围')
+                exceeded = True
+                break
             paths.append((str(relative),hashlib.sha256(path.read_bytes()).hexdigest()))
+    if exceeded:
+        from superagent.worktree_manager import git_changeset_manifest, is_git_repo
+        if is_git_repo(workspace):
+            return git_changeset_manifest(workspace)
+        raise Problem('工作区超出试点检查范围')
     return {'digest':digest(paths),'artifacts':[name for name,_ in paths],'files':dict(paths)}
 
 
@@ -212,6 +221,12 @@ def freeze_verified(workspace, directory, checkpoint):
         destination = verified / relative
         destination.parent.mkdir(parents=True,exist_ok=True)
         shutil.copyfile(workspace/relative,destination)
+    if checkpoint.get('mode') == 'git_worktree':
+        copied = manifest(verified)
+        if (copied.get('artifacts') != checkpoint.get('artifacts')
+                or copied.get('files') != checkpoint.get('files')):
+            raise Problem('归档期间产物发生变化')
+        return
     if manifest(verified) != checkpoint:
         raise Problem('归档期间产物发生变化')
 
@@ -791,7 +806,10 @@ def execute_coordination(store, assignment, directory, report):
         PROMPT_VERSION, SCOPED_PROMPT_VERSION, CodexOuterModel, ModelFailure, role_invoke,
     )
     from superagent.outer_verification import SCOPED_COORDINATOR, coordination_schema, validate_coordination
-    context = assignment['context']['coordinator']
+    context = dict(assignment['context']['coordinator'])
+    profile = assignment.get('execution_profile')
+    if isinstance(profile, dict):
+        context['execution_profile'] = profile
     start = time.time_ns()
     engine = GoalEngine(store)
     scoped = context.get('coordinator_profile') == SCOPED_COORDINATOR
@@ -799,10 +817,16 @@ def execute_coordination(store, assignment, directory, report):
     adapter = CodexOuterModel(timeout=min(limit,assignment['max_seconds'])).with_execution(
         directory, lambda: engine.launch_gate(assignment['ticket'],assignment['id'],assignment['run'])
     )
+    from superagent.team_profiles import UNIFIED_CLI_PARITY_VERSION, outer_role_selection
+    coord_model = (
+        outer_role_selection(profile, 'goal_coordinator')[1]
+        if isinstance(profile, dict) and profile.get('version') == UNIFIED_CLI_PARITY_VERSION
+        else adapter.model
+    )
     evidence = {
         'invocation_id':assignment['id'], 'snapshot_revision':context['input_snapshot_revision'],
         'started_ns':start, 'prompt_version':SCOPED_PROMPT_VERSION if scoped else PROMPT_VERSION,
-        'model':adapter.model,
+        'model':coord_model,
     }
     save_json(directory / 'coordination-start.json', evidence)
     try:

@@ -35,6 +35,9 @@ export function mountTeamStatsPanel({
   container,
   request,
   config,
+  getDefaultsVersion = () => 0,
+  onDefaultsChanged = null,
+  confirmFn = typeof confirm === 'function' ? confirm : null,
 } = {}) {
   if (!container || !request) return null;
 
@@ -42,6 +45,8 @@ export function mountTeamStatsPanel({
   let statsRead;
   let agyRead;
   let stewardRead;
+  let stewardFeedbackMessage = '';
+  let stewardActing = false;
 
   const section = el('section', null, 'goal-team-stats');
   section.id = 'goal-team-stats-panel';
@@ -50,9 +55,9 @@ export function mountTeamStatsPanel({
   agyHost.id = 'goal-agy-hub-panel';
 
   const agyCard = el('section', null, 'goal-agy-hub');
-  agyCard.setAttribute('aria-label', 'AGY SuperAgent 四核编排状态与旁路管家建议');
+  agyCard.setAttribute('aria-label', '双 CLI 引擎状态与四核编排中枢');
   const agyHead = el('div', null, 'goal-agy-head');
-  agyHead.append(el('h3', 'AGY SuperAgent 四核编排状态与旁路管家建议'));
+  agyHead.append(el('h3', '双 CLI 引擎状态与多 Agent 中枢'));
   const agyStatus = el('div');
   agyStatus.setAttribute('aria-live', 'polite');
   const agyAgents = el('div', null, 'goal-agy-grid');
@@ -61,9 +66,10 @@ export function mountTeamStatsPanel({
   stewardBox.setAttribute('aria-live', 'polite');
   agyHead.append(agyStatus);
   agyCard.append(agyHead);
-  if (config?.agyStatusEndpoint) agyCard.append(agyAgents);
+  const statusEndpoint = config?.runtimeStatusEndpoint || config?.agyStatusEndpoint;
+  if (statusEndpoint) agyCard.append(agyAgents);
   if (config?.stewardInsightsEndpoint) agyCard.append(stewardBox);
-  if (config?.agyStatusEndpoint || config?.stewardInsightsEndpoint) agyHost.append(agyCard);
+  if (statusEndpoint || config?.stewardInsightsEndpoint) agyHost.append(agyCard);
 
   const statsBlock = el('div', null, 'goal-stats-block');
   const header = el('div', null, 'goal-team-stats-head');
@@ -179,16 +185,35 @@ export function mountTeamStatsPanel({
 
   function renderAgy(agy) {
     const online = agy.live_orchestration_enabled === true;
-    const cliStatus = agy.agy_cli_available === true
-      ? 'Google Antigravity CLI 已验证可用。'
-      : (agy.agy_cli_detected === true
-        ? '已找到 Google Antigravity CLI。账号和出站隔离待验证。'
-        : '未检测到 Google Antigravity CLI。');
-    const sdkStatus = agy.sdk_installed ? ` 本机已安装 AGY SDK${agy.sdk_version ? ` ${agy.sdk_version}` : ''}。` : '';
-    agyStatus.replaceChildren(
-      el('p', online ? '在线编排已启用' : '离线锁定 · 工作台在本机整理决策板', 'goal-agy-status'),
-      el('p', cliStatus + sdkStatus, 'goal-muted'),
-    );
+    if (agy.drivers && typeof agy.drivers === 'object') {
+      const bar = el('div', null, 'dual-cli-bar');
+      for (const drv of Object.values(agy.drivers)) {
+        const pill = el('span', null, `dual-cli-pill ${drv.available ? 'is-online' : 'is-offline'}`);
+        const count = Object.keys(drv.models || {}).length;
+        const signBadge = drv.signed_verified === true ? ' · Apple 签名已核验' : '';
+        const stateText = drv.available
+          ? `在线 · ${count} 模型 · 免 API Key${signBadge}`
+          : (drv.installed ? '已安装 · 待登录' : '未检测到');
+        pill.append(el('strong', drv.label || drv.runtime), el('span', ` ${stateText}`));
+        bar.append(pill);
+      }
+      agyStatus.replaceChildren(
+        el('p', online ? '双 CLI 平权就绪 · 任意 Agent 可自由切换 Codex / Antigravity' : '本机确定性模式 · 未检测到可用 CLI', 'goal-agy-status'),
+        bar,
+        el('p', agy.setup_hint || '', 'goal-muted'),
+      );
+    } else {
+      const cliStatus = agy.agy_cli_available === true
+        ? 'Google Antigravity CLI 已验证可用。'
+        : (agy.agy_cli_detected === true
+          ? '已找到 Google Antigravity CLI。账号和出站隔离待验证。'
+          : '未检测到 Google Antigravity CLI。');
+      const sdkStatus = agy.sdk_installed ? ` 本机已安装 AGY SDK${agy.sdk_version ? ` ${agy.sdk_version}` : ''}。` : '';
+      agyStatus.replaceChildren(
+        el('p', online ? '在线编排已启用' : '离线锁定 · 工作台在本机整理决策板', 'goal-agy-status'),
+        el('p', cliStatus + sdkStatus, 'goal-muted'),
+      );
+    }
     for (const agent of Array.isArray(agy.agents) ? agy.agents : []) {
       const item = el('article', null, 'goal-agy-card');
       const modeText = Object.hasOwn(MODE_LABELS, agent.execution_mode)
@@ -202,20 +227,95 @@ export function mountTeamStatsPanel({
     agyAgents.hidden = !agyAgents.children.length;
   }
 
+  async function actOnInsight(insight, action, feedbackEl) {
+    const endpoint = config?.applyStewardInsightEndpoint;
+    if (!endpoint || stewardActing) return;
+    const payload = { insight_id: insight.insight_id || 'restore-all', action };
+    if (action === 'apply') {
+      const explicitPreset = typeof insight.preset_id === 'string' && ['all_codex', 'all_antigravity', 'cross_vendor'].includes(insight.preset_id)
+        ? insight.preset_id
+        : '';
+      const combo = String(insight.payload?.recommended_combo || insight.title || '').toLowerCase();
+      const presetId = explicitPreset || (
+        combo.includes('gemini') || combo.includes('antigravity') || combo.includes('agy')
+          ? (combo.includes('gpt') || combo.includes('codex') || combo.includes('混搭') ? 'cross_vendor' : 'all_antigravity')
+          : 'all_codex'
+      );
+      const presetLabels = {
+        all_codex: '全 Codex',
+        all_antigravity: '全 Antigravity（Ultra 5x）',
+        cross_vendor: '跨软件混搭（AGY 执行 + Codex 复核）',
+      };
+      if (confirmFn && !confirmFn(`确认按管家建议更新本机默认小队配置（预设：${presetLabels[presetId] || presetId}）？仅影响后续新建工单。`)) return;
+      payload.preset_id = presetId;
+      payload.expected_version = Number(getDefaultsVersion() || 0);
+    }
+    stewardActing = true;
+    const actionButtons = [...stewardBox.querySelectorAll('button')];
+    for (const btn of actionButtons) btn.disabled = true;
+    if (feedbackEl) feedbackEl.textContent = '正在处理…';
+    stewardFeedbackMessage = '';
+    try {
+      const result = await request(endpoint, payload);
+      if (action === 'apply') {
+        onDefaultsChanged?.(result);
+        stewardFeedbackMessage = '已按建议更新本机默认分工。';
+      } else if (action === 'dismiss') {
+        stewardFeedbackMessage = '已暂不处理该建议，可随时恢复显示。';
+      } else if (action === 'restore') {
+        stewardFeedbackMessage = '已恢复显示管家优化建议。';
+      }
+      await loadSteward();
+    } catch (error) {
+      stewardFeedbackMessage = '';
+      if (error?.status === 409 && error?.payload && 'saved_defaults' in error.payload) {
+        onDefaultsChanged?.(error.payload);
+      }
+      if (feedbackEl) feedbackEl.textContent = error?.message || '操作失败，请刷新重试。';
+    } finally {
+      stewardActing = false;
+      for (const btn of actionButtons) btn.disabled = false;
+    }
+  }
+
   function renderSteward(steward) {
     const insights = Array.isArray(steward.insights) ? steward.insights : [];
+    const dismissedCount = Number(steward.dismissed_count || 0);
+    const canAct = Boolean(config?.applyStewardInsightEndpoint);
+    const feedbackEl = el('p', stewardFeedbackMessage, 'goal-muted steward-action-feedback');
+    feedbackEl.setAttribute('aria-live', 'polite');
     if (!insights.length) {
-      stewardBox.replaceChildren(el('p', '旁路管家已连接本机复盘账本，积累更多退回批注或模型组合对照后会自动生成优化建议。', 'goal-muted'));
+      const nodes = [el('p', '旁路管家已连接本机复盘账本，积累更多退回批注或模型组合对照后会自动生成优化建议。', 'goal-muted')];
+      if (canAct && dismissedCount > 0) {
+        nodes.push(button(`恢复已暂不处理的 ${dismissedCount} 条建议`, () => actOnInsight({}, 'restore', feedbackEl), 'steward-restore-btn'));
+      }
+      nodes.push(feedbackEl);
+      stewardBox.replaceChildren(...nodes);
       return;
     }
     const ul = el('ul');
     for (const item of insights) {
-      const li = el('li');
-      li.append(el('strong', item.title), el('span', ` — ${item.rationale}`));
+      const li = el('li', null, 'steward-insight-row');
+      const copy = el('div', null, 'steward-insight-copy');
+      copy.append(el('strong', item.title), el('span', ` — ${item.rationale}`));
+      li.append(copy);
+      if (canAct && item.insight_id) {
+        const actions = el('div', null, 'steward-item-actions');
+        if (item.kind === 'routing_optimization') {
+          actions.append(button('采纳推荐路由', () => actOnInsight(item, 'apply', feedbackEl), 'steward-apply-btn'));
+        }
+        actions.append(button('暂不处理', () => actOnInsight(item, 'dismiss', feedbackEl), 'steward-dismiss-btn'));
+        li.append(actions);
+      }
       ul.append(li);
     }
     stewardBox.classList.add('has-insights');
-    stewardBox.replaceChildren(el('h4', `旁路管家提炼的 ${insights.length} 条优化建议`), ul);
+    const children = [el('h4', `旁路管家提炼的 ${insights.length} 条优化建议`), ul];
+    if (canAct && dismissedCount > 0) {
+      children.push(button(`恢复已暂不处理的 ${dismissedCount} 条建议`, () => actOnInsight({}, 'restore', feedbackEl), 'steward-restore-btn'));
+    }
+    children.push(feedbackEl);
+    stewardBox.replaceChildren(...children);
   }
 
   async function read(path, controller) {
@@ -254,14 +354,14 @@ export function mountTeamStatsPanel({
   }
 
   async function loadAgy() {
-    if (!config?.agyStatusEndpoint) return;
+    if (!statusEndpoint) return;
     agyRead?.abort();
     const controller = agyRead = new AbortController();
     agyAgents.replaceChildren();
     agyAgents.hidden = true;
     agyStatus.replaceChildren(el('p', '正在读取四核编排状态…', 'goal-muted'));
     try {
-      const data = await read(config.agyStatusEndpoint, controller);
+      const data = await read(statusEndpoint, controller);
       if (controller === agyRead && mounted()) renderAgy(data);
     } catch {
       if (controller === agyRead && mounted()) agyStatus.replaceChildren(el('p', '暂时无法读取四核编排状态。', 'goal-muted'));
@@ -283,6 +383,7 @@ export function mountTeamStatsPanel({
   }
 
   function load() {
+    stewardFeedbackMessage = '';
     return Promise.all([loadStats(), loadAgy(), loadSteward()]);
   }
 

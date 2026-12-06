@@ -11,7 +11,7 @@ const taskApiPrefix = config.taskApiPrefix;
 
 const byId = id => document.getElementById(id);
 const form = byId('new'), selector = byId('tasks'), detail = byId('detail');
-let goalTeam, syncTeamReview, teamProfile, syncConsentRecipient, savedDefaults = null, routerEnabled = false, outerMounted = false, deferExecutionRefresh = false, teamDefaultsLoaded = false, teamDefaultsError = false, useSystemDefaultFallback = false, formVersion = 0;
+let goalTeam, syncTeamReview, teamProfile, syncConsentRecipient, teamUsesAntigravity = () => false, teamUsesCodex = () => true, teamRecipient = () => 'Codex', savedDefaults = null, routerEnabled = false, outerMounted = false, deferExecutionRefresh = false, teamDefaultsLoaded = false, teamDefaultsError = false, useSystemDefaultFallback = false, formVersion = 0;
 let selected = new URLSearchParams(location.search).get('task') || '', csrf = '', creation = '', busy = false;
 const node = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
 const notice = text => { byId('notice').textContent = text; };
@@ -283,9 +283,11 @@ form.onsubmit = async event => {
           consent.focus();
           return;
         }
-        body.allow_model_input = true;
+        const needsCodex = explicitSystemDefault ? true : teamUsesCodex(choices);
+        const needsGoogle = !explicitSystemDefault && teamUsesAntigravity(choices);
+        if (needsCodex) body.allow_model_input = true;
         if (choices) body.team_roles = choices;
-        if (Object.values(choices || {}).some(choice => choice.runtime === 'antigravity-cli')) body.allow_antigravity_input = true;
+        if (needsGoogle) body.allow_antigravity_input = true;
       }
       if (body.workflow !== 'outer' || !body.team_review_mode) delete body.team_review_mode;
       body.name = body.name.trim() || Array.from(body.goal.trim()).slice(0, 80).join('');
@@ -395,7 +397,8 @@ async function start() {
         return;
       }
       deferExecutionRefresh = false;
-      const { mountGoalTeam, mountTeamReviewControl, mountTeamProfileControl, teamUsesAntigravity, teamRecipient } = goalTeamMod;
+      const { mountGoalTeam, mountTeamReviewControl, mountTeamProfileControl } = goalTeamMod;
+      ({ teamUsesAntigravity, teamUsesCodex, teamRecipient } = goalTeamMod);
       const { callHistory } = outerMod;
       const sheet = node('link', '');
       sheet.rel = 'stylesheet';
@@ -449,16 +452,16 @@ async function start() {
           },
         });
         syncConsentRecipient = () => {
-          let google = false;
+          let recipientInput = false;
           if (frozenCreation) {
-            google = teamUsesAntigravity(frozenCreation.team_roles);
+            recipientInput = frozenCreation.team_roles || Boolean(frozenCreation.allow_antigravity_input);
           } else if (useSystemDefaultFallback && !teamProfile?.isDirty()) {
-            google = false;
+            recipientInput = false;
           } else {
-            try { google = teamUsesAntigravity(teamProfile.choices()); } catch {}
+            try { recipientInput = teamProfile.choices(); } catch {}
           }
           const label = byId('router-consent-label');
-          const title = '允许把本单填写的名称、目标和完成标准发送给 ' + teamRecipient(google);
+          const title = '允许把本单填写的名称、目标和完成标准发送给 ' + teamRecipient(recipientInput);
           if (label && label.textContent !== title) {
             byId('router-consent').checked = false;
             label.textContent = title;

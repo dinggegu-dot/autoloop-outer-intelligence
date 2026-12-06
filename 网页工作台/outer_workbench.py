@@ -4,7 +4,7 @@ import re
 
 from workbench import Problem
 from superagent.goal_team_records import ADAPTIVE_REVIEW, TEAM_REVIEW_MODES
-from superagent.team_profiles import new_team_profile, supported, uses_antigravity
+from superagent.team_profiles import new_team_profile, supported, uses_antigravity, uses_codex
 
 
 def _registered_profile(store, source, request_id, choices):
@@ -45,8 +45,6 @@ def create_task(workbench, body, *, source='web', legacy_fixture=False):
         raise Problem('当前工作台未启用智能工单试点', 409)
     team_enabled = getattr(workbench, 'outer_goal_team', False)
     route_team = team_enabled and not legacy_fixture
-    if route_team and source == 'web' and body.get('allow_model_input') is not True:
-        raise Problem('请先在工作台确认允许发送本单资料给 Codex', 409)
     fields = {}
     for key, limit in (('name', 80), ('goal', 6000), ('acceptance', 4000)):
         value = body.get(key, '')
@@ -75,12 +73,17 @@ def create_task(workbench, body, *, source='web', legacy_fixture=False):
             fields['execution_profile'] = _registered_profile(workbench.store, source, request, choices)
         except ValueError as error:
             raise Problem(str(error)) from None
-        if uses_antigravity(fields['execution_profile']):
-            if body.get('allow_antigravity_input') is not True:
-                raise Problem('请确认将本单已授权内容发送给 Google Antigravity', 409)
-            fields['allow_antigravity_input'] = True
-    if source == 'web' and body.get('allow_model_input') is True:
-        # 只保留建单授权证据，模型快照仍读取名称、目标和完成标准。
+    profile = fields.get('execution_profile')
+    needs_codex = uses_codex(profile) if profile is not None else True
+    needs_antigravity = uses_antigravity(profile) if profile is not None else False
+    if route_team and source == 'web' and needs_codex and body.get('allow_model_input') is not True:
+        raise Problem('请先在工作台确认允许发送本单资料给 Codex', 409)
+    if needs_antigravity:
+        if body.get('allow_antigravity_input') is not True:
+            raise Problem('请确认将本单已授权内容发送给 Google Antigravity', 409)
+        fields['allow_antigravity_input'] = True
+    if source == 'web' and (body.get('allow_model_input') is True or (needs_antigravity and not needs_codex and fields.get('allow_antigravity_input') is True)):
+        # 只保留建单授权证据，纯 Antigravity 工单经 Google 授权后等价通过模型输入门禁。
         fields['allow_model_input'] = True
     result = workbench.outer().submit(source=source, source_event_id=request, actor_id='owner',
                                       text=fields['goal'], workbench_request=fields,

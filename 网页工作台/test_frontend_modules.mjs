@@ -1434,3 +1434,86 @@ test('统计请求超时会取消读取并恢复刷新入口', async context => 
     await retry;
   } finally { globalThis.document = previous; }
 });
+
+test('WP4：双 CLI 引擎状态条、全 Antigravity 纯 Google 接收方与管家确认操作', async () => {
+  const previous = globalThis.document;
+  globalThis.document = { createElement: tag => makeDomNode(tag) };
+  try {
+    const { teamRecipient, teamUsesCodex } = await import('./frontend/team_defaults.js');
+    const pureAgy = Object.fromEntries(
+      ['intake', 'acceptance', 'coordinator', 'lead', 'advisor', 'design_advisor', 'implementer', 'reviewer']
+        .map(r => [r, { runtime: 'antigravity-cli', model: 'gemini-4-neon', effort: 'medium' }]),
+    );
+    assert.equal(teamUsesCodex(pureAgy), false);
+    assert.equal(teamRecipient(pureAgy), 'Google Antigravity');
+    assert.equal(teamRecipient({ ...pureAgy, reviewer: { runtime: 'codex-app-server', model: 'gpt-6.2-sol', effort: 'high' } }), 'Codex 和 Google Antigravity');
+    assert.equal(teamRecipient(null), 'Codex');
+
+    const container = makeDomNode();
+    const calls = [];
+    let appliedDefaults = null;
+    const config = {
+      runtimeStatusEndpoint: '/api/outer/runtime-status',
+      stewardInsightsEndpoint: '/api/outer/steward-insights',
+      applyStewardInsightEndpoint: '/api/outer/apply_steward_insight',
+    };
+    const panel = mountTeamStatsPanel({
+      container,
+      config,
+      getDefaultsVersion: () => 3,
+      confirmFn: () => true,
+      onDefaultsChanged: res => { appliedDefaults = res; },
+      request: async (path, body) => {
+        calls.push({ path, body });
+        if (path === config.runtimeStatusEndpoint) {
+          return {
+            live_orchestration_enabled: true,
+            setup_hint: '双 CLI 平权就绪',
+            drivers: {
+              'codex-app-server': { label: 'Codex', available: true, installed: true, models: { 'gpt-6.2-sol': 'Sol' } },
+              'antigravity-cli': { label: 'Google Antigravity', available: true, installed: true, signed_verified: true, models: { 'gemini-4-neon': 'Neon', 'gemini-4-carbon': 'Carbon' } },
+            },
+            agents: [{ name: 'Super-Router', execution_mode: 'single_shot_preflight', summary: '拆包' }],
+          };
+        }
+        if (path === config.stewardInsightsEndpoint) {
+          return {
+            insights: [{
+              insight_id: 'route-opt-30d',
+              kind: 'routing_optimization',
+              title: '建议默认切至全 Antigravity',
+              rationale: '通过率更高',
+              payload: { recommended_combo: 'Gemini 4 Carbon' },
+            }],
+            dismissed_count: 0,
+          };
+        }
+        if (path === config.applyStewardInsightEndpoint) {
+          return { ok: true, saved_defaults: pureAgy, saved_defaults_version: 4 };
+        }
+        return { window_days: 30, summary: { total_tickets: 1, completed_tickets: 1 } };
+      },
+    });
+    await panel.load();
+    const text = container.collectText();
+    assert.match(text, /双 CLI 平权就绪/);
+    assert.match(text, /Apple 签名已核验/);
+    assert.match(text, /采纳推荐路由/);
+    const applyBtn = container.querySelectorAll('button').find(b => b.textContent === '采纳推荐路由');
+    await applyBtn.onclick();
+    const applyCall = calls.find(c => c.path === config.applyStewardInsightEndpoint);
+    assert.equal(applyCall.body.action, 'apply');
+    assert.equal(applyCall.body.preset_id, 'all_antigravity');
+    assert.equal(applyCall.body.expected_version, 3);
+    assert.equal(appliedDefaults.saved_defaults_version, 4);
+    assert.match(container.collectText(), /已按建议更新本机默认分工/);
+
+    // steward 绑定 Codex 时 teamUsesCodex 必须返回 true，与后端校验保持一致
+    assert.equal(teamUsesCodex({ ...pureAgy, steward: { runtime: 'codex-app-server', model: 'gpt-6.2-sol', effort: 'high' } }), true);
+    // app.js 模块顶层必须声明 teamUsesCodex / teamUsesAntigravity（防提交时 ReferenceError）
+    const { readFileSync } = await import('node:fs');
+    const appSrc = readFileSync(new URL('./app.js', import.meta.url), 'utf8');
+    assert.match(appSrc, /^let\b[^\n]*\bteamUsesCodex\b/m);
+    assert.match(appSrc, /^let\b[^\n]*\bteamUsesAntigravity\b/m);
+  } finally { globalThis.document = previous; }
+});

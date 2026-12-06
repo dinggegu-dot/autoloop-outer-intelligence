@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -200,8 +201,9 @@ def _run(argv, prompt, workspace, output_dir, staging, env, timeout, launch_gate
             interrupted = signum
 
     try:
-        for signum in _SIGNALS:
-            handlers[signum] = signal.signal(signum, request_stop)
+        if threading.current_thread() is threading.main_thread():
+            for signum in _SIGNALS:
+                handlers[signum] = signal.signal(signum, request_stop)
         try:
             # 未清理的旧记录也作为互斥标记，调用方须先确认旧轮次已停止。
             with record_path.open("x", encoding="utf-8") as stream:
