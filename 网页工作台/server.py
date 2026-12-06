@@ -448,11 +448,11 @@ class Handler(BaseHTTPRequestHandler):
                     return_annotations=notes, team_stats=stats,
                 )]
                 insights = [item for item in all_insights if item.get('insight_id') not in dismissed_set]
-                return self.json_response({
-                    'insights': insights,
-                    'checked_returns': len(notes),
-                    'dismissed_count': len(all_insights) - len(insights),
-                })
+                dismissed_count = len(all_insights) - len(insights)
+                payload = {'insights': insights, 'checked_returns': len(notes)}
+                if dismissed_count > 0:
+                    payload['dismissed_count'] = dismissed_count
+                return self.json_response(payload)
             except (Problem, sqlite3.Error, ValueError, OSError):
                 return self.json_response({'error':'旁路管家复盘暂不可用，请刷新核对'},503)
         if route == '/api/outer/stream':
