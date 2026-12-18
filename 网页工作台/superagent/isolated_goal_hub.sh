@@ -48,9 +48,23 @@ if $receipt_loss; then worker_script="$script_dir/../验收样例/目标驱动CS
 python=$(command -v python3) || fail "找不到 python3"
 [[ "$python" == /* && -x "$python" ]] || fail "python3 必须是 PATH 中的可执行文件"
 install="$HOME/.agent-autoloop"
-node="$install/runtime/node-v24.22.2/bin/node"
+node=""
+if [[ -n ${AUTOLOOP_NODE:-} && -x ${AUTOLOOP_NODE:-} ]]; then
+  node="$AUTOLOOP_NODE"
+elif [[ -x "$install/runtime/node-v24.22.2/bin/node" ]]; then
+  node="$install/runtime/node-v24.22.2/bin/node"
+else
+  for cand in "$install"/runtime/node-*/bin/node; do
+    if [[ -x "$cand" ]]; then
+      node="$cand"
+    fi
+  done
+  if [[ -z "$node" ]]; then
+    node=$(command -v node 2>/dev/null || true)
+  fi
+fi
 entry="$install/app/bin/agent-autoloop.ts"
-[[ -x "$node" && -r "$entry" ]] || fail "找不到已安装的 Autoloop CLI 引擎"
+[[ -x "$node" && -r "$entry" ]] || fail "找不到已安装的 Autoloop CLI 引擎（请确认 node 与 ~/.agent-autoloop/app/bin/agent-autoloop.ts 可用）"
 
 url="http://127.0.0.1:$port"
 chmod 700 "$runtime"
