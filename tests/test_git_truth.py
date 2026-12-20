@@ -27,6 +27,18 @@ def _init_git_repo(repo: Path) -> None:
 
 
 class GitTruthTest(unittest.TestCase):
+    def test_renamed_and_untracked_paths_are_not_display_strings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve() / "repo"
+            _init_git_repo(repo)
+            name = " 代码 -> 新版.py "
+            subprocess.run(["git", "mv", "app.py", name], cwd=repo, check=True)
+            other = '未跟踪\n文件.txt'
+            (repo / other).write_text("sample")
+            truth = collect_disk_truth(repo, reference_ts=time.time() - 10)
+            self.assertEqual({e["path"] for e in truth["modified_after_reference"]}, {name, other})
+            self.assertEqual(len(truth["dirty_files"]), 2)
+
     def test_disk_truth_detects_post_session_drift(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp).resolve() / "demo"

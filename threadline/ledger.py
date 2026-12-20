@@ -95,18 +95,6 @@ def _iso_now(ts: float) -> str:
     return datetime.fromtimestamp(ts, tz=timezone.utc).astimezone().isoformat(timespec="seconds")
 
 
-def _ws_matches_group(record_ws_raw: str, group: tuple[Path, ...]) -> bool:
-    """宽松目录匹配（仅用于近邻历史展示/会话发现，不用于写权限或跨项目 ID 授权）。"""
-    try:
-        rec_ws = Path(record_ws_raw).resolve()
-    except OSError:
-        return False
-    for ws in group:
-        if rec_ws == ws or rec_ws in ws.parents or ws in rec_ws.parents:
-            return True
-    return False
-
-
 def _fast_git_root(path: Path) -> Path | None:
     """零子进程开销定位给定路径最近的 Git 仓库根（同时支持常规 .git 目录与 worktree/submodule .git 文件）。"""
     cur = path if path.is_dir() else path.parent
@@ -361,7 +349,7 @@ class BridgeLedger:
             conn.close()
 
     def get_exchange_chain(self, exchange_id: str, *, max_depth: int = 12) -> list[dict[str, Any]]:
-        """回溯获取从首轮到指定 exchange_id 的完整多轮对话链（按时间正序）。"""
+        """回溯至多 max_depth 条对话记录，按时间正序返回。"""
         chain: list[dict[str, Any]] = []
         seen: set[str] = set()
         cur_id = exchange_id
@@ -578,6 +566,9 @@ class BridgeLedger:
         out: list[dict[str, Any]] = []
         updates: list[tuple[str, str]] = []
         try:
+            if mark_read:
+                # 读和写必须在同一事务中，避免同时签收广播时覆盖另一端的已读列表。
+                conn.execute("BEGIN IMMEDIATE")
             cur = conn.execute("SELECT * FROM inbox_messages ORDER BY created_at DESC")
             for r in cur:
                 target = str(r["to_runtime"])

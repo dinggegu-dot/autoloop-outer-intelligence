@@ -127,14 +127,18 @@ def collect_disk_truth(
         if hd.returncode == 0:
             truth["head_sha"] = hd.stdout.decode("utf-8", errors="replace").strip()
 
-        st = _git(git_root, "status", "--porcelain=v1", "-uall")
+        st = _git(git_root, "status", "--porcelain=v1", "-z", "-uall")
         if st.returncode == 0:
             dirty: list[dict[str, Any]] = []
-            for raw_line in st.stdout.decode("utf-8", errors="replace").splitlines():
-                if len(raw_line) < 4:
+            # -z 保留中文、换行和首尾空格。重命名和复制的目标路径在前，旧路径单独占一项。
+            entries = iter(st.stdout.split(b"\0"))
+            for entry_data in entries:
+                if len(entry_data) < 4:
                     continue
-                code = raw_line[:2]
-                rel = raw_line[3:].strip().strip('"')
+                code = entry_data[:2].decode("ascii")
+                rel = os.fsdecode(entry_data[3:])
+                if "R" in code or "C" in code:
+                    next(entries, None)
                 full = git_root / rel
                 mtime = 0.0
                 if full.is_file():
