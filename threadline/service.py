@@ -4,7 +4,6 @@ from __future__ import annotations
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
-import os
 from pathlib import Path
 import time
 from typing import Any
@@ -362,8 +361,7 @@ class BridgeService:
             if s is not None:
                 snapshots_by_rt[rt] = self._fence_snapshot(s)
                 if rt == primary_peer or primary_snap is None:
-                    if primary_snap is None or rt == primary_peer:
-                        primary_snap = s
+                    primary_snap = s
                 if s.updated_at > newest_ts:
                     newest_ts = s.updated_at
                     newest_iso = s.updated_iso
@@ -708,7 +706,8 @@ class BridgeService:
         for item in chain:
             if not self.ledger.workspace_in_group(item["workspace"], ws, linked_workspaces=linked):
                 raise ValueError(f"拒绝跨项目访问：历史链路中记录 {item['id']} 不属于当前工作区或关联项目组")
-        next_round = len(chain) + 1
+        # 历史窗口只保留最近 12 轮，实际轮次跟随父记录。
+        next_round = parent["round_index"] + 1
         extras = validate_extra_read_paths(focus_files, home=self.paths.home)
         images = tuple(p for p in extras if p.is_file() and p.suffix.lower() in _IMAGE_SUFFIXES)
 

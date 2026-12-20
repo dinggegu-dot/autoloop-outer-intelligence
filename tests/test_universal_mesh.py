@@ -366,6 +366,15 @@ class UniversalMeshTest(unittest.TestCase):
             self.assertEqual(r3["round_index"], 3)
             self.assertEqual(r3["replied_by"], "antigravity")
 
+            # 即使提示窗口达到上限，仍从真实父轮次继续。
+            parent = svc_agy.ledger.record(
+                workspace=ws_career, kind="reply", source_runtime="antigravity",
+                target_runtime="codex", task="long chain", response={}, round_index=13,
+            )
+            follow = svc_agy.peer_reply(ws_career, parent["id"], "复核下一轮")
+            self.assertEqual(follow["round_index"], 14)
+            self.assertEqual(svc_agy.ledger.get(follow["exchange_id"])["round_index"], 14)
+
             # 4. 并发多端会诊 peer_panel（Codex + Claude 成功汇总共识热点 resume.py，DSH 503 被优雅隔离）
             panel = svc_agy.peer_panel(
                 ws_career,
@@ -387,6 +396,15 @@ class UniversalMeshTest(unittest.TestCase):
             # Claude Code 同步时依然能收到这条未读广播！
             sync_claude = svc_claude.peer_sync_context(ws_art, mark_inbox_read=True)
             self.assertEqual(len(sync_claude["inbox_messages"]), 1)
+
+            from concurrent.futures import ThreadPoolExecutor
+            svc_agy.peer_send_message(ws_career, "同时签收", to_runtime="*")
+            def read(runtime):
+                return svc_agy.ledger.inbox_for_runtime(ws_career, runtime, mark_read=True)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                self.assertEqual([len(x) for x in pool.map(read, ["codex", "claude_code"])], [1, 1])
+            for runtime in ("codex", "claude_code"):
+                self.assertEqual(read(runtime), [])
 
     def test_security_hardening_for_audit_findings(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
