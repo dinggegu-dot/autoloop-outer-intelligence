@@ -1,12 +1,12 @@
-# Autoloop v3 · 多软件通用原生 AI 直连协同总线
+# Threadline · 多软件通用原生 AI 直连协同总线
 
 > **不造第三方套壳 UI，不买中转云 API，不手写 `/handoff`——用纯本机 Python 标准库 MCP 协议总线，把 Google Antigravity、OpenAI Codex、Anthropic Claude Code 与 DeepSeek Harness 连接成同一套可多轮互审、并发盲审、共享硬约束的协同网络。**
 
-[设计初衷](#一设计初衷为什么会有-autoloop-v3) · [核心机制](#二核心机制多软件如何原生直连多轮续聊与并发盲审) · [信息呈现与状态设计](#三信息呈现与状态治理为什么切软件不丢进度与硬约束) · [技术框架与代码/模型边界](#四技术框架哪些由代码执行哪些由模型处理) · [快速挂载与实机验证](#五两分钟一键挂载与回归验证)
+[设计初衷](#一设计初衷为什么会有-threadline) · [核心机制](#二核心机制多软件如何原生直连多轮续聊与并发盲审) · [信息呈现与状态设计](#三信息呈现与状态治理为什么切软件不丢进度与硬约束) · [技术框架与代码/模型边界](#四技术框架哪些由代码执行哪些由模型处理) · [快速挂载与实机验证](#五两分钟一键挂载与回归验证)
 
 ---
 
-## 一、设计初衷：为什么会有 Autoloop v3？
+## 一、设计初衷：为什么会有 Threadline？
 
 在日常深度研发、写作与作品集打磨中，很少有人只依赖单一 AI 编程软件——我们会同时使用 **Google Antigravity（AGY）**、**OpenAI Codex**、**Anthropic Claude Code** 与 **DeepSeek Harness（DSH）**，让不同模型的长处互相补位。但真正重度混用时，会反复撞上四个极具体的摩擦：
 
@@ -15,35 +15,35 @@
 3. **硬约束与平行目录频繁失联**：30 轮前定下的项目红线容易被聊天滑窗挤丢；同一逻辑项目在不同软件里打开平行关联目录（例如 `职业规划` 与 `艺术`）就会互相看不见进度；
 4. **早期套壳工作台的教训（v1 → v3 的产品转向）**：在早期 v1（已完整封存于 `archive/v1-workbench` 分支）中，我曾尝试用独立网页工单台与前置决策板统一接管多 Agent。但真实日常使用证明：复杂创作是在“看结果 → 微调”中动态涌现的，外层网页壳会把人拽离原生桌面交互手感，且静态分工会被基座模型升级迅速抹平。
 
-因此 **Autoloop v3 彻底放弃第三方聊天壳**，回归最本质的定位：**作为底层的本地通用 MCP 协同总线原生嵌入你正在用的每一款 AI 编程软件，让你留在最顺手的原窗口里，像和真人搭档一样无缝互审、多轮辩论、并发盲审与随时切端接棒。**
+因此 **Threadline 彻底放弃第三方聊天壳**，回归最本质的定位：**作为底层的本地通用 MCP 协同总线原生嵌入你正在用的每一款 AI 编程软件，让你留在最顺手的原窗口里，像和真人搭档一样无缝互审、多轮辩论、并发盲审与随时切端接棒。**
 
-![Autoloop v3 系统架构：四大内置原生宿主、harnesses.json 零代码扩展、11 项标准 MCP 原语与确定性底座](docs/assets/autoloop-v3-architecture.png)
+![Threadline 系统架构：四大内置原生宿主、harnesses.json 零代码扩展、11 项标准 MCP 原语与确定性底座](docs/assets/threadline-architecture.png)
 
 ---
 
 ## 二、核心机制：多软件如何原生直连、多轮续聊与并发盲审？
 
-Autoloop v3 将任意本地 AI 编程软件抽象为统一的 **可插拔适配器协议**（本地会话直读 + 安全沙箱执行 + 原生 `session_id` 续聊），内置四大一等公民引擎并通过 `~/.local/share/autoloop-bridge/harnesses.json` 支持零代码接入未来新 CLI：
+Threadline 将任意本地 AI 编程软件抽象为统一的 **可插拔适配器协议**（本地会话直读 + 安全沙箱执行 + 原生 `session_id` 续聊），内置四大一等公民引擎并通过 `~/.local/share/threadline/harnesses.json` 支持零代码接入未来新 CLI：
 
 1. **原地只读独立审计（`peer_audit`）与求优化方案（`peer_optimize`）**：在任意软件窗口说一句“让 Codex 审计当前改动”或“对这里不满意，让 Antigravity 给 3 套替代方案”，总线自动打包项目置顶共识、近期对话与最新磁盘 Diff，在严格只读沙箱内唤起目标软件直读源码/截图并返回结构化报告。
 2. **原生会话多轮连续对话与复核（`peer_reply`）**：拿到审计报告改完代码后，无需重头交代背景——把上一轮 `exchange_id` 传给 `peer_reply`，总线**优先原生续接对端同一 `session_id`**（分别调用 `codex exec resume`、`agy --resume`、`claude -r`、`dsh --session-id`；在反向回问、切换目标或原会话失效时平滑回退为携带完整围栏历史链的新会话，并由返回字段 `native_session_resumed` 与 `resumed_from_session` 精确标明），附带自上一轮后新变动的磁盘文件数，直到达成 `resolution_status: "resolved"`。
 3. **冻结快照多软件并发盲审会诊（`peer_panel`）**：面对关键架构或重要文案，一句话基于启动前冻结的同一份上下文快照并发召集多款对端软件独立盲审（默认召集全部 `available=true` 非宿主对端；显式指定时支持尝试 1~6 个非宿主注册对端），彻底杜绝后启动线程偷看同轮先完成者的账本结论；即使某一家上游网关临时 `503` 或缺凭据，单端异常自动隔离记入 `failed_runtimes`，绝不中断其余引擎会诊，最终确定性聚合跨引擎共识焦点文件（每引擎对每文件至多计 1 票）并保留各自独立的 `exchange_id` 供单聊深挖。
 4. **按需零污染隔离试改（`peer_try_in_worktree`）**：需要直接对比真实代码而非纸面建议时，基于当前 `HEAD` 拉出独立 detach `git worktree` 让对端限写试改，返回变更文件清单、SHA-256 指纹与 Diff，主工作区毫发无损。
 
-![Autoloop v3 核心交互机制：6 轮跨软件原会话多轮复核与冻结快照并发盲审会诊](docs/assets/autoloop-v3-multiturn-flow.png)
+![Threadline 核心交互机制：6 轮跨软件原会话多轮复核与冻结快照并发盲审会诊](docs/assets/threadline-multiturn-flow.png)
 
 ---
 
 ## 三、信息呈现与状态治理：为什么切软件不丢进度与硬约束？
 
-为了确保跨软件沟通的信息**不失真、不跑偏、不越界**，Autoloop v3 在信息呈现与状态边界上做了四层精细设计：
+为了确保跨软件沟通的信息**不失真、不跑偏、不越界**，Threadline 在信息呈现与状态边界上做了四层精细设计：
 
-- **Return Here, Persist There（原地呈现，账本留痕）**：所有跨端审计、优化与会诊结果直接呈现在你当前正在看的窗口里，零切换闭环；同时全量脱敏落盘到本机 `0600` 私有账本（`~/.local/share/autoloop-bridge/ledger.sqlite`），随时切去对面软件说一句「接手 `ex-xxxx`」即可 1 秒无缝接棒。
+- **Return Here, Persist There（原地呈现，账本留痕）**：所有跨端审计、优化与会诊结果直接呈现在你当前正在看的窗口里，零切换闭环；同时全量脱敏落盘到本机 `0600` 私有账本（`~/.local/share/threadline/ledger.sqlite`），随时切去对面软件说一句「接手 `ex-xxxx`」即可 1 秒无缝接棒。
 - **跨全网项目置顶共识板（`peer_pin_memory`）**：支持 `constraint`（硬约束）/ `decision`（默认）/ `milestone` / `note` 四类置顶记录。SQL 先按 `active = 1` 与规范化项目组过滤，再按 `constraint` 最高优先排序，单次跨端请求最多注入 25 条并标明省略条数（实测其他项目写入 310 条新硬约束时本项目零丢失）。
 - **定向与广播交接信箱（`peer_send_message`）**：支持投递给指定软件或 `*` 广播给全体对端，按接收软件独立记录 `read_by_json` 已读位（Codex 读完广播后，Claude Code 同步时依然可见未读提醒）。
 - **平行目录项目组绑定（`peer_link_workspaces`）× 规范化 Git 边界隔离 × 磁盘漂移校准**：可将同一逻辑项目的平行目录（如 `职业规划` ↔ `艺术`）持久绑定；同时未绑定的嵌套独立子 Git 仓库在会话同步、检索、提示词打包、`peer_reply` 与 `remove_pin` 中均严格拦截；每次同步交叉比对 `git status / diff / mtime`，会话后文件发生变动立刻标红预警。
 
-![Autoloop v3 信息呈现与状态治理：项目置顶共识板、广播信箱、平行目录项目组与磁盘真相校准](docs/assets/autoloop-v3-shared-state.png)
+![Threadline 信息呈现与状态治理：项目置顶共识板、广播信箱、平行目录项目组与磁盘真相校准](docs/assets/threadline-shared-state.png)
 
 ### 四大内置引擎能力矩阵 + `harnesses.json` 零代码扩展
 
@@ -75,9 +75,9 @@ Autoloop v3 将任意本地 AI 编程软件抽象为统一的 **可插拔适配�
 
 ## 四、技术框架：哪些由代码执行，哪些由模型处理？
 
-Autoloop v3 的核心工程原则是**严格拆分 AI 认知判断与确定性系统工程**——任何关乎安全、隐私、存储解析、并发隔离与状态一致性的职责绝不交给模型“自觉遵守”，全部由零第三方依赖的 **Python 3 标准库代码**硬性兜底：
+Threadline 的核心工程原则是**严格拆分 AI 认知判断与确定性系统工程**——任何关乎安全、隐私、存储解析、并发隔离与状态一致性的职责绝不交给模型“自觉遵守”，全部由零第三方依赖的 **Python 3 标准库代码**硬性兜底：
 
-![Autoloop v3 技术框架与职责边界：确定性 Python 标准库代码 vs 各端原生 AI 模型](docs/assets/autoloop-v3-ai-vs-code.png)
+![Threadline 技术框架与职责边界：确定性 Python 标准库代码 vs 各端原生 AI 模型](docs/assets/threadline-ai-vs-code.png)
 
 - **实机自举验收证据（Dogfooding）**：在 v3 升级收尾阶段，直接用本总线发起 **Antigravity → Codex 连续 6 轮同会话深度独立审计与复核**（全程原生 `codex exec resume` 续接同一线程，从首轮检出并逐轮闭环 2 项 P0 + 多项 P1/P2 边界缺口，第 6 轮达成 `resolution_status: "resolved", remaining_items: []`），并完成反向 **Codex → Antigravity** 沙箱两轮实测与 **18/18 离线全量回归单测**（含 `README.md` 与 `mcp_server.py` 11 项安全注解自动一致性校验）。
 
@@ -95,7 +95,7 @@ python3 -B scripts/install_local_mcp.py --dry-run
 python3 -B scripts/install_local_mcp.py
 ```
 
-### 2. 零代码扩展自定义 CLI（`~/.local/share/autoloop-bridge/harnesses.json`）
+### 2. 零代码扩展自定义 CLI（`~/.local/share/threadline/harnesses.json`）
 
 ```json
 {
@@ -123,10 +123,10 @@ python3 -B scripts/install_local_mcp.py
 python3 -B scripts/check.py
 
 # 2. 查看本机全网多引擎状态、能力矩阵与跨软件时间线
-python3 -B -m autoloop_bridge.cli status --workspace /path/to/project
+python3 -B -m threadline.cli status --workspace /path/to/project
 
 # 3. 置顶一条跨所有软件必须共同遵守的项目硬约束
-python3 -B -m autoloop_bridge.cli pin --action add --category constraint --title "模板红线" --content "严禁改动统一版式与列宽" --workspace /path/to/project
+python3 -B -m threadline.cli pin --action add --category constraint --title "模板红线" --content "严禁改动统一版式与列宽" --workspace /path/to/project
 
 # 4. 本机实机两轮连续对话探针（Round 1 只读审计 + Round 2 peer_reply 原生续聊复核）
 python3 -B scripts/live_probe.py --mode roundtrip --host antigravity --target codex

@@ -1,4 +1,4 @@
-"""Autoloop v3 核心多端协同服务：将多引擎会话直读、磁盘真相校准、多轮续聊、并发会诊、共识板与共享账本合为一体。"""
+"""Threadline 核心多端协同服务：将多引擎会话直读、磁盘真相校准、多轮续聊、并发会诊、共识板与共享账本合为一体。"""
 from __future__ import annotations
 
 from collections import Counter

@@ -10,8 +10,8 @@ import time
 import unittest
 from urllib.parse import quote
 
-from autoloop_bridge.config import BridgePaths, redact_secrets
-from autoloop_bridge.readers import latest_session_snapshot, list_agy_sessions, list_codex_sessions, search_sessions
+from threadline.config import BridgePaths, redact_secrets
+from threadline.readers import latest_session_snapshot, list_agy_sessions, list_codex_sessions, search_sessions
 
 
 def _build_fake_codex_dbs(codex_dir: Path, ws_a: Path, ws_b: Path) -> None:

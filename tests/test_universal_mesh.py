@@ -1,4 +1,4 @@
-"""全面测试 Autoloop v3 四引擎读取器/驱动、harnesses.json 零代码扩展、多轮续聊、并发会诊、置顶共识、广播信箱与关联目录组。"""
+"""全面测试 Threadline 四引擎读取器/驱动、harnesses.json 零代码扩展、多轮续聊、并发会诊、置顶共识、广播信箱与关联目录组。"""
 from __future__ import annotations
 
 import json
@@ -11,8 +11,8 @@ import unittest
 
 from unittest import mock
 
-from autoloop_bridge.config import BridgePaths, CustomHarnessSpec, is_forbidden_path
-from autoloop_bridge.drivers import (
+from threadline.config import BridgePaths, CustomHarnessSpec, is_forbidden_path
+from threadline.drivers import (
     ClaudeBridgeDriver,
     CodexBridgeDriver,
     CustomCliBridgeDriver,
@@ -21,8 +21,8 @@ from autoloop_bridge.drivers import (
     DshBridgeDriver,
     PeerRunResult,
 )
-from autoloop_bridge.readers import latest_session_snapshot, search_sessions
-from autoloop_bridge.service import BridgeService
+from threadline.readers import latest_session_snapshot, search_sessions
+from threadline.service import BridgeService
 
 
 class _StatefulMockDriver:
@@ -406,12 +406,12 @@ class UniversalMeshTest(unittest.TestCase):
             # 1. P0-1: 自定义引擎在非 macOS 或缺少 sandbox-exec 时必须 fail-closed（probe=False 且 invoke 抛异常）
             spec = CustomHarnessSpec(id="my_cli", label="My CLI", executable=str(fake_exe))
             custom_drv = CustomCliBridgeDriver(paths, spec, skip_sandbox=False)
-            with mock.patch("autoloop_bridge.drivers.sys.platform", "linux"):
+            with mock.patch("threadline.drivers.sys.platform", "linux"):
                 self.assertFalse(custom_drv.probe().available)
                 with self.assertRaises(DriverInvocationError) as ctx1:
                     custom_drv.invoke(workspace=ws_a, prompt="hi", schema={"type": "object"})
                 self.assertEqual(ctx1.exception.code, "sandbox_unavailable")
-            with mock.patch("autoloop_bridge.drivers._SANDBOX_EXEC", root / "missing-sb"):
+            with mock.patch("threadline.drivers._SANDBOX_EXEC", root / "missing-sb"):
                 self.assertFalse(custom_drv.probe().available)
                 with self.assertRaises(DriverInvocationError) as ctx2:
                     custom_drv.invoke(workspace=ws_a, prompt="hi", schema={"type": "object"})

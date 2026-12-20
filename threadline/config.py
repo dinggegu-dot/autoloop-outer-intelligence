@@ -11,7 +11,7 @@ import stat
 from typing import Any, Iterable
 
 
-BRIDGE_DEPTH_ENV = "AUTOLOOP_BRIDGE_DEPTH"
+BRIDGE_DEPTH_ENV = "THREADLINE_DEPTH"
 MAX_BRIDGE_DEPTH = 1
 
 # 永不允许通过 extra_read_paths 或跨端桥暴露的敏感目录与各软件私密凭据路径（相对 $HOME）
@@ -55,7 +55,7 @@ SAFE_HARNESS_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
 
 def owner_home() -> Path:
     """获取真实登录用户主目录（防环境变量被篡改）。"""
-    env_home = os.environ.get("AUTOLOOP_BRIDGE_HOME")
+    env_home = os.environ.get("THREADLINE_HOME")
     if env_home:
         return Path(env_home).expanduser().resolve()
     try:
@@ -98,15 +98,15 @@ class BridgePaths:
         env_agy = None if home is not None else os.environ.get("ANTIGRAVITY_APP_DATA_DIR")
         env_claude = None if home is not None else os.environ.get("CLAUDE_CONFIG_DIR")
         env_dsh = None if home is not None else os.environ.get("DSH_HOME")
-        env_state = None if home is not None else os.environ.get("AUTOLOOP_BRIDGE_STATE_DIR")
-        env_harnesses = None if home is not None else os.environ.get("AUTOLOOP_BRIDGE_HARNESSES_FILE")
+        env_state = None if home is not None else os.environ.get("THREADLINE_STATE_DIR")
+        env_harnesses = None if home is not None else os.environ.get("THREADLINE_HARNESSES_FILE")
 
         c_dir = Path(codex_dir or env_codex or (resolved_home / ".codex")).expanduser().resolve()
         a_data = Path(agy_data_dir or env_agy or (resolved_home / ".gemini" / "antigravity")).expanduser().resolve()
         a_cfg = Path(agy_config_dir or (resolved_home / ".gemini" / "config")).expanduser().resolve()
         cl_dir = Path(claude_dir or env_claude or (resolved_home / ".claude")).expanduser().resolve()
         d_dir = Path(dsh_dir or env_dsh or (resolved_home / ".dsh")).expanduser().resolve()
-        l_dir = Path(ledger_dir or env_state or (resolved_home / ".local" / "share" / "autoloop-bridge")).expanduser().resolve()
+        l_dir = Path(ledger_dir or env_state or (resolved_home / ".local" / "share" / "threadline")).expanduser().resolve()
         h_file = Path(custom_harnesses_file or env_harnesses or (l_dir / "harnesses.json")).expanduser().resolve()
         return cls(
             home=resolved_home,
@@ -124,7 +124,7 @@ class BridgePaths:
 
 @dataclass(frozen=True)
 class CustomHarnessSpec:
-    """声明式自定义 CLI 引擎规格（来自 ~/.local/share/autoloop-bridge/harnesses.json，无需改核心代码）。"""
+    """声明式自定义 CLI 引擎规格（来自 ~/.local/share/threadline/harnesses.json，无需改核心代码）。"""
 
     id: str
     label: str

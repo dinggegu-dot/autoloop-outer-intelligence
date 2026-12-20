@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from autoloop_bridge.config import (
+from threadline.config import (
     BRIDGE_DEPTH_ENV,
     BridgePaths,
     check_not_recursive,
@@ -18,7 +18,7 @@ from autoloop_bridge.config import (
     read_codex_default_model,
     validate_extra_read_paths,
 )
-from autoloop_bridge.drivers import (
+from threadline.drivers import (
     AgyBridgeDriver,
     CodexBridgeDriver,
     DriverStatus,
@@ -26,7 +26,7 @@ from autoloop_bridge.drivers import (
     build_agy_seatbelt_policy,
     parse_agy_models,
 )
-from autoloop_bridge.service import BridgeService
+from threadline.service import BridgeService
 
 
 class _FakeDriver:
@@ -251,8 +251,8 @@ class DriversAndServiceTest(unittest.TestCase):
 
             # AGY 生产模式缺少 sandbox-exec 时，RO 和 RW 均必须拒绝启动
             ad = AgyBridgeDriver(paths, executable=fake_bin, skip_codesign=False)
-            with mock.patch("autoloop_bridge.drivers.verify_google_codesign", return_value=True), \
-                 mock.patch("autoloop_bridge.drivers._SANDBOX_EXEC", root / "missing-sandbox-exec"):
+            with mock.patch("threadline.drivers.verify_google_codesign", return_value=True), \
+                 mock.patch("threadline.drivers._SANDBOX_EXEC", root / "missing-sandbox-exec"):
                 for mode in ("read-only", "workspace-write"):
                     with self.assertRaises(Exception) as ctx:
                         ad.invoke(workspace=ws, prompt="hi", schema={"type": "object"}, sandbox=mode, model="gemini-4-neon-high")

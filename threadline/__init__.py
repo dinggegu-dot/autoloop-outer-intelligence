@@ -1,4 +1,4 @@
-"""Autoloop v3 — 多软件通用原生直连协同总线（Universal Coding-Agent Interop Bus）。
+"""Threadline — 多软件通用原生直连协同总线（Universal Coding-Agent Interop Bus）。
 
 在保留零套壳 UI、零额外中转云、100% 复用本机已登录订阅的前提下，将双软件协同桥升级为 N×N 通用本地 AI 编程软件直连网络：
 1. 原生内置四大一等公民适配器：OpenAI Codex、Google Antigravity（AGY）、Anthropic Claude Code、DeepSeek Harness（DSH），并支持通过 harnesses.json 零代码扩展任意新 CLI；

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Autoloop v2 一键离线回归测试入口（零账号、零网络、纯标准库）。"""
+"""Threadline v2 一键离线回归测试入口（零账号、零网络、纯标准库）。"""
 from __future__ import annotations
 
 from pathlib import Path

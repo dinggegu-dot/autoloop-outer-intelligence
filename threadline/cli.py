@@ -1,4 +1,4 @@
-"""Autoloop v3 通用命令行入口：在终端检查多软件状态、同步进度、多轮追问、并发会诊、管理共识板或启动 MCP。"""
+"""Threadline 通用命令行入口：在终端检查多软件状态、同步进度、多轮追问、并发会诊、管理共识板或启动 MCP。"""
 from __future__ import annotations
 
 import argparse
@@ -17,8 +17,8 @@ def _print_json(data: object) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="autoloop-bridge",
-        description="Autoloop v3 — 多软件通用原生直连协同总线（Codex / Antigravity / Claude Code / DeepSeek Harness / 自定义）",
+        prog="threadline",
+        description="Threadline — 多软件通用原生直连协同总线（Codex / Antigravity / Claude Code / DeepSeek Harness / 自定义）",
     )
     parser.add_argument("--runtime", default="antigravity", help="当前宿主视角（默认 antigravity，支持 codex / claude_code / deepseek 等）")
     parser.add_argument("--state-dir", default=None, help="可选，覆盖共享账本目录")

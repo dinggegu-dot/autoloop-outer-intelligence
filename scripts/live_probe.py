@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Autoloop v3 实机多端探针：验证本机四引擎状态探测、跨软件首轮只读审计 + 原生会话第 2 轮连续追问复核（peer_reply）。"""
+"""Threadline 实机多端探针：验证本机四引擎状态探测、跨软件首轮只读审计 + 原生会话第 2 轮连续追问复核（peer_reply）。"""
 from __future__ import annotations
 
 import argparse
@@ -10,11 +10,11 @@ import sys
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
-from autoloop_bridge.service import BridgeService
+from threadline.service import BridgeService
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Autoloop v3 本机多软件实机联调探针")
+    parser = argparse.ArgumentParser(description="Threadline 本机多软件实机联调探针")
     parser.add_argument("--workspace", default=str(REPO_ROOT))
     parser.add_argument("--mode", choices=("status", "roundtrip", "panel"), default="roundtrip")
     parser.add_argument("--host", default="antigravity")
@@ -31,9 +31,9 @@ def main() -> int:
     if args.mode == "panel":
         res = svc.peer_panel(
             ws,
-            "核查 Autoloop v3 的 11 项 MCP 工具契约与多引擎安全沙箱边界是否严谨一致。",
+            "核查 Threadline 的 11 项 MCP 工具契约与多引擎安全沙箱边界是否严谨一致。",
             mode="audit",
-            focus_files=[str(REPO_ROOT / "autoloop_bridge" / "mcp_server.py"), str(REPO_ROOT / "README.md")],
+            focus_files=[str(REPO_ROOT / "threadline" / "mcp_server.py"), str(REPO_ROOT / "README.md")],
             timeout_sec=150,
         )
         print(json.dumps(res, ensure_ascii=False, indent=2))
@@ -42,8 +42,8 @@ def main() -> int:
     print(f"=== [Round 1] {args.host} -> {args.target} 只读独立审计 ===")
     r1 = svc.peer_audit(
         ws,
-        "请核查 README.md 与 autoloop_bridge/mcp_server.py 中 v3.0 的 11 个工具定义、四引擎边界与安全注解是否完全一致。",
-        focus_files=[str(REPO_ROOT / "README.md"), str(REPO_ROOT / "autoloop_bridge" / "mcp_server.py")],
+        "请核查 README.md 与 threadline/mcp_server.py 中 v3.0 的 11 个工具定义、四引擎边界与安全注解是否完全一致。",
+        focus_files=[str(REPO_ROOT / "README.md"), str(REPO_ROOT / "threadline" / "mcp_server.py")],
         target_runtime=args.target,
         timeout_sec=150,
     )

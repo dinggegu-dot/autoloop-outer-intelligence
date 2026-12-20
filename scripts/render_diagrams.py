@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render 4 crisp 2x-Retina product diagrams for Autoloop v3 (matching Dingge Gu's quiet paper-and-ink visual language).
+"""Render 4 crisp 2x-Retina product diagrams for Threadline (matching Dingge Gu's quiet paper-and-ink visual language).
 
 Uses Google Chrome headless on local HTML/CSS canvases so Chinese typography, monospace pills,
 alignment grids, and Morandi pastel borders render at exact pixel sharpness.
@@ -179,14 +179,14 @@ DIAGRAMS: dict[str, tuple[int, int, str]] = {
     # ------------------------------------------------------------------
     # 1. Architecture Overview (1600 x 980)
     # ------------------------------------------------------------------
-    "autoloop-v3-architecture.png": (
+    "threadline-architecture.png": (
         1600,
         990,
         """
 <div class="page">
   <div class="header">
     <div>
-      <div class="title">Autoloop v3 系统架构 · 多软件通用原生直连协同总线</div>
+      <div class="title">Threadline 系统架构 · 多软件通用原生直连协同总线</div>
       <div class="subtitle">不造第三方套壳 UI、不买中转云 API——以纯本机 Python 标准库 MCP 协议总线直连四大原生 AI 编程软件，并支持 harnesses.json 零代码扩展。</div>
     </div>
     <div class="badge">Universal Local MCP Mesh · Zero Lock-In</div>
@@ -232,13 +232,13 @@ DIAGRAMS: dict[str, tuple[int, int, str]] = {
     </div>
   </div>
 
-  <div class="arrow-down">↕ &nbsp; 标准 MCP JSON-RPC 2.0 stdio（autoloop_bridge.mcp_server --runtime &lt;host&gt;） &nbsp; ↕</div>
+  <div class="arrow-down">↕ &nbsp; 标准 MCP JSON-RPC 2.0 stdio（threadline.mcp_server --runtime &lt;host&gt;） &nbsp; ↕</div>
 
   <!-- Layer 2: 11-Tool Unified Interop Bus -->
   <div class="panel panel-green">
     <div class="panel-head">
       <div class="panel-title">② 统一多端协同服务层 · 11 项标准 MCP 原语覆盖「互审 → 续聊 → 会诊 → 共识 → 隔离试改」全链路</div>
-      <div class="panel-meta">service.py · mcp_server.py · AUTOLOOP_BRIDGE_DEPTH=1 双重防递归硬锁</div>
+      <div class="panel-meta">service.py · mcp_server.py · THREADLINE_DEPTH=1 双重防递归硬锁</div>
     </div>
     <div style="display:grid; grid-template-columns: 1.15fr 1.25fr 1.1fr; gap: 14px;">
       <div class="card card-blue">
@@ -312,7 +312,7 @@ DIAGRAMS: dict[str, tuple[int, int, str]] = {
       <span><i class="dot" style="background:#DFD3EC; border:1px solid #B79FD4;"></i>共享共识、信箱与目录组</span>
       <span><i class="dot" style="background:#EADAC2; border:1px solid #D3AF7A;"></i>隔离 Worktree 与安全护栏</span>
     </div>
-    <div>Autoloop v3.0 · Universal Coding-Agent Interop Bus</div>
+    <div>Threadline · Universal Coding-Agent Interop Bus</div>
   </div>
 </div>
 """,
@@ -321,7 +321,7 @@ DIAGRAMS: dict[str, tuple[int, int, str]] = {
     # ------------------------------------------------------------------
     # 2. Multi-Turn Dialogue & Parallel Blind Panel (1600 x 880)
     # ------------------------------------------------------------------
-    "autoloop-v3-multiturn-flow.png": (
+    "threadline-multiturn-flow.png": (
         1600,
         760,
         """
@@ -412,7 +412,7 @@ DIAGRAMS: dict[str, tuple[int, int, str]] = {
       <span>·</span>
       <span>Persist There：全量记录沉淀进 0600 私有账本供随时切端</span>
     </div>
-    <div>Autoloop v3.0 · Multi-Turn &amp; Blind Panel Mechanics</div>
+    <div>Threadline · Multi-Turn &amp; Blind Panel Mechanics</div>
   </div>
 </div>
 """,
@@ -421,7 +421,7 @@ DIAGRAMS: dict[str, tuple[int, int, str]] = {
     # ------------------------------------------------------------------
     # 3. Information Presentation, Shared State & Isolation (1600 x 830)
     # ------------------------------------------------------------------
-    "autoloop-v3-shared-state.png": (
+    "threadline-shared-state.png": (
         1600,
         790,
         """
@@ -497,8 +497,8 @@ DIAGRAMS: dict[str, tuple[int, int, str]] = {
   </div>
 
   <div class="footer">
-    <div>所有业务账本与历史摘要严格留在本地 ~/.local/share/autoloop-bridge/ledger.sqlite（权限原子核验 0600）</div>
-    <div>Autoloop v3.0 · Shared State &amp; Truth Calibration</div>
+    <div>所有业务账本与历史摘要严格留在本地 ~/.local/share/threadline/ledger.sqlite（权限原子核验 0600）</div>
+    <div>Threadline · Shared State &amp; Truth Calibration</div>
   </div>
 </div>
 """,
@@ -507,7 +507,7 @@ DIAGRAMS: dict[str, tuple[int, int, str]] = {
     # ------------------------------------------------------------------
     # 4. Technical Framework: AI Model vs Deterministic Code (1600 x 830)
     # ------------------------------------------------------------------
-    "autoloop-v3-ai-vs-code.png": (
+    "threadline-ai-vs-code.png": (
         1600,
         760,
         """
@@ -538,7 +538,7 @@ DIAGRAMS: dict[str, tuple[int, int, str]] = {
         </div>
         <div class="card">
           <div class="card-h">3. 协议校验、防递归与规范化项目边界</div>
-          <div class="card-p">MCP JSON-RPC 2.0 严格 Schema 校验；<span class="code-pill">AUTOLOOP_BRIDGE_DEPTH=1</span> 服务端硬拦截递归；规范化 Git 根鉴权隔离嵌套独立子仓库；原子 <span class="code-pill">0600</span> SQLite 账本持久化。</div>
+          <div class="card-p">MCP JSON-RPC 2.0 严格 Schema 校验；<span class="code-pill">THREADLINE_DEPTH=1</span> 服务端硬拦截递归；规范化 Git 根鉴权隔离嵌套独立子仓库；原子 <span class="code-pill">0600</span> SQLite 账本持久化。</div>
         </div>
         <div class="card">
           <div class="card-h">4. 冻结快照调度、隔离 Worktree 与 SHA-256 指纹</div>
@@ -576,7 +576,7 @@ DIAGRAMS: dict[str, tuple[int, int, str]] = {
 
   <div class="footer">
     <div>验证基线：18/18 离线单测（含 README ↔ MCP 注解自动一致性校验） · 6 轮 AGY ↔ Codex 同会话实机审计闭环 · 反向 2 轮实机验证</div>
-    <div>Autoloop v3.0 · Engineering &amp; Model Boundary</div>
+    <div>Threadline · Engineering &amp; Model Boundary</div>
   </div>
 </div>
 """,
@@ -586,7 +586,7 @@ DIAGRAMS: dict[str, tuple[int, int, str]] = {
 
 def render_all() -> None:
     ASSETS_DIR.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="autoloop-diagrams-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="threadline-diagrams-") as tmp:
         tmp_dir = Path(tmp)
         for filename, (width, height, body_html) in DIAGRAMS.items():
             html_path = tmp_dir / f"{filename}.html"

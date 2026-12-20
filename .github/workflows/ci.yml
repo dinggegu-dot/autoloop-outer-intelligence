@@ -1,4 +1,4 @@
-name: Autoloop v3 checks
+name: Threadline checks
 on:
   push:
     branches: ['main', 'ci/included/**']

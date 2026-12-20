@@ -181,7 +181,7 @@ def _open_sqlite_safe(db_path: Path):
             return conn, None
     except (sqlite3.Error, OSError):
         pass
-    tmp = tempfile.TemporaryDirectory(prefix="autoloop-db-ro-")
+    tmp = tempfile.TemporaryDirectory(prefix="threadline-db-ro-")
     try:
         dst = Path(tmp.name) / db_path.name
         shutil.copy2(db_path, dst)

@@ -1,10 +1,10 @@
-"""Autoloop v3 通用多软件 MCP stdio 服务器（原生支持 Antigravity、Codex、Claude Code、DeepSeek Harness 及自定义宿主）。
+"""Threadline 通用多软件 MCP stdio 服务器（原生支持 Antigravity、Codex、Claude Code、DeepSeek Harness 及自定义宿主）。
 
 启动方式示例：
-  python3 -B -m autoloop_bridge.mcp_server --runtime antigravity
-  python3 -B -m autoloop_bridge.mcp_server --runtime codex
-  python3 -B -m autoloop_bridge.mcp_server --runtime claude_code
-  python3 -B -m autoloop_bridge.mcp_server --runtime deepseek
+  python3 -B -m threadline.mcp_server --runtime antigravity
+  python3 -B -m threadline.mcp_server --runtime codex
+  python3 -B -m threadline.mcp_server --runtime claude_code
+  python3 -B -m threadline.mcp_server --runtime deepseek
 """
 from __future__ import annotations
 
@@ -493,7 +493,7 @@ class McpSession:
                 "result": {
                     "protocolVersion": self.version,
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "autoloop-bridge", "version": __version__},
+                    "serverInfo": {"name": "threadline", "version": __version__},
                 },
             }
         if not self.ready:
@@ -514,7 +514,7 @@ class McpSession:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Autoloop v3 多软件通用直连 MCP Server (stdio)")
+    parser = argparse.ArgumentParser(description="Threadline 多软件通用直连 MCP Server (stdio)")
     parser.add_argument(
         "--runtime",
         required=True,

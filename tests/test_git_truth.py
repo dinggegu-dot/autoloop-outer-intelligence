@@ -8,7 +8,7 @@ import tempfile
 import time
 import unittest
 
-from autoloop_bridge.git_truth import (
+from threadline.git_truth import (
     collect_disk_truth,
     compute_worktree_changeset,
     create_isolated_worktree,

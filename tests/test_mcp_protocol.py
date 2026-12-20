@@ -31,11 +31,11 @@ class McpProtocolTest(unittest.TestCase):
     def _exchange(self, messages: list[dict], *, runtime: str = "antigravity", state_dir: Path) -> list[dict]:
         env = dict(os.environ)
         env["PYTHONPATH"] = str(REPO_ROOT)
-        env["AUTOLOOP_BRIDGE_HOME"] = str(state_dir.parent)
+        env["THREADLINE_HOME"] = str(state_dir.parent)
         for k in ("ANTIGRAVITY_APP_DATA_DIR", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "DSH_HOME"):
             env.pop(k, None)
         proc = subprocess.Popen(
-            [sys.executable, "-B", "-m", "autoloop_bridge.mcp_server", "--runtime", runtime, "--state-dir", str(state_dir)],
+            [sys.executable, "-B", "-m", "threadline.mcp_server", "--runtime", runtime, "--state-dir", str(state_dir)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -83,7 +83,7 @@ class McpProtocolTest(unittest.TestCase):
             )
             by_id = {r["id"]: r for r in replies}
             self.assertEqual(by_id[1]["error"]["code"], -32002)
-            self.assertEqual(by_id[2]["result"]["serverInfo"]["name"], "autoloop-bridge")
+            self.assertEqual(by_id[2]["result"]["serverInfo"]["name"], "threadline")
             self.assertEqual(by_id[2]["result"]["serverInfo"]["version"], "3.0.0")
             self.assertEqual(by_id[3]["result"], {})
             tools_map = {t["name"]: t for t in by_id[4]["result"]["tools"]}

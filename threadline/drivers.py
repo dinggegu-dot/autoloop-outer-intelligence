@@ -5,7 +5,7 @@
 - AgyBridgeDriver：复用本机 agy CLI（支持 --resume 续聊），校验 Apple Developer ID (EQHXZ8M8AV) 代码签名 + macOS S2 Seatbelt 沙箱；
 - ClaudeBridgeDriver：复用本机 Claude Code CLI（-p --output-format json --strict-mcp-config，支持 -r 续聊），配合 macOS S2 Seatbelt 禁写沙箱与只读工具白名单；
 - DshBridgeDriver：复用本机 DeepSeek Harness CLI（dsh --profile headless --json，原生 read-only / workspace-write 沙箱，支持 --session-id 续聊）；
-- CustomCliBridgeDriver：通过 ~/.local/share/autoloop-bridge/harnesses.json 零代码接入任意未来 CLI 编程工具（自动套用 macOS S2 Seatbelt 与防递归硬锁）。
+- CustomCliBridgeDriver：通过 ~/.local/share/threadline/harnesses.json 零代码接入任意未来 CLI 编程工具（自动套用 macOS S2 Seatbelt 与防递归硬锁）。
 """
 from __future__ import annotations
 
@@ -242,7 +242,7 @@ def build_agy_seatbelt_policy(
 # ---------------------------------------------------------------------------
 
 def find_codex_executable(explicit: str | Path | None = None) -> Path | None:
-    override = explicit or os.environ.get("AUTOLOOP_CODEX_EXECUTABLE")
+    override = explicit or os.environ.get("THREADLINE_CODEX_EXECUTABLE")
     if override:
         return trusted_executable(Path(override).expanduser())
     candidates: list[Path] = []
@@ -303,7 +303,7 @@ class CodexBridgeDriver:
                 default_model=default_model,
                 models=[default_model] if default_model else [],
                 capabilities=dict(self.capabilities),
-                hint="未检测到本机 Codex CLI，请安装 ChatGPT/Codex 桌面应用或配置 AUTOLOOP_CODEX_EXECUTABLE。",
+                hint="未检测到本机 Codex CLI，请安装 ChatGPT/Codex 桌面应用或配置 THREADLINE_CODEX_EXECUTABLE。",
             )
         try:
             auth_ok = (self.paths.codex_dir / "auth.json").is_file()
@@ -344,7 +344,7 @@ class CodexBridgeDriver:
         timeout_sec: int,
     ) -> PeerRunResult:
         started = time.monotonic()
-        with tempfile.TemporaryDirectory(prefix="autoloop-codex-bridge-") as tmp_str:
+        with tempfile.TemporaryDirectory(prefix="threadline-codex-") as tmp_str:
             tmp_dir = Path(tmp_str)
             schema_file = tmp_dir / "schema.json"
             last_msg_file = tmp_dir / "last_message.txt"
@@ -538,7 +538,7 @@ class CodexBridgeDriver:
 # ---------------------------------------------------------------------------
 
 def find_agy_executable(explicit: str | Path | None = None) -> Path | None:
-    override = explicit or os.environ.get("AUTOLOOP_ANTIGRAVITY_EXECUTABLE")
+    override = explicit or os.environ.get("THREADLINE_ANTIGRAVITY_EXECUTABLE")
     if override:
         return trusted_executable(Path(override).expanduser())
     candidates = [
@@ -665,7 +665,7 @@ class AgyBridgeDriver:
                 default_model=None,
                 models=[],
                 capabilities=dict(self.capabilities),
-                hint="未检测到本机 Antigravity CLI（agy），请检查安装路径或 AUTOLOOP_ANTIGRAVITY_EXECUTABLE。",
+                hint="未检测到本机 Antigravity CLI（agy），请检查安装路径或 THREADLINE_ANTIGRAVITY_EXECUTABLE。",
             )
         signed = True if self._skip_codesign else verify_google_codesign(exe)
         if not signed:
@@ -723,7 +723,7 @@ class AgyBridgeDriver:
         timeout_sec: int,
     ) -> PeerRunResult:
         started = time.monotonic()
-        with tempfile.TemporaryDirectory(prefix="autoloop-agy-bridge-", dir="/private/tmp") as tmp_str:
+        with tempfile.TemporaryDirectory(prefix="threadline-agy-", dir="/private/tmp") as tmp_str:
             staging = Path(tmp_str).resolve()
             settings_path = staging / "settings.json"
             schema_path = staging / "schema.json"
@@ -947,7 +947,7 @@ class AgyBridgeDriver:
 # ---------------------------------------------------------------------------
 
 def find_claude_executable(explicit: str | Path | None = None) -> Path | None:
-    override = explicit or os.environ.get("AUTOLOOP_CLAUDE_EXECUTABLE")
+    override = explicit or os.environ.get("THREADLINE_CLAUDE_EXECUTABLE")
     if override:
         return trusted_executable(Path(override).expanduser())
     candidates: list[Path] = []
@@ -1080,7 +1080,7 @@ class ClaudeBridgeDriver:
         timeout_sec: int,
     ) -> PeerRunResult:
         started = time.monotonic()
-        with tempfile.TemporaryDirectory(prefix="autoloop-claude-bridge-", dir="/private/tmp") as tmp_str:
+        with tempfile.TemporaryDirectory(prefix="threadline-claude-", dir="/private/tmp") as tmp_str:
             staging = Path(tmp_str).resolve()
             policy_path = staging / "policy.sb"
             is_rw = sandbox == "workspace-write"
@@ -1265,7 +1265,7 @@ class ClaudeBridgeDriver:
 # ---------------------------------------------------------------------------
 
 def find_dsh_executable(explicit: str | Path | None = None) -> Path | None:
-    override = explicit or os.environ.get("AUTOLOOP_DSH_EXECUTABLE")
+    override = explicit or os.environ.get("THREADLINE_DSH_EXECUTABLE")
     if override:
         return trusted_executable(Path(override).expanduser())
     candidates: list[Path] = []
@@ -1308,7 +1308,7 @@ class DshBridgeDriver:
     ):
         self.paths = paths
         self._explicit_exe = executable
-        self.profile = profile or os.environ.get("AUTOLOOP_DSH_PROFILE") or "headless"
+        self.profile = profile or os.environ.get("THREADLINE_DSH_PROFILE") or "headless"
 
     def executable(self) -> Path | None:
         return find_dsh_executable(self._explicit_exe)
@@ -1657,7 +1657,7 @@ class CustomCliBridgeDriver:
         valid_resume = _validate_session_id(resume_session_id) if self.spec.resume_flag else None
 
         started = time.monotonic()
-        with tempfile.TemporaryDirectory(prefix=f"autoloop-{self.runtime}-", dir="/private/tmp" if Path("/private/tmp").is_dir() else None) as tmp_str:
+        with tempfile.TemporaryDirectory(prefix=f"threadline-{self.runtime}-", dir="/private/tmp" if Path("/private/tmp").is_dir() else None) as tmp_str:
             staging = Path(tmp_str).resolve()
             cmd: list[str] = []
             if not self._skip_sandbox:
